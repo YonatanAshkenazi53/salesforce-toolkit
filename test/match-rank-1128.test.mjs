@@ -81,3 +81,28 @@ describe('the parent window asks which kind of key', () => {
     expect(DV).toContain("strategy = fields.length > 1 ? 'composite' :");
   });
 });
+
+// owner 2026-11-28, the folded ⏸ panel: "give a summary when minimized"
+describe('the folded automation panel says what it holds', () => {
+  const a = DV.indexOf('function sftkPauseFoldSummary('); let d = 0, i = DV.indexOf('{', a); for (; i < DV.length; i++) { if (DV[i] === '{') d++; else if (DV[i] === '}' && --d === 0) break; }
+  const sum = new Function('return ' + DV.slice(a, i + 1))();
+  const rows = [
+    { object: 'Account', total: 3, written: true, flows: [{ on: true }], rules: [{ on: false }], dupes: [{ on: true }] },
+    { object: 'Contact', total: 1, written: false, flows: [], rules: [{ on: true }], dupes: [] },
+    { object: 'Case', total: 0, written: true },
+  ];
+  it('counts, and only what this run writes is switched off or bypassed', () => {
+    expect(sum(rows, {})).toBe('4 automations on 2 objects · 1 switched off for this run');
+    expect(sum(rows, { bypass: true })).toBe('4 automations on 2 objects · 1 switched off for this run · 1 duplicate rule bypassed');
+    expect(sum([{ object: 'A', total: 1, written: true, rules: [{ on: false }] }], {})).toBe('1 automation on 1 object · all stay on');
+  });
+  it('nothing, reading, and a failed read are said', () => {
+    expect(sum([], {})).toBe('no active automation on these objects');
+    expect(sum([], { reading: true })).toBe('⏳ reading the automation…');
+    expect(sum([], { errors: 1 })).toBe('⚠ the automation could not be read');
+    expect(sum(rows, { reading: true })).toMatch(/still reading$/);
+  });
+  it('the line is in the summary and shown only when the panel is folded', () => {
+    expect(DV).toContain('<span class="ds-dep-foldsum" id="dsDepPauseSum">');
+  });
+});

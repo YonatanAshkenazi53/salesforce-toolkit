@@ -6928,6 +6928,9 @@ details.ds-dep-pause > summary.ds-dep-pause-hd::-webkit-details-marker { display
 details.ds-dep-pause > summary.ds-dep-pause-hd::before { content: '▸'; display: inline-block; margin-right: 6px; color: var(--subtext); transition: transform .15s; }
 details.ds-dep-pause[open] > summary.ds-dep-pause-hd::before { transform: rotate(90deg); }
 details.ds-dep-pause:not([open]) > summary.ds-dep-pause-hd { margin-bottom: 0; }
+/* folded: the one-line summary takes the place of the instruction */
+details.ds-dep-pause:not([open]) > summary .ds-dep-pause-sub { display: none; }
+details.ds-dep-pause > summary .ds-dep-foldsum { margin-left: 0; font-size: 12.5px; }
 .ds-prog-verdict .ds-prog-row.ds-prog-block { padding: 0; border: none; }
 .ds-prog-verdict .ds-prog-row.ds-prog-block + .ds-prog-row.ds-prog-block { margin-top: 8px; }
 

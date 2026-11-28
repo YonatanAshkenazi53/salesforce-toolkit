@@ -2503,6 +2503,21 @@ function _depAnyPauseTicked() {
   const { fl, ru } = _depPauseItems();
   return fl.some(x => !_depPauseSkip.has(sftkPauseKey('flow', x))) || ru.some(x => !_depPauseSkip.has(sftkPauseKey('rule', x)));
 }
+// PURE. The ⏸ panel in one line, shown while it is folded (owner 2026-11-28: "give a summary when minimized"): how many
+// automations on how many objects, and what this run does to them. Only an object this run writes counts as switched
+// off or bypassed — a tick on an object with no record selected changes nothing.
+function sftkPauseFoldSummary(rows, o) {
+  const opt = o || {}, R = (rows || []).filter(r => r && r.total > 0);
+  const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
+  const tail = opt.errors ? ' · ⚠ part of the list could not be read' : opt.reading ? ' · ⏳ still reading' : '';
+  if (!R.length) return opt.reading ? '⏳ reading the automation…' : opt.errors ? '⚠ the automation could not be read' : 'no active automation on these objects';
+  const total = R.reduce((a, r) => a + r.total, 0);
+  const W = R.filter(r => r.written);
+  const off = W.reduce((a, r) => a + (r.flows || []).concat(r.rules || []).filter(i => i.on).length, 0);
+  const byp = opt.bypass ? W.reduce((a, r) => a + (r.dupes || []).filter(i => i.on).length, 0) : 0;
+  const does = [off ? off + ' switched off for this run' : '', byp ? plural(byp, 'duplicate rule') + ' bypassed' : ''].filter(Boolean).join(' · ') || 'all stay on';
+  return plural(total, 'automation') + ' on ' + plural(R.length, 'object') + ' · ' + does + tail;
+}
 function _depPausePaint(p) {
   const host = eid('dsDepPausePanel');
   if (!host || typeof sftkPauseRows !== 'function') return;   // sftk-pausepanel.js draws the rows
@@ -2570,7 +2585,7 @@ function _depPausePaint(p) {
   }).join('')}</div>` : '';
   host.innerHTML = `
     <details class="ds-dep-pause ds-dep-fold" data-fold="pause"${_depFoldOpen('pause')}>
-      <summary class="ds-dep-pause-hd"><span class="ds-dep-pause-title">⏸ Automation in ${esc(tgt)} on the objects of this deployment</span><span class="ds-dep-pause-sub">Tick what should be switched off while this run writes. Everything unticked stays on.</span></summary>
+      <summary class="ds-dep-pause-hd"><span class="ds-dep-pause-title">⏸ Automation in ${esc(tgt)} on the objects of this deployment</span><span class="ds-dep-pause-sub">Tick what should be switched off while this run writes. Everything unticked stays on.</span><span class="ds-dep-foldsum" id="dsDepPauseSum">${esc(sftkPauseFoldSummary(rows, { reading, errors: kinds.filter(k => k.st.error).length, bypass }))}</span></summary>
       <details class="ds-dep-pause-why"><summary>A ticked flow or validation rule is switched off before the first write and back on when the run ends. <span class="ds-dep-pause-morelink">more</span></summary><div class="ds-dep-pause-whybody">They are switched back on when the run ends — also when it fails or is cancelled. A ⏰ scheduled flow that starts on one of these objects is listed too, unticked: it runs on its clock, not on a write. Duplicate rules are never switched off: with “Bypass” chosen, the writes on a ticked object carry the duplicate-rule header — a rule set to Alert lets the records through, a rule set to Block still blocks. Apex triggers are not listed and cannot be switched off from here. A 🧪 dry run switches nothing off; it says under each refusal what your ticks would change.</div></details>
       ${lines.map(x => `<div class="ds-dep-pause-line">${x}</div>`).join('')}
       ${tabs}
