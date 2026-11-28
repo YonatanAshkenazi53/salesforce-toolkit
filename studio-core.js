@@ -1815,12 +1815,14 @@ function renderOrgsPanel() {
     <!-- Was five hardcoded hex values in an inline style, so this panel stayed
          a light-blue card with #014486 text in DARK mode — the one element on
          this screen that never flipped. It is a class on the brand tokens now,
-         which re-point per theme. -->
-    <div class="ds-callout">
+         which re-point per theme.
+         Shown only until two orgs are known (owner 2026-11-28, pointing at it: "not sure we need this one"):
+         it explains how an org gets here, and with a source and a target on the list that is known. -->
+    ${allOrgUrls.length >= 2 ? '' : `<div class="ds-callout">
       <strong>${dsIcon('bulb')}How it works:</strong> The Studio auto-detects any Salesforce org you have open in a Chrome tab.
       Open an org in Chrome, then click <em>Refresh from open tabs</em> to add it. No Connected App or passwords —
       your existing browser session is used securely. Transfers and reconcile run against orgs that are open in a tab.
-    </div>
+    </div>`}
 
     ${_syncStatusStripHtml()}
 

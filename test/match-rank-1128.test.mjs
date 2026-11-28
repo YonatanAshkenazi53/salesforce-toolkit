@@ -148,3 +148,11 @@ describe('the Sync status tiles show the latest scan first', () => {
     expect(SC).toContain('from your last scans · latest first');
   });
 });
+
+// owner 2026-11-28, pointing at the "How it works" box on Connected Orgs: "not sure we need this one"
+describe('the How it works box leaves once two orgs are known', () => {
+  it('it is drawn only below two known orgs', () => {
+    const SC = readFileSync(new URL('../studio-core.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+    expect(SC).toContain("${allOrgUrls.length >= 2 ? '' : `<div class=\"ds-callout\">");
+  });
+});
