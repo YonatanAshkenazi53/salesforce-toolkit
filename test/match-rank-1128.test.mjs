@@ -106,3 +106,14 @@ describe('the folded automation panel says what it holds', () => {
     expect(DV).toContain('<span class="ds-dep-foldsum" id="dsDepPauseSum">');
   });
 });
+
+// owner 2026-11-28, pointing at the list's "✓ All 2": "This all should also select all the changed records for deployment from all objects"
+describe('every object can be ticked from a list', () => {
+  it('the list carries the page button, with its counts, on the Insert and the Changed tabs', () => {
+    const a = DV.indexOf('function sftkDepEveryWords('); const f = new Function('return ' + DV.slice(a, DV.indexOf('\n', a)))();
+    expect(f('✓ Tick every record — 6 to insert, 5 to update')).toBe('6 to insert, 5 to update');
+    expect([f(''), f(undefined), f('no dash here')]).toEqual(['', '', '']);
+    expect(DV.split('</button>${everyBtn}<button').length).toBe(3);
+    expect(DV).toContain("host.querySelector('[data-dep-every]')?.addEventListener('click', () => eid('dsDepTickAll')?.click());");
+  });
+});
