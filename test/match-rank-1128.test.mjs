@@ -107,13 +107,23 @@ describe('the folded automation panel says what it holds', () => {
   });
 });
 
-// owner 2026-11-28, pointing at the list's "✓ All 2": "This all should also select all the changed records for deployment from all objects"
-describe('every object can be ticked from a list', () => {
-  it('the list carries the page button, with its counts, on the Insert and the Changed tabs', () => {
-    const a = DV.indexOf('function sftkDepEveryWords('); const f = new Function('return ' + DV.slice(a, DV.indexOf('\n', a)))();
-    expect(f('✓ Tick every record — 6 to insert, 5 to update')).toBe('6 to insert, 5 to update');
-    expect([f(''), f(undefined), f('no dash here')]).toEqual(['', '', '']);
-    expect(DV.split('</button>${everyBtn}<button').length).toBe(3);
-    expect(DV).toContain("host.querySelector('[data-dep-every]')?.addEventListener('click', () => eid('dsDepTickAll')?.click());");
+
+// owner 2026-11-28, the rows of the ⏸ panel: "if they are part of managed package say it here."
+describe('a row of the automation panel says when it belongs to a package', () => {
+  const PP = readFileSync(new URL('../sftk-pausepanel.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const g = name => { const a = PP.indexOf('function ' + name + '('); let d = 0, i = PP.indexOf('{', a); for (; i < PP.length; i++) { if (PP[i] === '{') d++; else if (PP[i] === '}' && --d === 0) break; } return new Function('return ' + PP.slice(a, i + 1))(); };
+  it('a rule read with a namespace is a package rule; one without is not', () => {
+    const pkg = g('sftkPausePkg');
+    expect([pkg({ pkg: 'dlrs' }), pkg({ name: 'R' }), pkg(null)]).toEqual(['dlrs', '', '']);
+  });
+  it('a duplicate rule carries its namespace, and its read asks for it', () => {
+    const sel = g('sftkDupeRuleSelect');
+    const out = sel([{ Id: '1', DeveloperName: 'A', MasterLabel: 'A', SobjectType: 'O', NamespacePrefix: 'ns' }, { Id: '2', DeveloperName: 'B', MasterLabel: 'B', SobjectType: 'O', NamespacePrefix: null }]);
+    expect(out.map(x => x.pkg)).toEqual(['ns', undefined]);
+    expect(PP).toContain('SobjectType, NamespacePrefix FROM DuplicateRule');
+  });
+  it('the badge is drawn on the row, before the flow badges', () => {
+    expect(DV).toContain('<span class="ds-dep-pause-meta">${pkgBadge(x)}${meta(kind, x)}</span>');
+    expect(DV).toContain('📦 package ${esc(ns)}</span>');
   });
 });

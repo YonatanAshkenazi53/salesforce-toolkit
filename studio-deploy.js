@@ -628,7 +628,7 @@ async function renderDeploy() {
         <thead><tr><th>Object</th><th class="ds-dep-num" title="Records read from the source for this deployment">In source</th><th class="ds-dep-num" title="Records read from the target">In target</th>
           <th class="ds-dep-num" title="In the source only — inserted when you select them">🔴 Insert</th><th class="ds-dep-num" title="In both orgs with different values — pick a winner per row">🟡 Changed</th>
           <th class="ds-dep-num" title="In the target only — never deleted unless you choose it">🔵 In target only</th><th class="ds-dep-num" title="Child records that exist in both orgs but point at a different parent">⇄ Link differs</th>
-          <th class="ds-dep-num" title="In both orgs with equal values — left alone">🟢 Synced</th><th class="ds-dep-num" title="The match key is held more than once where both orgs have it — the scan cannot tell which copy is which, so nothing is deployed for these until you pair each copy with its target or mark it as new">⚠ Needs a decision</th><th class="ds-dep-rescan-th"><button class="ds-btn ds-btn-xs${unscanned.length ? ' ds-btn-primary' : ''}" id="dsDepRescanAll" title="Read every object of this deployment in both orgs — the root and every child, read before or not, parents before their children — or only the objects ticked below. Nothing is changed.">${_depRescanLabel(plan.length, unscanned.length)}</button></th></tr></thead>
+          <th class="ds-dep-num" title="In both orgs with equal values — left alone">🟢 Synced</th><th class="ds-dep-num" title="The match key is held more than once where both orgs have it — the scan cannot tell which copy is which, so nothing is deployed for these until you pair each copy with its target or mark it as new">⚠ Needs a decision</th><th class="ds-dep-rescan-th">${every.found || everyChgN ? `<button class="ds-btn ds-btn-xs" id="dsDepTickAll" title="${[every.found ? `${nf(every.found)} to insert` : '', everyChgN ? `${nf(everyChgN)} to update` : ''].filter(Boolean).join(', ')}. Ticks every record the target lacks and every record the two orgs hold with different values (the source's values win), in every object read against it — parents before their children. A child whose parent is not on the way stays out${unscanned.length ? '; objects not read yet are not included' : ''}. The All button of a list ticks that list only. Nothing is written until you press Deploy.">✓ Tick all</button> ` : ''}<button class="ds-btn ds-btn-xs${unscanned.length ? ' ds-btn-primary' : ''}" id="dsDepRescanAll" title="Read every object of this deployment in both orgs — the root and every child, read before or not, parents before their children — or only the objects ticked below. Nothing is changed.">${_depRescanLabel(plan.length, unscanned.length)}</button></th></tr></thead>
         <tbody>${plan.map(r => `<tr${r.pathKey === ((objects.find(o => o.pathKey === _depObjPath) || objects[0] || {}).pathKey) ? ' class="ds-dep-cur" aria-current="true"' : ''}>
           <td><button class="ds-dep-objlink" data-dep-obj="${esc(r.pathKey)}" data-dep-tab="ins" style="padding-left:${r.depth * 16}px">${r.depth ? '↳ ' : ''}${esc(r.obj)}</button>
             <span class="ds-dep-sub">${r.depth ? `under ${esc(r.parentObj || '')}` : 'root'}</span></td>
@@ -644,7 +644,7 @@ async function renderDeploy() {
   const actionsHtml = `<div class="ds-dep-orgs-acts">
       ${every.found ? `<div class="ds-rec-card-line"><button class="ds-btn ds-btn-xs" id="dsDepPiiAll" title="Read the records this deployment inserts and suggest a PII treatment per field — each with a real example and the record it comes from; you tick what applies">🎭 Suggest PII treatment for all ${every.found.toLocaleString('en-US')} to insert</button> <span class="ds-dep-muted">${(() => { const n = Object.values(p.piiPolicy || {}).filter(Boolean).length; return n ? `${n} field${n === 1 ? ' is' : 's are'} masked now — ▸ record shows each value as it is written` : 'no field is masked yet'; })()}</span></div>` : ''}
       ${unscanned.length ? `<div class="ds-rec-card-line"><b>${unscanned.map(r => esc(r.obj)).join(', ')}</b> not read against this target yet — unknown, not zero. Scan before calling this pair in sync.</div>` : ''}
-      ${every.found || everyChgN ? `<div class="ds-rec-card-line"><button class="ds-btn ds-btn-xs" id="dsDepTickAll" title="Tick every record the target lacks and every record the two orgs hold with different values (the source's values win), in every object read against it — parents before their children. A child whose parent is not on the way stays out; an object not read stays out. Nothing is written until you press Deploy.">✓ Tick every record — ${[every.found ? `${nf(every.found)} to insert` : '', everyChgN ? `${nf(everyChgN)} to update` : ''].filter(Boolean).join(', ')}</button>${unscanned.length ? ' <span class="ds-dep-muted">objects not read yet are not included</span>' : ''}</div>` : ''}
+
     </div>`;
 
   // ── notes: the same facts the classic header shows ──
@@ -2193,13 +2193,8 @@ function _depPaintList(p, scan, cur, s, tabDef, opts) {
   const nAll = rows.length.toLocaleString('en-US');
   // the bulk editor writes ONE value to every ticked record — the button says so, with the count, and sleeps at zero (user 2026-10-31)
   const nSel = (tabDef.k === 'chg' ? (isRoot ? _recSel.overwrite : sel.overwrite) : (isRoot ? _recSel.push : sel.push)).size;
-  // every object in one press, from the list itself (owner 2026-11-28, pointing at "✓ All 2": "This all should also
-  // select all the changed records for deployment from all objects"). "All N" keeps naming this list — its number is
-  // this list's — and the button beside it is the page's "✓ Tick every record", with the same counts.
-  const everyWords = sftkDepEveryWords((eid('dsDepTickAll') || {}).textContent);
-  const everyBtn = everyWords ? `<button class="ds-btn ds-btn-xs" data-dep-every="1" title="Every object of this deployment, not only this list: every record the target lacks and every record the two orgs hold with different values (the source's values win). A child whose parent is not on the way stays out. Nothing is written until you press Deploy.">✓ Tick all objects — ${esc(everyWords)}</button>` : '';
-  const bulk = tabDef.k === 'ins' ? `<button class="ds-btn ds-btn-xs" data-dep-bulk="all" title="Select every ${nAll} record(s) in this list${rows.length > shown.length ? ` — including the ${(rows.length - shown.length).toLocaleString('en-US')} not shown yet (Show all lists them)` : ''}">✓ All ${nAll}</button>${everyBtn}<button class="ds-btn ds-btn-xs" data-dep-bulk="none">✗ None</button><button class="ds-btn ds-btn-xs" data-dep-vals-many="1" ${nSel ? '' : 'disabled '}title="One value for every ticked record of this list: type it once, it is written on each of them — the same value on each">✏ Set one value on the ${nSel.toLocaleString('en-US')} selected</button>`
-    : tabDef.k === 'chg' ? `<button class="ds-btn ds-btn-xs" data-dep-bulk="all" title="Overwrite every ${nAll} changed record(s) in this list with the source's values">→ all ${nAll}</button>${everyBtn}<button class="ds-btn ds-btn-xs" data-dep-bulk="none">✗ None</button><button class="ds-btn ds-btn-xs" data-dep-vals-many="1" ${nSel ? '' : 'disabled '}title="One value for every ticked record of this list: type it once, it is written on each of them — the same value on each">✏ Set one value on the ${nSel.toLocaleString('en-US')} selected</button>`
+  const bulk = tabDef.k === 'ins' ? `<button class="ds-btn ds-btn-xs" data-dep-bulk="all" title="Select every ${nAll} record(s) in this list${rows.length > shown.length ? ` — including the ${(rows.length - shown.length).toLocaleString('en-US')} not shown yet (Show all lists them)` : ''}">✓ All ${nAll}</button><button class="ds-btn ds-btn-xs" data-dep-bulk="none">✗ None</button><button class="ds-btn ds-btn-xs" data-dep-vals-many="1" ${nSel ? '' : 'disabled '}title="One value for every ticked record of this list: type it once, it is written on each of them — the same value on each">✏ Set one value on the ${nSel.toLocaleString('en-US')} selected</button>`
+    : tabDef.k === 'chg' ? `<button class="ds-btn ds-btn-xs" data-dep-bulk="all" title="Overwrite every ${nAll} changed record(s) in this list with the source's values">→ all ${nAll}</button><button class="ds-btn ds-btn-xs" data-dep-bulk="none">✗ None</button><button class="ds-btn ds-btn-xs" data-dep-vals-many="1" ${nSel ? '' : 'disabled '}title="One value for every ticked record of this list: type it once, it is written on each of them — the same value on each">✏ Set one value on the ${nSel.toLocaleString('en-US')} selected</button>`
     : tabDef.k === 'ext' ? `<button class="ds-btn ds-btn-xs" data-dep-bulk="all" title="Select every ${nAll} record(s) in this list for deletion">🗑 all ${nAll}${!isRoot ? ' (no orphans)' : ''}</button><button class="ds-btn ds-btn-xs" data-dep-bulk="none">✗ None</button>`
     : tabDef.k === 'link' ? `<button class="ds-btn ds-btn-xs" data-dep-bulk="all" ${relinkBlocked ? 'disabled' : ''}>⇄ all ${nAll}</button><button class="ds-btn ds-btn-xs" data-dep-bulk="none">✗ None</button>`
     : ambRoot && sftkAmbMergeAllPlan(rows, key).length ? (n => `<button class="ds-btn ds-btn-xs" data-dep-amb-mergeall="1" title="Every name whose org holds more than one copy, one merge at a time: each opens its own picker and confirmation; Cancel stops the walk; both orgs are read again once at the end.">🔀 Merge all — ${n} merge${n === 1 ? '' : 's'}, one by one</button>`)(sftkAmbMergeAllPlan(rows, key).length) : '';
@@ -2374,7 +2369,6 @@ function _depPaintList(p, scan, cur, s, tabDef, opts) {
     touched();
     repaint();
   }));
-  host.querySelector('[data-dep-every]')?.addEventListener('click', () => eid('dsDepTickAll')?.click());
   host.querySelectorAll('[data-dep-bulk]').forEach(b => b.addEventListener('click', () => {
     const on = b.dataset.depBulk === 'all';
     // the WHOLE list (every row that matches the filter), not the 300-row
@@ -2509,8 +2503,6 @@ function _depAnyPauseTicked() {
   const { fl, ru } = _depPauseItems();
   return fl.some(x => !_depPauseSkip.has(sftkPauseKey('flow', x))) || ru.some(x => !_depPauseSkip.has(sftkPauseKey('rule', x)));
 }
-// PURE. The counts of "✓ Tick every record — 6 to insert, 5 to update", for the same button inside a list. '' = no such button.
-function sftkDepEveryWords(label) { const m = /—\s*(.+)$/.exec(String(label || '').trim()); return m ? m[1].trim() : ''; }
 // PURE. The ⏸ panel in one line, shown while it is folded (owner 2026-11-28: "give a summary when minimized"): how many
 // automations on how many objects, and what this run does to them. Only an object this run writes counts as switched
 // off or bypassed — a tick on an object with no record selected changes nothing.
@@ -2563,11 +2555,12 @@ function _depPausePaint(p) {
   const meta = (kind, x) => kind === 'flow'
     ? `${x.scheduled ? '<span class="ds-dep-pause-badge">⏰ scheduled</span>' : ''}${x.version ? `<span class="ds-dep-pause-badge">v${esc(String(x.version))}</span>` : ''}`
     : '';
+  const pkgBadge = x => { const ns = sftkPausePkg(x); return ns ? `<span class="ds-dep-pause-badge ds-dep-pause-pkg" title="Part of the managed package ${esc(ns)} installed in ${esc(tgt)} — not built in this org.">📦 package ${esc(ns)}</span>` : ''; };
   const itemName = (kind, x) => kind === 'flow' ? (x.label || x.apiName) : sftkPauseItemName(kind, x);
   const item = (kind, x, w) => {
     const st = state(kind, x, w);
     const ticked = kind === 'dupe' ? (bypass && x.on) : x.on;
-    return `<label class="ds-dep-pause-row${ticked ? '' : ' ds-dep-pause-off'}" title="${esc(kind === 'flow' && x.scheduled ? tipSched : tip(kind))}"><input type="checkbox" class="ds-dep-pause-cb" data-key="${esc(x.key)}" data-obj="${esc(x.object)}" data-kind="${kind}" ${ticked ? 'checked' : ''} ${kind === 'dupe' && !bypass ? 'disabled' : ''}><span class="ds-dep-pause-name">${esc(itemName(kind, x))}</span><span class="ds-dep-pause-meta">${meta(kind, x)}</span><span class="ds-dep-pause-state ds-dep-pause-state-${st.cls}">${esc(st.text)}</span></label>`;
+    return `<label class="ds-dep-pause-row${ticked ? '' : ' ds-dep-pause-off'}" title="${esc(kind === 'flow' && x.scheduled ? tipSched : tip(kind))}"><input type="checkbox" class="ds-dep-pause-cb" data-key="${esc(x.key)}" data-obj="${esc(x.object)}" data-kind="${kind}" ${ticked ? 'checked' : ''} ${kind === 'dupe' && !bypass ? 'disabled' : ''}><span class="ds-dep-pause-name">${esc(itemName(kind, x))}</span><span class="ds-dep-pause-meta">${pkgBadge(x)}${meta(kind, x)}</span><span class="ds-dep-pause-state ds-dep-pause-state-${st.cls}">${esc(st.text)}</span></label>`;
   };
   const card = r => {
     const secs = kinds.map(k => ({ k, items: r[k.field] || [] })).filter(x => x.items.length);

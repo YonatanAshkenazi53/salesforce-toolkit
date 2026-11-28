@@ -21,7 +21,9 @@ describe('every changed record of a scan (sftkDeployEveryChanged)', () => {
 
 describe('the page', () => {
   it('the button names inserts and updates, and is offered when there are only updates', () => {
-    expect(DV).toContain('${every.found || everyChgN ? `<div class="ds-rec-card-line"><button class="ds-btn ds-btn-xs" id="dsDepTickAll"');
+    // 2026-11-28 (owner, a box drawn left of Rescan: "should be placed here."): the button sits in the table head
+    expect(DV).toContain('<th class="ds-dep-rescan-th">${every.found || everyChgN ? `<button class="ds-btn ds-btn-xs" id="dsDepTickAll"');
+    expect(DV.split('id="dsDepTickAll"').length - 1).toBe(1);
     expect(DV).toContain("everyChgN ? `${nf(everyChgN)} to update` : ''");
   });
   it('Rescan is in the table head, and no longer a line of the card above', () => {

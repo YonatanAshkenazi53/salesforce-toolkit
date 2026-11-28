@@ -26,7 +26,7 @@ function sftkDupeRuleSelect(rows) {
   const out = [];
   for (const r of (rows || [])) {
     if (!r || !r.Id || !r.SobjectType) continue;
-    out.push({ id: r.Id, name: r.DeveloperName || r.MasterLabel || r.Id, label: r.MasterLabel || r.DeveloperName || r.Id, object: r.SobjectType });
+    out.push({ id: r.Id, name: r.DeveloperName || r.MasterLabel || r.Id, label: r.MasterLabel || r.DeveloperName || r.Id, object: r.SobjectType, ...(r.NamespacePrefix ? { pkg: String(r.NamespacePrefix) } : {}) });
   }
   return out.sort((a, b) => a.object.localeCompare(b.object) || a.label.localeCompare(b.label));
 }
@@ -39,7 +39,7 @@ async function sftkDupeRuleList(sess, objects, send) {
   if (!objs.length) return { rules: [], calls: 0 };
   const lit = s => `'${String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
   const q = await bg({ type: 'SF_QUERY_ALL', orgUrl: sess.orgUrl, sid: sess.sid, tooling: false, _silentError: true,
-    query: `SELECT Id, DeveloperName, MasterLabel, SobjectType FROM DuplicateRule WHERE IsActive = true AND SobjectType IN (${objs.map(lit).join(',')})` });
+    query: `SELECT Id, DeveloperName, MasterLabel, SobjectType, NamespacePrefix FROM DuplicateRule WHERE IsActive = true AND SobjectType IN (${objs.map(lit).join(',')})` });
   if (!q || q.error) throw new Error(`the org's duplicate rules could not be listed (${(q && q.error) || 'no answer'})`);
   return { rules: sftkDupeRuleSelect(q.records || []), calls: 1 };
 }
@@ -96,6 +96,11 @@ function sftkPauseItemName(kind, x) {
   if (kind === 'rule') return x.name;
   return x.label || x.name;
 }
+
+// PURE. The package an item of the ⏸ panel belongs to, for its badge (owner 2026-11-28, the panel's rows: "if they are
+// part of managed package say it here."). A validation rule and a duplicate rule carry the namespace they were read
+// with; a flow of an installed package is not a row (it cannot be switched) and is named in the line above the rows.
+function sftkPausePkg(x) { return x && x.pkg ? String(x.pkg) : ''; }
 
 // The summary line under the panel — what goes off, per object, in words.
 //   "Account: 2 flows, 1 validation rule, duplicate rules bypassed · Contact: 1 flow · Opportunity: nothing"
