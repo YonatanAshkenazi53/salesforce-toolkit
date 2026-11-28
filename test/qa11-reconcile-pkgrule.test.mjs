@@ -30,7 +30,7 @@ describe('a packaged rule in a dry run', () => {
   });
   it('a rule that is not ticked is still said to refuse the real run — without blaming the package', () => {
     const n = note({ what: 'a validation rule', by: 'dlrs__Not_42' }, 'dlrs__LookupParent__c', { rules: [], flows: [], rulesOn: true });
-    expect(n).toContain('is not among the rules it pauses (unticked in the ⏸ panel) — a real ▶ Deploy would be refused the same way.');
+    expect(n).toContain('dlrs__Not_42 is not ticked in the ⏸ Automation panel — a real ▶ Deploy would be refused the same way.');
     expect(n).not.toContain('package');
   });
   it('the query reads the namespace, and the page uses the shared naming', () => {

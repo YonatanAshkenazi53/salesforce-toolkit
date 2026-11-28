@@ -5989,12 +5989,14 @@ function sftkProbePauseNote(src, obj, paused) {
   if (!src || !paused) return '';
   if (src.what === 'a validation rule' && src.by) {
     if ((paused.rules || []).some(r => r.name === src.by && (!r.object || r.object === obj))) return `⏸ You ticked this rule to be paused: a real ▶ Deploy switches ${src.by} off first, so these records would NOT be refused by it. A dry run switches nothing off — that is why it still shows here.`;
-    return paused.rulesOn ? `⏸ “pause validation rules” is on, but ${src.by} is not among the rules it pauses (unticked in the ⏸ panel) — a real ▶ Deploy would be refused the same way.` : `Tick ⏸ “pause validation rules” to have a real ▶ Deploy switch ${src.by} off while it writes.`;
+    // the sentence speaks of the rule's own tick, never of the “pause validation rules” box: that box only mirrors the
+    // ticks, and it read "is on" while it stood unticked (owner 2026-11-28, a screenshot: "its not on")
+    return `⏸ ${src.by} is not ticked in the ⏸ Automation panel — a real ▶ Deploy would be refused the same way. Tick it there to have the run switch it off while it writes.`;
   }
   if (/flow/.test(src.what)) {
     const mine = (paused.flows || []).filter(f => !f.object || f.object === obj);
     if (mine.length) return `⏸ A real ▶ Deploy pauses ${mine.length} record-triggered flow${mine.length === 1 ? '' : 's'} on ${obj} (${mine.slice(0, 4).map(f => f.label).join(', ')}${mine.length > 4 ? '…' : ''}). If this error comes from ${mine.length === 1 ? 'it' : 'one of them'}, the real run would not meet it — Salesforce does not say which flow raised it. A dry run switches nothing off.`;
-    return paused.flowsOn ? '' : `If a record-triggered flow raises this, ⏸ “pause record-triggered flows” would switch it off for a real ▶ Deploy.`;
+    return `⏸ No record-triggered flow on ${obj} is ticked in the ⏸ Automation panel. If a flow raises this, tick it there and a real ▶ Deploy switches it off while it writes — Salesforce does not say which flow raised it.`;
   }
   return '';
 }

@@ -46,7 +46,10 @@ describe('a dry run says which refusals the ⏸ pauses would remove', () => {
     expect(N(rule, 'X', { rules: [], flows: [], rulesOn: true })).toMatch(/would be refused the same way/);
   });
   it('the option is off → how to pause it', () => {
-    expect(N(rule, 'X', { rules: [], flows: [], rulesOn: false })).toMatch(/^Tick ⏸ “pause validation rules”/);
+    // owner 2026-11-28 ("its not on"): the note never says the box is on — it speaks of the rule's own tick, whatever the box shows
+    expect(N(rule, 'X', { rules: [], flows: [], rulesOn: false })).toBe(N(rule, 'X', { rules: [], flows: [], rulesOn: true }));
+    expect(N(rule, 'X', { rules: [], flows: [], rulesOn: true })).not.toMatch(/is on/);
+    expect(N({ what: 'a custom error of a flow or an Apex trigger (no active validation rule here has this message)', by: '' }, 'O', { rules: [], flows: [], flowsOn: true })).toMatch(/^⏸ No record-triggered flow on O is ticked/);
   });
   it('a flow error with flows paused on the object → may not happen, said as that', () => {
     expect(N({ what: 'a custom error of a flow or an Apex trigger (no active validation rule here has this message)', by: '' }, 'O', { rules: [], flows: [{ label: 'F1', object: 'O' }], flowsOn: true })).toMatch(/If this error comes from it, the real run would not meet it/);
