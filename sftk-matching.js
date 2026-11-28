@@ -795,6 +795,78 @@ function sftkMatchSuggestionsOfDepth(fields, depth, opts) {
   return out.slice(0, 6);
 }
 
+// Keys ranked by what the RECORDS say (owner 2026-11-28: "we should improve the suggestion algorithm a lot" / "the most
+// unique combination of 3 fields or just a generic one field match"). The list above is built from field names and
+// types; this one reads the values. srcRecs / tgtRecs: the records of each org (a sample is fine); cands:
+// [{ name, kind }] where kind is 'external ID' | 'unique' | 'name' | ''. A key is whole or it is not a key: a record
+// with one of the fields empty does not hold it. Each key scores, per org that holds records, the share of ALL records
+// it names alone; the weaker org is the score (sftkMatchKeyScore's rule, unrounded). A combination is listed only when
+// every field in it earns its place: it must name more records alone than each key made of fewer of its fields, and
+// more than the best single field. A field whose values never meet across the orgs while another field pairs records
+// (a photo URL, an org's own id kept in a text field) is unique and useless: it is set apart, not ranked.
+// PURE. Returns { singles, combos, apart } — keys as [{ fields, score, exact, src, tgt, cross, gain }], best first;
+// apart: the names of the fields set aside.
+function sftkRankMatchKeys(srcRecs, tgtRecs, cands, opts) {
+  const o = opts || {};
+  const depth = Math.min(3, Math.max(1, Number(o.depth) || 1));
+  const poolSize = Math.max(2, Number(o.pool) || 8);
+  const norm = o.normalize || {};
+  const SEP = String.fromCharCode(1);
+  const C = (Array.isArray(cands) ? cands : []).filter(c => c && c.name);
+  const S = Array.isArray(srcRecs) ? srcRecs : [], T = Array.isArray(tgtRecs) ? tgtRecs : [];
+  const col = recs => { const m = {}; for (const c of C) m[c.name] = recs.map(r => sftkNormalizeValue(sftkPathValue(r, c.name), norm)); return m; };
+  const sCol = col(S), tCol = col(T);
+  const count = (cols, n, fields) => {
+    const keyCounts = new Map(); let blank = 0;
+    for (let i = 0; i < n; i++) {
+      const parts = []; let whole = true;
+      for (const f of fields) { const v = cols[f][i]; if (v === '') { whole = false; break; } parts.push(v); }
+      if (!whole) { blank++; continue; }
+      const k = parts.join(SEP); keyCounts.set(k, (keyCounts.get(k) || 0) + 1);
+    }
+    return { keyCounts, total: n, blank };
+  };
+  const alone = k => { let u = 0; for (const c of k.keyCounts.values()) if (c === 1) u++; return u; };
+  const KIND = { 'external ID': 0, unique: 1, name: 2 };
+  const kindOf = name => { const c = C.find(x => x.name === name); return c && c.kind in KIND ? KIND[c.kind] : 3; };
+  const memo = new Map();
+  const evalKey = fields => {
+    const sig = [...fields].sort().join(SEP);
+    if (memo.has(sig)) return memo.get(sig);
+    const src = count(sCol, S.length, fields), tgt = count(tCol, T.length, fields);
+    const held = [src, tgt].filter(k => k.total > 0);
+    const exact = held.length ? Math.min(...held.map(k => alone(k) / k.total)) : null;
+    const r = { fields: [...fields], src, tgt, cross: sftkCrossOrgPreview(src, tgt), exact, score: exact === null ? null : Math.round(exact * 100) };
+    memo.set(sig, r); return r;
+  };
+  const better = (a, b) => (b.exact - a.exact) || (a.fields.length - b.fields.length) || (kindOf(a.fields[0]) - kindOf(b.fields[0])) || (b.cross.matchedUnique - a.cross.matchedUnique) || a.fields.join().localeCompare(b.fields.join());
+  const held = C.map(c => evalKey([c.name])).filter(r => r.exact !== null && (S.length === 0 || r.src.blank < r.src.total) && (T.length === 0 || r.tgt.blank < r.tgt.total));
+  const meets = r => r.cross.matchedUnique + r.cross.ambiguous;
+  const somePair = S.length > 0 && T.length > 0 && held.some(r => r.cross.matchedUnique > 0);
+  const apart = somePair ? held.filter(r => meets(r) === 0).map(r => r.fields[0]) : [];
+  const singles = held.filter(r => !apart.includes(r.fields[0])).sort(better);
+  if (depth < 2 || singles.length < 2) return { singles, combos: [], apart };
+  // the fields worth combining: the ones with the most different values, whatever they name alone (a city names no
+  // record alone and still splits two people of one name)
+  const spread = r => Math.min(...[r.src, r.tgt].filter(k => k.total > 0).map(k => k.keyCounts.size / k.total));
+  const pool = [...singles].sort((a, b) => spread(b) - spread(a) || better(a, b)).slice(0, poolSize).map(r => r.fields[0]);
+  const order = fields => [...fields].sort((a, b) => kindOf(a) - kindOf(b) || evalKey([b]).exact - evalKey([a]).exact || a.localeCompare(b));
+  const combos = [];
+  const subsets = fields => { const out = []; for (let m = 1; m < (1 << fields.length) - 1; m++) out.push(fields.filter((_, i) => m & (1 << i))); return out; };
+  const tryKey = fields => {
+    const r = evalKey(fields);
+    const under = Math.max(...subsets(fields).map(s => evalKey(s).exact));
+    if (somePair && meets(r) === 0) return;
+    if (r.exact > under + 1e-9 && r.exact > singles[0].exact + 1e-9) combos.push({ ...r, fields: order(fields), gain: r.exact - under });
+  };
+  for (let a = 0; a < pool.length; a++) for (let b = a + 1; b < pool.length; b++) {
+    tryKey([pool[a], pool[b]]);
+    if (depth >= 3) for (let c = b + 1; c < pool.length; c++) tryKey([pool[a], pool[b], pool[c]]);
+  }
+  combos.sort(better);
+  return { singles, combos, apart };
+}
+
 // ── Global attach (classic-script export) ─────────────────────────────────
 if (typeof globalThis !== 'undefined') {
   globalThis.sftkNormalizeValue      = sftkNormalizeValue;
@@ -808,6 +880,7 @@ if (typeof globalThis !== 'undefined') {
   globalThis.sftkKeyStats            = sftkKeyStats;
   globalThis.sftkCrossOrgPreview     = sftkCrossOrgPreview;
   globalThis.sftkMatchKeyScore       = sftkMatchKeyScore;
+  globalThis.sftkRankMatchKeys       = sftkRankMatchKeys;
   globalThis.sftkMemoryMerge         = sftkMemoryMerge;
   globalThis.sftkIdentityPrepass     = sftkIdentityPrepass;
   globalThis.sftkTakeIdPairs         = sftkTakeIdPairs;

@@ -2416,6 +2416,15 @@ async function _matchOrgKeyCounts(objType, sess, fields, normalize, strategy, ti
   }
 }
 
+// The records a list of keys is measured on (sftkRankMatchKeys): the first 2,000 of the object, the given fields, one
+// call. Throws when the org refuses the read.
+async function sftkMatchSampleRead(objType, sess, fields) {
+  const q = await sendBg({ type: 'SF_QUERY', orgUrl: sess.orgUrl, sid: sess.sid, tooling: false, _suppressError: true,
+    query: `SELECT ${['Id', ...(fields || []).filter(Boolean)].join(',')} FROM ${objType} LIMIT 2000` });
+  if (!q || q.error) throw new Error((q && q.error) || 'no answer');
+  return q.records || [];
+}
+
 // Full analysis: both orgs (graceful "org not open" per side) + cross-org
 // preview when both sides produced counts.
 async function sftkAnalyzeMatchKey(objType, profile, srcFields, tgtFields, normalize, strategy, tiered) {

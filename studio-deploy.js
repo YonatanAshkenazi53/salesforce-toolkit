@@ -1283,6 +1283,9 @@ function sftkDeploySetParentMatchField(tree, step, field) {
   }
   return n;
 }
+// PURE. Composite cannot be offered when the parent has fewer than two fields a key can be built of — unless the key
+// in use is already composite, which must stay editable.
+function sftkParentNoSecondField(candCount, strategy) { return candCount < 2 && strategy !== 'composite'; }
 // ✏ on a parent row (user 2026-11-07: "matching of parents selection should have all of the features from
 // the pic above" / "כולל ההמלצות"): the deployment's Matching kit for a parent outside it — Single field or
 // External ID, 💡 Suggestions graded live against both orgs, 🧪 Test this key, Match on source ↔ target. The
@@ -1319,6 +1322,11 @@ async function _depParentMatchEdit(p, scan, step) {
   const optsHtml = () => cands.filter(f => strategy !== 'externalId' || f.ext)
     .map(f => `<option value="${esc(f.name)}" ${f.name === chosen ? 'selected' : ''}>${esc(f.label)} (${esc(f.name)})${f.why ? ` — ${f.why}` : ''}${f.inTgt ? '' : ` — not in ${esc(orgLabel(p.targetOrg))}`}</option>`).join('');
   const hasExt = cands.some(f => f.ext);
+  // a composite key needs a second field: with one candidate there is none to add, so Composite is greyed out and the
+  // window says why (owner 2026-11-28, OperatingHours with Name alone: "we should say it to the user and make the
+  // feature greyed out"). A key that is already composite stays editable.
+  const noSecond = sftkParentNoSecondField(cands.length, strategy);
+  const noSecondWhy = noSecond ? `Composite needs a second field, and ${cands[0] ? `${cands[0].label} (${cands[0].name})` : 'the one in the list'} is the only field of ${step.refObj} a parent can be matched by.` : '';
   const radio = (v, lbl, dis, title) => `<label class="ds-match-strat" style="display:inline-flex;align-items:center;gap:4px;font-size:12px;${dis ? 'opacity:.55;cursor:not-allowed' : 'cursor:pointer'}" title="${esc(title)}"><input type="radio" name="dsPmStrat" value="${v}" ${strategy === v ? 'checked' : ''} ${dis ? 'disabled' : ''}> ${lbl}</label>`;
   showModal(`
     <div class="ds-modal-header">✏ ${esc(step.refObj)} — how is the parent found in ${esc(orgLabel(p.targetOrg))}?</div>
@@ -1329,11 +1337,12 @@ async function _depParentMatchEdit(p, scan, step) {
           <span class="ds-rec-display-lbl">Matching:</span>
           ${radio('field', 'Single field', false, 'One field is the identity — classic: Name. Example: Account Name.')}
           ${radio('externalId', 'External ID', !hasExt, hasExt ? 'A dedicated unique field, the strongest key: it survives renames.' : `No external ID field on ${step.refObj} in ${orgLabel(p.sourceOrg)} — add one in Setup to enable`)}
-          ${radio('composite', 'Composite', false, 'Several fields together are the identity — for a parent no single field tells apart. Example: Last Name + First Name. A parent with one of the fields empty is not found by this key.')}
+          ${radio('composite', 'Composite', noSecond, noSecond ? noSecondWhy : 'Several fields together are the identity — for a parent no single field tells apart. Example: Last Name + First Name. A parent with one of the fields empty is not found by this key.')}
           <span style="flex:1"></span>
           <button class="ds-btn ds-btn-xs" id="dsPmTest" title="Grade this key against both live orgs: populated% + unique% per org and a cross-org match preview">🧪 Test this key</button>
-          <button class="ds-btn ds-btn-xs" id="dsPmSug" title="Ranked single-field keys for ${esc(step.refObj)}, each graded against both live orgs">💡 Suggestions</button>
+          <button class="ds-btn ds-btn-xs" id="dsPmSug" title="Keys for ${esc(step.refObj)} — one field, or the most unique combination of up to 3 — measured on the records of both live orgs">💡 Suggestions</button>
         </div>
+        ${noSecond ? `<div class="ds-subtext" id="dsPmNoSecond" style="font-size:11.5px;margin-top:6px">${esc(noSecondWhy)}</div>` : ''}
         <div class="ds-rec-display-row" style="margin-top:8px">
           <div class="ds-rec-mf-col"><span class="ds-rec-display-lbl">Match on source:</span><select id="dsDepPmatchSel" class="ds-select ds-select-sm ds-pm-first">${optsHtml()}</select>
             <span id="dsPmMore" class="ds-pm-more"></span></div>
@@ -1384,11 +1393,74 @@ async function _depParentMatchEdit(p, scan, step) {
     catch (e) { out.innerHTML = `<div class="ds-drift-compare-err">⚠ Key test failed: ${esc((typeof sftkFriendlyError === 'function' ? sftkFriendlyError(e?.message || String(e)).message : String(e)))}</div>`; }
     b.disabled = false; b.textContent = '🧪 Test this key';
   });
-  eid('dsPmSug')?.addEventListener('click', async ev => {
-    const b = ev.currentTarget; b.disabled = true; b.textContent = '⏳ grading…';
-    // the suggestions are single-field keys: asking for them while a composite key is open goes back to Single field
-    // (owner 2026-11-28, a screenshot of Composite above the single-field suggestions: "i think we sohuld go single field here")
-    if (strategy === 'composite') { strategy = 'field'; more = []; const r = document.querySelector('input[name="dsPmStrat"][value="field"]'); if (r) r.checked = true; sel.innerHTML = optsHtml(); paintMore(); tgtLine(); }
+  eid('dsPmSug')?.addEventListener('click', ev => {
+    const b = ev.currentTarget;
+    // Which kind of key? (owner 2026-11-28: "can we ask the user if he wants the most unique combination of 3 fields
+    // or just a generic one field match suggestion?"). Both are ranked by the records of both orgs — one read per org.
+    b.disabled = false; b.textContent = '💡 Suggestions';
+    if (!noSecond && !ev.sftkKind) {
+      out.innerHTML = `<div class="ds-pm-ask" style="border-top:1px solid var(--border);padding-top:8px">
+        <div style="font-size:11.5px;font-weight:600;margin-bottom:6px">💡 Which kind of key should be suggested?</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="ds-btn ds-btn-xs" data-pm-kind="one" title="The single fields of ${esc(step.refObj)} that name the most records alone, in both orgs">One field</button>
+          <button class="ds-btn ds-btn-xs" data-pm-kind="combo" title="Two or three fields that together name more records alone than any one of them — measured on the records of both orgs">The most unique combination — up to 3 fields</button>
+        </div>
+        <div class="ds-subtext" style="font-size:11.5px;margin-top:6px">Either way the records of ${esc(step.refObj)} are read once from each org (the first 2,000) and every key is measured on them: how many records hold it and how many it names alone.</div></div>`;
+      out.querySelectorAll('[data-pm-kind]').forEach(k => k.addEventListener('click', () => _pmSuggest(k.dataset.pmKind)));
+      return;
+    }
+    return _pmSuggest('one');
+  });
+  // the records both orgs hold, read once per window
+  let _pmSample = null;
+  const _pmRead = async () => {
+    if (_pmSample) return _pmSample;
+    const flds = cands.filter(c => c.inTgt).slice(0, 30);
+    const read = s => sftkMatchSampleRead(step.refObj, s, flds.map(f => f.name));
+    const src = await read(sess);
+    let tgt = [], tgtErr = null;
+    if (!tSess) tgtErr = `org not open — open ${orgLabel(p.targetOrg)} in a Chrome tab`;
+    else try { tgt = await read(tSess); } catch (e) { tgtErr = (typeof sftkFriendlyError === 'function' ? sftkFriendlyError(e?.message || String(e)).message : String(e?.message || e)); }
+    return (_pmSample = { flds, src, tgt, tgtErr });
+  };
+  const _pmLabel = n => { const c = cands.find(x => x.name === n); return c ? c.label : n; };
+  const _pmUse = fields => {
+    chosen = fields[0]; more = fields.slice(1, 3);
+    const c = cands.find(x => x.name === chosen);
+    strategy = fields.length > 1 ? 'composite' : (strategy === 'externalId' && c && c.ext) ? 'externalId' : 'field';
+    const r = document.querySelector(`input[name="dsPmStrat"][value="${strategy}"]`); if (r) r.checked = true;
+    sel.innerHTML = optsHtml(); paintMore(); tgtLine();
+  };
+  const _pmSuggest = async kind => {
+    const b = eid('dsPmSug'); if (!b) return;
+    b.disabled = true; b.textContent = '⏳ reading both orgs…';
+    const done = () => { b.disabled = false; b.textContent = '💡 Suggestions'; };
+    // a one-field suggestion under a composite key goes back to Single field (owner 2026-11-28: "i think we sohuld go single field here")
+    if (kind === 'one' && strategy === 'composite') { strategy = 'field'; more = []; const r = document.querySelector('input[name="dsPmStrat"][value="field"]'); if (r) r.checked = true; sel.innerHTML = optsHtml(); paintMore(); tgtLine(); }
+    out.innerHTML = `<div class="ds-subtext" style="font-size:11.5px">Reading ${esc(step.refObj)} in both orgs and measuring every key…</div>`;
+    let ranked = null, sample = null;
+    try { sample = await _pmRead(); ranked = sftkRankMatchKeys(sample.src, sample.tgt, sample.flds.map(f => ({ name: f.name, kind: f.why })), { depth: kind === 'combo' ? 3 : 1 }); } catch (_) { ranked = null; }
+    if (ranked && ranked.singles.length) {
+      const capped = sample.src.length >= 2000 || sample.tgt.length >= 2000;
+      const best = ranked.singles[0];
+      const list = kind === 'combo' ? ranked.combos.slice(0, 4) : ranked.singles.slice(0, 4);
+      const row = (k, i) => {
+        const src = { ...k.src, sampled: sample.src.length >= 2000 }, tgt = sample.tgtErr ? null : { ...k.tgt, sampled: sample.tgt.length >= 2000 };
+        const g = _matchAnalysisHtml({ src, tgt, srcErr: null, tgtErr: sample.tgtErr, cross: tgt ? k.cross : null }, clone, true);
+        const why = k.fields.length > 1 ? `names more records alone than ${_pmLabel(best.fields[0])} does (${best.score}/100)` : ((cands.find(c => c.name === k.fields[0]) || {}).why || '');
+        return `<div class="ds-pm-sug" style="display:flex;gap:8px;align-items:flex-start;border-top:1px solid var(--border);padding:6px 0">
+          <div style="flex:1">${i === 0 ? '<span title="The highest score of this list">★</span> ' : ''}<b>${esc(k.fields.map(_pmLabel).join(' + '))}</b> <span class="ds-subtext">${esc(why)}</span>${g}</div>
+          <button class="ds-btn ds-btn-xs" data-pm-usekey="${esc(k.fields.join(','))}">Use</button></div>`;
+      };
+      const none = kind === 'combo' && !list.length;
+      out.innerHTML = `<div style="font-size:11.5px;font-weight:600;margin-bottom:2px">💡 ${kind === 'combo' ? 'The most unique combinations' : 'One-field keys'} — measured on the records of both orgs${capped ? ' (the first 2,000 of each)' : ''}</div>
+        ${none ? `<div class="ds-subtext" style="font-size:11.5px;margin:4px 0">No combination names more records alone than ${esc(_pmLabel(best.fields[0]))} does on its own (${best.score}/100). The one-field keys:</div>` : ''}
+        ${(none ? ranked.singles.slice(0, 4) : list).map(row).join('')}
+        ${ranked.apart.length ? `<div class="ds-subtext" style="font-size:11.5px;border-top:1px solid var(--border);padding-top:6px">Left out: ${esc(ranked.apart.slice(0, 3).map(_pmLabel).join(', '))}${ranked.apart.length > 3 ? ` and ${ranked.apart.length - 3} more` : ''} — unique in each org, but no value of ${ranked.apart.length === 1 ? 'it' : 'them'} is in both orgs, so no parent would be found by ${ranked.apart.length === 1 ? 'it' : 'them'}.</div>` : ''}`;
+      out.querySelectorAll('[data-pm-usekey]').forEach(u => u.addEventListener('click', () => { _pmUse(u.dataset.pmUsekey.split(',')); u.textContent = '✓ chosen'; }));
+      return done();
+    }
+    // the records could not be read or hold nothing to measure: the list built from the fields themselves
     if (!sugs.length) { out.innerHTML = '<div class="ds-subtext">No single-field key stands out on this object — Name stays the default.</div>'; b.disabled = false; b.textContent = '💡 Suggestions'; return; }
     out.innerHTML = `<div class="ds-subtext" style="font-size:11.5px">Grading ${sugs.length} keys against both orgs…</div>`;
     const rows = [];
@@ -1410,7 +1482,7 @@ async function _depParentMatchEdit(p, scan, step) {
       u.textContent = '✓ chosen';
     }));
     b.disabled = false; b.textContent = '💡 Suggestions';
-  });
+  };
   eid('dsDepPmatchGo')?.addEventListener('click', async () => {
     const key = keyNow();
     if (!key[0]) return;

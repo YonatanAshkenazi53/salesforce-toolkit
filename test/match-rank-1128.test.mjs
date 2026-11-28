@@ -1,0 +1,83 @@
+// 2026-11-28 (owner): "we should improve the suggestion algorithm a lot" / "can we ask the user if he wants the most
+// unique combination of 3 fields or just a generic one field match suggestion?" — keys ranked by the records.
+import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+
+const MT = readFileSync(new URL('../sftk-matching.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+const DV = readFileSync(new URL('../studio-deploy.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+const grab = name => { const a = MT.indexOf('function ' + name + '('); let d = 0, i = MT.indexOf('{', a); for (; i < MT.length; i++) { if (MT[i] === '{') d++; else if (MT[i] === '}' && --d === 0) break; } return MT.slice(a, i + 1); };
+const rank = new Function(['sftkNormalizeValue', 'sftkPathValue', 'sftkCrossOrgPreview', 'sftkRankMatchKeys'].map(grab).join('\n') + '\nreturn sftkRankMatchKeys;')();
+
+const C = [{ name: 'Name', kind: 'name' }, { name: 'City', kind: '' }, { name: 'Email', kind: '' }, { name: 'Code', kind: 'external ID' }];
+const people = [
+  { Name: 'Dana Levi', City: 'Haifa', Email: 'dana@a.com', Code: null },
+  { Name: 'Dana Levi', City: 'Eilat', Email: 'dana@b.com', Code: null },
+  { Name: 'Omer Paz',  City: 'Haifa', Email: null,         Code: null },
+  { Name: 'Noa Bar',   City: 'Haifa', Email: 'noa@a.com',  Code: null },
+];
+
+describe('keys ranked by the records of both orgs', () => {
+  it('one field: the field that names the most records alone comes first; a field no record holds is not listed', () => {
+    const r = rank(people, people, C, { depth: 1 });
+    expect(r.combos).toEqual([]);
+    expect(r.singles.map(k => k.fields[0])).toEqual(['Email', 'Name', 'City']);
+    expect(r.singles.map(k => k.score)).toEqual([75, 50, 25]);
+  });
+  it('a combination is listed only when every field earns its place, and it says what it adds', () => {
+    const r = rank(people, people, C, { depth: 3 });
+    const top = r.combos[0];
+    expect(top.fields).toEqual(['Name', 'City']);            // the name first, then what tells the two Danas apart
+    expect(top.score).toBe(100);
+    expect(top.gain).toBeCloseTo(0.5);
+    // Name + City + Email names no more records than Name + City: it is not offered
+    expect(r.combos.some(k => k.fields.length === 3)).toBe(false);
+    // Name + Email leaves the record without an e-mail out — a whole key or none — and names no more than Email alone
+    expect(r.combos.some(k => k.fields.join() === 'Name,Email')).toBe(false);
+  });
+  it('the weaker org is the score; an org with no records does not weaken a key', () => {
+    const tgt = [{ Name: 'A', City: 'x' }, { Name: 'A', City: 'x' }, { Name: 'B', City: 'y' }, { Name: 'C', City: 'y' }];
+    const src = [{ Name: 'A', City: 'x' }, { Name: 'B', City: 'y' }];
+    expect(rank(src, tgt, C, { depth: 1 }).singles.find(k => k.fields[0] === 'Name').score).toBe(50);
+    expect(rank(src, [], C, { depth: 1 }).singles.find(k => k.fields[0] === 'Name').score).toBe(100);
+  });
+  it('the pairs across the orgs are counted with the same whole key', () => {
+    const tgt = [{ Name: 'Dana Levi', City: 'Haifa' }, { Name: 'Dana Levi', City: 'Eilat' }, { Name: 'Else', City: 'Haifa' }];
+    const top = rank(people, tgt, C, { depth: 2 }).combos[0];
+    expect(top.fields).toEqual(['Name', 'City']);
+    expect(top.cross).toEqual({ sourceTotal: 4, matchedUnique: 2, ambiguous: 0, unmatched: 2 });
+  });
+  it('nothing to rank: no records, or no candidates', () => {
+    expect(rank([], [], C, { depth: 3 })).toEqual({ singles: [], combos: [], apart: [] });
+    expect(rank(people, people, [], { depth: 3 })).toEqual({ singles: [], combos: [], apart: [] });
+  });
+  it('a field unique in each org whose values never meet is set apart when another field pairs records', () => {
+    const CC = [{ name: 'Name', kind: 'name' }, { name: 'Photo', kind: '' }];
+    const src = [{ Name: 'A', Photo: '/s/1' }, { Name: 'B', Photo: '/s/2' }, { Name: 'B', Photo: '/s/3' }];
+    const tgt = [{ Name: 'A', Photo: '/t/1' }, { Name: 'B', Photo: '/t/2' }];
+    const r = rank(src, tgt, CC, { depth: 3 });
+    expect(r.apart).toEqual(['Photo']);
+    expect(r.singles.map(k => k.fields[0])).toEqual(['Name']);
+    expect(r.combos).toEqual([]);
+    // with nothing pairing anywhere (a target that holds other records) nothing is set apart: it may all be new
+    expect(rank(src, [{ Name: 'Z', Photo: '/t/9' }], CC, { depth: 1 }).apart).toEqual([]);
+  });
+  it('a combination that does not beat the best single field is not offered', () => {
+    const CC = [{ name: 'Name', kind: 'name' }, { name: 'First', kind: '' }, { name: 'Title', kind: '' }];
+    const recs = [{ Name: 'a b', First: 'a', Title: 'x' }, { Name: 'a c', First: 'a', Title: 'y' }, { Name: 'd e', First: 'd', Title: 'x' }];
+    expect(rank(recs, recs, CC, { depth: 3 }).combos).toEqual([]);
+  });
+});
+
+describe('the parent window asks which kind of key', () => {
+  it('two choices, one read per org, the old list only as the fallback', () => {
+    expect(DV).toContain('data-pm-kind="one"');
+    expect(DV).toContain('data-pm-kind="combo"');
+    expect(DV).toContain("{ depth: kind === 'combo' ? 3 : 1 }");
+    expect(DV).toContain('if (_pmSample) return _pmSample;');
+    expect(DV.indexOf('sftkRankMatchKeys(sample.src')).toBeLessThan(DV.indexOf('No single-field key stands out'));
+  });
+  it('a window with one field to match by is not asked; using a combination switches to Composite', () => {
+    expect(DV).toContain('if (!noSecond && !ev.sftkKind) {');
+    expect(DV).toContain("strategy = fields.length > 1 ? 'composite' :");
+  });
+});

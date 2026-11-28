@@ -77,8 +77,15 @@ describe('the paths that find the parent', () => {
     expect(REC).toContain("...(byFields.length > 1 ? { matching: { strategy: 'composite', fields: byFields, normalize: {} } } : {})");
   });
   it('the dialog offers Composite with a second and third field, and refuses one field under it', () => {
-    expect(DV).toContain("${radio('composite', 'Composite', false,");
+    expect(DV).toContain("${radio('composite', 'Composite', noSecond,");
     expect(DV).toContain('data-pm-more="${i}"');
+  });
+  // owner 2026-11-28 (OperatingHours, Name alone): "we should say it to the user and make the feature greyed out"
+  it('Composite is greyed out, with the reason on screen, when the parent has one field to match by', () => {
+    const a = DV.indexOf('function sftkParentNoSecondField('); const f = new Function('return ' + DV.slice(a, DV.indexOf('}', a) + 1))();
+    expect([f(1, 'field'), f(0, 'field'), f(2, 'field'), f(1, 'composite'), f(1, 'externalId')]).toEqual([true, true, false, false, true]);
+    expect(DV).toContain('id="dsPmNoSecond"');
+    expect(DV).toContain("is the only field of ${step.refObj} a parent can be matched by.");
     expect(DV).toContain("if (strategy === 'composite' && key.length < 2) return showToast('A composite key needs a second field");
   });
 });
