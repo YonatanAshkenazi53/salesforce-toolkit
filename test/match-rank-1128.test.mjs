@@ -127,3 +127,24 @@ describe('a row of the automation panel says when it belongs to a package', () =
     expect(DV).toContain('📦 package ${esc(ns)}</span>');
   });
 });
+
+// owner 2026-11-28, the Sync status strip: "in this screen,, we should show the latest first"
+describe('the Sync status tiles show the latest scan first', () => {
+  const SC = readFileSync(new URL('../studio-core.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const a = SC.indexOf('function sftkSyncTileOrder('); let d = 0, i = SC.indexOf('{', a); for (; i < SC.length; i++) { if (SC[i] === '{') d++; else if (SC[i] === '}' && --d === 0) break; }
+  const order = new Function('return ' + SC.slice(a, i + 1))();
+  it('by the time of the scan, whatever differs; a tie goes to the one with more to do', () => {
+    const tiles = [
+      { id: 'old-big', at: '2026-11-28T10:00:00.000Z', drift: 900 },
+      { id: 'new-clean', at: '2026-11-28T12:00:00.000Z', drift: 0 },
+      { id: 'mid-ms', at: Date.parse('2026-11-28T11:00:00.000Z'), drift: 5 },
+      { id: 'new-busy', at: '2026-11-28T12:00:00.000Z', drift: 1, kidNeed: 3 },
+      { id: 'no-time', at: undefined, drift: 50 },
+    ];
+    expect(order(tiles).map(t => t.id)).toEqual(['new-busy', 'new-clean', 'mid-ms', 'old-big', 'no-time']);
+  });
+  it('the strip uses it and says so', () => {
+    expect(SC).toContain('  sftkSyncTileOrder(tiles);');
+    expect(SC).toContain('from your last scans · latest first');
+  });
+});

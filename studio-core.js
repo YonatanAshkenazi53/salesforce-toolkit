@@ -1711,10 +1711,10 @@ function _syncStatusStripHtml() {
       src: p.sourceOrg, tgt: p.targetOrg, at: s.runAt });
   }
   if (!tiles.length) return '';
-  tiles.sort((a, b) => (b.drift + b.kidNeed + b.fMiss) - (a.drift + a.kidNeed + a.fMiss));
+  sftkSyncTileOrder(tiles);
   return `
     <div class="ds-sync-strip">
-      <div class="ds-sync-strip-title">Sync status <span class="ds-sync-strip-sub">from your last scans</span></div>
+      <div class="ds-sync-strip-title">Sync status <span class="ds-sync-strip-sub">from your last scans · latest first</span></div>
       <div class="ds-sync-tiles">
         ${tiles.slice(0, 6).map(t => {
           const clean = !t.stale && t.drift === 0 && !t.kidNeed && !t.fMiss;
@@ -2154,4 +2154,13 @@ if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined' &
     }
   }).observe(document.documentElement, { childList: true, subtree: true, characterData: true });
   if (document.body) sftkFlaskify(document.body);
+}
+
+// PURE. The Sync status tiles, the latest scan first (owner 2026-11-28, the strip on Connected Orgs: "we should show the
+// latest first" — it was ordered by how much differs, so a scan of a minute ago could sit last, or past the six shown).
+// Two scans of the same moment: the one with more to do first. Sorts in place and returns the list.
+function sftkSyncTileOrder(tiles) {
+  const t = x => { const n = typeof x.at === 'number' ? x.at : Date.parse(x.at); return Number.isFinite(n) ? n : 0; };
+  const work = x => (x.drift || 0) + (x.kidNeed || 0) + (x.fMiss || 0);
+  return (tiles || []).sort((a, b) => t(b) - t(a) || work(b) - work(a));
 }
