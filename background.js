@@ -3954,6 +3954,28 @@ function buildCopyFields(describe) {
     .map(f => f.name)];
 }
 
+// ── The licence terms, held by the background too (owner 2026-11-28: "Did we make sure you can't use the app if you
+// didn't accept the terms in the first usage?"). The three pages ask before they boot; until this, nothing behind them
+// did: the dispatcher served any extension page, and the trace hotkey wrote to the org with no page open at all. The
+// version is repeated here because this worker cannot importScripts sftk-terms.js — a test holds the two together.
+const SFTK_BG_TERMS_VERSION = 3;
+const SFTK_BG_TERMS_REFUSAL = 'The licence terms have not been accepted in this browser — open the Toolkit and accept them first. Nothing was read or changed.';
+let _sftkBgTermsOk = false;   // what storage holds, kept current by the listener below
+// PURE. Same rule as the pages: a readable record, with a date, of this version or a later one.
+function sftkBgTermsAccepted(stored, want) {
+  if (!stored || typeof stored !== 'object' || !stored.acceptedAt) return false;
+  const have = Number(stored.version);
+  return Number.isFinite(have) && Number.isFinite(Number(want)) && have >= Number(want);
+}
+async function sftkBgTermsOk() {
+  if (_sftkBgTermsOk) return true;
+  try { const g = await chrome.storage.local.get('sftk_terms_accepted'); _sftkBgTermsOk = sftkBgTermsAccepted(g && g.sftk_terms_accepted, SFTK_BG_TERMS_VERSION); } catch (_) { /* unreadable = not accepted */ }
+  return _sftkBgTermsOk;
+}
+try { sftkBgTermsOk(); } catch (_) { /* no storage in a test harness */ }   // warm, so the first message of a worker life is not held up
+// the record changed (accepted just now, or cleared with the extension's data): the worker follows at once
+try { chrome.storage.onChanged.addListener((ch, area) => { if (area === 'local' && ch && ch.sftk_terms_accepted) _sftkBgTermsOk = sftkBgTermsAccepted(ch.sftk_terms_accepted.newValue, SFTK_BG_TERMS_VERSION); }); } catch (_) { /* no storage in a test harness */ }
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   // Belt-and-braces sender check (audit S9): only this extension's own pages
   // may drive the dispatcher. Safe by construction today (no
@@ -3968,8 +3990,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   // A run belongs to the page that asks for it (2026-11-15, see _runClaimPort).
   // Claimed here, where the sender is known; the dispatcher reaches _beginRun
   // in this same synchronous stretch, so nothing can connect in between.
-  if (SFTK_RUN_MESSAGES.has(message?.type)) _runClaimPort(sender);
-  handleMessage(message).then(sendResponse).catch(err => {
+  // The claim and the dispatch stay in ONE synchronous stretch — also when the terms had to be read first.
+  const go = () => { if (SFTK_RUN_MESSAGES.has(message?.type)) _runClaimPort(sender); return handleMessage(message); };
+  (_sftkBgTermsOk ? go() : sftkBgTermsOk().then(ok => ok ? go() : { error: SFTK_BG_TERMS_REFUSAL, termsNotAccepted: true })).then(sendResponse).catch(err => {
     const resp = { error: err.message || String(err) };
     if (err.sfBody) resp.sfBody = err.sfBody;  // include raw SF 401 body for diagnostics
     // a deploy Salesforce accepted whose end was not seen: the caller must not read this as a refusal
@@ -6093,7 +6116,9 @@ async function sftkHotkeyToggleTrace() {
 }
 
 chrome.commands?.onCommand?.addListener(cmd => {
-  if (cmd === 'toggle-trace') sftkHotkeyToggleTrace();
+  if (cmd !== 'toggle-trace') return;
+  // no terms, no write: the hotkey opens the Toolkit, whose first screen is the terms
+  sftkBgTermsOk().then(ok => { if (ok) return sftkHotkeyToggleTrace(); try { chrome.tabs.create({ url: chrome.runtime.getURL('popup.html') }); } catch (_) {} });
 });
 chrome.alarms?.onAlarm?.addListener(a => {
   if (a.name !== HOTKEY_TRACE_ALARM) return;

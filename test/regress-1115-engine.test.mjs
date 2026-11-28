@@ -71,6 +71,8 @@ const makeWorker = () => new Function(`
   ${sliceBlock('const MESSAGE_CONTRACTS = {', '\n};')}
   ${sliceFn('dispatchMessage')}
   ${sliceFn('handleMessage')}
+  // the licence terms count as accepted here (2026-11-28: the listener asks the background's own check first)
+  let _sftkBgTermsOk = true; const sftkBgTermsOk = async () => true; const SFTK_BG_TERMS_REFUSAL = '';
   ${sliceBlock('chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {', '\n});')}
   // a message as a Studio page sends it; doc = that page's documentId (null = a sender Chrome gives no id for)
   const send = (message, doc) => new Promise(resolve => {

@@ -502,6 +502,8 @@ describe('H1. a page-side create states its own duplicate-rule choice', () => {
     ${sliceBlock('const MESSAGE_CONTRACTS = {', '\n};')}
     ${sliceFn('dispatchMessage')}
     ${sliceFn('handleMessage')}
+    // the licence terms count as accepted here (2026-11-28: the listener asks the background's own check first)
+    let _sftkBgTermsOk = true; const sftkBgTermsOk = async () => true; const SFTK_BG_TERMS_REFUSAL = '';
     ${sliceBlock('chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {', '\n});')}
     const send = message => new Promise(resolve => { onMessage(message, { id: 'ext', url: 'chrome-extension://ext/studio.html', documentId: 'docB' }, resolve); });
     return { send, fetches, sfCollectionsCreate };
