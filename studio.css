@@ -7080,3 +7080,8 @@ a.ds-dep-open:hover { text-decoration: underline; }
 .ds-ve-own-final { display: block; font-size: 13px; margin-bottom: 2px; }
 .ds-ve-land-ok { color: var(--c-ok-fg, #15803d); }
 :root.ds-dark .ds-ve-land-ok { color: #4ade80; }
+
+/* 🧪 the dry-run dialog's choice of how much to check (2026-11-30) */
+.ds-dryrun-scope { border-left: 3px solid var(--brand); font-size: 12px; line-height: 1.5; color: var(--text); }
+.ds-dryrun-scope-opt { display: flex; align-items: flex-start; gap: 8px; margin-top: 8px; cursor: pointer; }
+.ds-dryrun-scope-opt input { margin-top: 3px; flex: 0 0 auto; accent-color: var(--brand); }

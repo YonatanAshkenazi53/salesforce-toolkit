@@ -207,3 +207,40 @@ describe('every record of a query travels to the page in parts', () => {
     expect(BG).toContain("SF_QUERY_ALL_PART:           { required: ['orgUrl', 'sid', 'query'] },");
   });
 });
+
+// 2026-11-30 (owner): "Can dry run support 100k records as well?" — a choice in the dry-run dialog, per dry run.
+describe('a dry run of every selected record is a choice', () => {
+  const P = new Function(`const SFTK_PROBE_UPD_MAX = 5000, SFTK_PROBE_ALL_MAX = 50000; ${slice(RC, 'sftkProbeEta')} ${slice(RC, 'sftkProbeScopeHtml')}; return { sftkProbeEta, sftkProbeScopeHtml };`)();
+  const limits = new Function(`${slice(BG, 'sftkProbeLimits')}; return sftkProbeLimits;`)();
+  it('the time is said from what was measured: reading every selected record, then checking', () => {
+    expect(P.sftkProbeEta(5000, 50000)).toBe('about 1 minute');      // measured: 70 seconds
+    expect(P.sftkProbeEta(50000, 50000)).toBe('about 4 minutes');    // measured: 239 seconds
+    expect(P.sftkProbeEta(5000, 6000)).toBe('about 25 seconds');
+    expect(P.sftkProbeEta(200)).toBe('about 5 seconds');
+  });
+  it('no choice is shown while every object has 5,000 or fewer selected', () => {
+    expect(P.sftkProbeScopeHtml(5000)).toBe('');
+    expect(P.sftkProbeScopeHtml(0)).toBe('');
+  });
+  it('above that: two choices, the fast one ticked, each with its time and what it leaves out', () => {
+    const h = P.sftkProbeScopeHtml(50000);
+    expect(h).toContain('50,000 records of one object are selected');
+    expect(h).toContain('value="sample" checked');
+    expect(h).toContain('The first 5,000 of each object</strong> — about 1 minute. The rest is counted as not checked.');
+    expect(h).toContain('Every selected record</strong> — about 4 minutes for 50,000 records of an object with no automation.');
+    expect(h).toContain('an org with automation takes longer; ⏹ Stop ends it and keeps what was checked.');
+    expect(P.sftkProbeScopeHtml(120000)).toContain('Every selected record, up to 50,000 of each object</strong>');
+  });
+  it('the engine sends 250 rolled-back transactions of 200 when asked, 25 otherwise', () => {
+    expect(limits().maxWindows).toBe(25);
+    expect(limits(true).maxWindows).toBe(250);
+    expect(limits(true).sample).toBe(200);
+    expect(BG).toContain('const PL = PROBE ? sftkProbeLimits(profile.probeAll === true) : null;');
+  });
+  it('the choice is read from the dialog, sent with the dry run, and starts from the fast one each time', () => {
+    expect(RC).toContain("if (t && t.name === 'sftkProbeScope' && t.checked) _recProbeAll = t.value === 'all';");
+    expect(RC).toContain('if (PROBE) { pushProfile.probe = true; if (_recProbeAll) pushProfile.probeAll = true; }');
+    expect(RC).toContain('_recProbeAll = false;   // each dry run starts from the fast choice');
+    expect(RC).toContain('const all = payloads.slice(0, sftkProbeUpdMax());');
+  });
+});

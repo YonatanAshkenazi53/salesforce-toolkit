@@ -2355,7 +2355,7 @@ function sftkProbeTableNotes(t, sample, skipped) {
   const s = sftkProbeSkippedLine(skipped); if (s) out.push(s);
   // live 2026-11-23 (owner: "dry run reasults are not the same as actual reasults"): the dry run said 3 duplicates,
   // the real run refused 5 — the two more duplicated Accounts the same run had written seconds before
-  if (t && t.rows.length) out.push('Records that duplicate each other inside this run were checked the way the real run writes them, by its batch size: changing the batch size, the threads or the selection before ▶ Deploy can change which of them a duplicate rule refuses.');
+  if (t && t.rows.length) out.push('On an object with an active duplicate rule, records that duplicate each other inside this run were checked the way the real run writes them, by its batch size: changing the batch size, the threads or the selection before ▶ Deploy can change which of them the rule refuses.');
   return out;
 }
 // 2026-11-15 (live re-check, a dry run stopped midway): the headline read "0 of 13 would be written — 13 not
@@ -2997,15 +2997,17 @@ async function runReconcile(profile, objType, buckets, opts) {
     if (ovwIds.length) updLines.push(`${ovwIds.length} ${objType}`);
     for (const a of childActs) if (a.ovwIds.length) updLines.push(`${a.ovwIds.length} ${a.node.objectType || a.node.childSObject}`);
     const pausesOn = typeof _depAnyPauseTicked === 'function' ? _depAnyPauseTicked() : false;   // something is ticked in the ⏸ panel
+    _recProbeAll = false;   // each dry run starts from the fast choice
     const bodyHtml = `
       <div class="ds-rec-plan">
         <div class="ds-rec-plan-hdr">Checked — the real records, with every validation rule, trigger, flow and duplicate rule of ${esc(orgLabel(profile.targetOrg))}:</div>
         ${(insLines.length || updLines.length) ? insLines.map(l => `<div class="ds-rec-plan-line">Insert ${esc(l)}</div>`).join('') + updLines.map(l => `<div class="ds-rec-plan-line">Update ${esc(l)}</div>`).join('') : '<div class="ds-rec-plan-line">nothing — no insert or update is selected</div>'}
       </div>
+      ${sftkProbeScopeHtml(Math.max(onePass.ins[''].size, ovwIds.length, ...childActs.map(a => Math.max(a.groupA.length + a.groupB.length + a.groupC.length, a.ovwIds.length))))}
       ${probeSkipped.length ? `<div class="ds-rec-plan"><div class="ds-rec-plan-hdr">Not part of a dry run — they stay selected for the real run:</div>${probeSkipped.map(l => `<div class="ds-rec-plan-line">${esc(l)}</div>`).join('')}</div>` : ''}
       <div class="ds-rec-plan ds-dryrun-how">
         <strong>How it works.</strong> The records go to Salesforce in one transaction together with a record that always fails, so every record is evaluated and the whole transaction is rolled back. Triggers and flows really run, and what they did is rolled back with it — the e-mails and queued jobs they started are cancelled too. One exception: a platform event set to “Publish Immediately” is sent for real during a dry run and cannot be taken back, so whatever listens to it still runs.
-        <br><strong>Limits.</strong> Every selected record is checked, up to 5,000 of each object: 200 of an object go in one transaction, so a large selection takes several, and a record of one transaction is not seen by the rules of another; updates are checked in a transaction of their own, after the inserts; lookups connected after insert (🔗) and 📎 files are not checked; row locks and limits at full volume can differ. <strong>Duplicates inside the run:</strong> a real run writes in batches, and a duplicate rule compares a record with the batches written before it. The dry run sends the records that passed once more, in calls that stand for those batches (this deployment’s batch size), so a record that duplicates another record of the same run is refused here too. Change the batch size and the answer can change with it.${pausesOn ? '<br><strong>⏸ Pauses are not applied</strong> in a dry run: rules and flows stay on, so a refusal here may not happen in the real run with the pause on.' : ''}
+        <br><strong>Limits.</strong> Every selected record is checked, up to 5,000 of each object (up to 50,000 when you choose every selected record): 200 of an object go in one transaction, so a large selection takes several, and a record of one transaction is not seen by the rules of another; updates are checked in a transaction of their own, after the inserts; lookups connected after insert (🔗) and 📎 files are not checked; row locks and limits at full volume can differ. <strong>Duplicates inside the run:</strong> a real run writes in batches, and a duplicate rule compares a record with the batches written before it. The dry run sends the records that passed once more, in calls that stand for those batches (this deployment’s batch size), so a record that duplicates another record of the same run is refused here too. Change the batch size and the answer can change with it.${pausesOn ? '<br><strong>⏸ Pauses are not applied</strong> in a dry run: rules and flows stay on, so a refusal here may not happen in the real run with the pause on.' : ''}
       </div>`;
     const tgtGate = (tgtGuarded && probeInserts) ? await sftkOrgWriteGate(profile.targetOrg, _orgs) : null;
     const ok = await sftkConfirmDestructive({
@@ -3482,7 +3484,7 @@ async function runReconcile(profile, objType, buckets, opts) {
       const pushProfile = JSON.parse(JSON.stringify(profile));
       delete pushProfile.lastScan;
       pushProfile.tree.recordIds = treePushIds;
-      if (PROBE) pushProfile.probe = true;
+      if (PROBE) { pushProfile.probe = true; if (_recProbeAll) pushProfile.probeAll = true; }
       // 🔁 the objects whose duplicate rules this run bypasses (the ⏸ panel); absent = every object
       if (_dp && Array.isArray(_dp.objects)) pushProfile.dupBypassObjects = _dp.objects;
       // Phase 4: every level that rides this call, at any depth — the engine
@@ -3606,7 +3608,7 @@ async function runReconcile(profile, objType, buckets, opts) {
     try {
       const bProfile = JSON.parse(JSON.stringify(profile));
       delete bProfile.lastScan;
-      if (PROBE) bProfile.probe = true;
+      if (PROBE) { bProfile.probe = true; if (_recProbeAll) bProfile.probeAll = true; }
       // 🔁 the same per-object duplicate-rule choice as the push leg (2026-11-15: this leg bypassed EVERY object)
       if (_dp && Array.isArray(_dp.objects)) bProfile.dupBypassObjects = _dp.objects;
       bProfile.tree = {
@@ -3905,24 +3907,24 @@ async function runReconcile(profile, objType, buckets, opts) {
     }
     for (const j of jobs) {
       const u = probeUpd[j.obj] = probeUpd[j.obj] || { probed: 0, wouldWrite: 0, refused: 0, unchecked: 0, sampledOf: 0 };
-      if (probeBroke || stoppedWhy) { u.unchecked += Math.min(j.ids.length, SFTK_PROBE_UPD_MAX); if (j.ids.length > SFTK_PROBE_UPD_MAX) u.sampledOf += j.ids.length; continue; }
+      if (probeBroke || stoppedWhy) { u.unchecked += Math.min(j.ids.length, sftkProbeUpdMax()); if (j.ids.length > sftkProbeUpdMax()) u.sampledOf += j.ids.length; continue; }
       log('🧪', `Checking ${j.ids.length} update(s) of ${j.obj} against ${orgLabel(profile.targetOrg)} — ${j.ids.length > 200 ? 'transactions Salesforce rolls back, 200 records in each' : 'one transaction Salesforce rolls back'}…`);
       try {
         const r = await reconcileOverwrite(j.prof, j.obj, j.ids, j.rows, srcSess, tgtSess, _dupFields, { probe: true });
         const total = r.probe ? r.total : j.ids.length;
-        if (total > SFTK_PROBE_UPD_MAX) u.sampledOf += total;
+        if (total > sftkProbeUpdMax()) u.sampledOf += total;
         if (!r.probe || r.broke) {
-          u.unchecked += Math.max(0, Math.min(total, SFTK_PROBE_UPD_MAX) - (r.probe ? r.checked : 0)); probeBroke = true; probeStatuses.push('failed');
+          u.unchecked += Math.max(0, Math.min(total, sftkProbeUpdMax()) - (r.probe ? r.checked : 0)); probeBroke = true; probeStatuses.push('failed');
         } else probeStatuses.push(r.failed ? 'partial' : 'success');
         if (r.probe) { u.probed += r.checked; u.wouldWrite += r.ok; u.refused += r.failed; }
         const clean = !!(r.probe && !r.broke && !r.failed);
-        const line = `${j.obj} updates: ${r.probe ? `${r.ok} of ${r.checked} would be written${r.failed ? `, ${r.failed} refused` : ''}` : 'not checked'}${total > SFTK_PROBE_UPD_MAX ? ` — a sample: the first ${SFTK_PROBE_UPD_MAX} of ${total}` : ''}`;
+        const line = `${j.obj} updates: ${r.probe ? `${r.ok} of ${r.checked} would be written${r.failed ? `, ${r.failed} refused` : ''}` : 'not checked'}${total > sftkProbeUpdMax() ? ` — a sample: the first ${sftkProbeUpdMax()} of ${total}` : ''}`;
         log(clean ? '✅' : '⚠', `🧪 ${line}`, clean ? '' : (r.failed ? 'ds-prog-err' : 'ds-prog-warn'));
         if (r.probe && r.failedRecords.length) await _recLogRefused(log, { [j.obj]: { failedSourceIds: r.failedRecords } }, true, tgtSess, 'Update');
         (r.errors || []).forEach(e2 => allErrors.push(`update ${j.obj}: ${e2}`));
         _recLogEngineLines(log, r.errors);
       } catch (e) {
-        probeBroke = true; probeStatuses.push('failed'); u.unchecked += Math.min(j.ids.length, SFTK_PROBE_UPD_MAX);
+        probeBroke = true; probeStatuses.push('failed'); u.unchecked += Math.min(j.ids.length, sftkProbeUpdMax());
         allErrors.push(`The dry run of the ${j.obj} updates stopped: ${e?.message || e}`); log('❌', `The dry run of the ${j.obj} updates stopped: ${e?.message || e}`, 'ds-prog-err');
       }
     }
@@ -4205,7 +4207,7 @@ async function runReconcile(profile, objType, buckets, opts) {
     closeRunView();
     log(runStatus === 'success' ? '✅' : runStatus === 'partial' ? '⚠' : '❌', `🧪 ${pv.head}: ${verdict}. Nothing was written${stoppedWhy ? ' — stopped before every object was checked' : ''}.${pv.why}`, runStatus === 'success' ? '' : 'ds-prog-err');
     _recRunVerdictTop(prog, runStatus, `🧪 ${pv.incomplete ? pv.head : 'Dry run'}: ${verdict}. Nothing was written.${pv.why}`,
-      { table: ptab, notes: sftkProbeTableNotes(ptab, SFTK_PROBE_UPD_MAX, probeSkipped), fold: true });
+      { table: ptab, notes: sftkProbeTableNotes(ptab, sftkProbeUpdMax(), probeSkipped), fold: true });
     window._sftkRunActive = false;
     eid('dsRunPauseBar')?.remove();
     showToast(`🧪 ${pv.incomplete ? pv.head : 'Dry run'}: ${verdict}`, runStatus === 'success' ? 'success' : runStatus === 'partial' ? 'warning' : 'error', 7000);
@@ -4775,8 +4777,36 @@ function sftkRecSrcUpdatePiiGuard(invFm, fm, policy, objType) {
 // 2026-11-27 (owner: "why only 200 records?"): EVERY update up to SFTK_PROBE_UPD_MAX, 200 in each rolled-back
 // transaction — it was the first 200. A transaction that is not answered, or that changed a record, stops the rest.
 const SFTK_PROBE_UPD_MAX = 5000;
+// 2026-11-30 (owner: "Can dry run support 100k records as well?"): the dry-run dialog offers "every selected record"
+// when an object has more than 5,000 selected — up to 50,000, what one run writes. Chosen per dry run, never kept.
+const SFTK_PROBE_ALL_MAX = 50000;
+let _recProbeAll = false;
+function sftkProbeUpdMax() { return _recProbeAll ? SFTK_PROBE_ALL_MAX : SFTK_PROBE_UPD_MAX; }
+// How long a dry run takes, said before it starts: every SELECTED record is read from the source first (about 1
+// second a thousand), then the CHECKED ones go through Salesforce (about 3.8 seconds a thousand). Measured live on
+// 2026-11-30 between two scratch orgs, on an object with no automation, 50,000 selected: 70 seconds with 5,000
+// checked, 239 seconds with all 50,000. PURE.
+function sftkProbeEta(checked, selected) {
+  const c = Math.max(0, Number(checked) || 0), s = Math.max(c, Number(selected) || 0);
+  const secs = Math.ceil(s / 1000 + (c / 1000) * 3.8);
+  if (secs < 50) return `about ${Math.max(5, Math.ceil(secs / 5) * 5)} seconds`;
+  const mins = Math.max(1, Math.round(secs / 30) / 2);
+  return `about ${mins} minute${mins === 1 ? '' : 's'}`;
+}
+// The choice, as the dialog shows it. '' when no object has more than 5,000 selected. PURE.
+function sftkProbeScopeHtml(maxSelected) {
+  const n = Number(maxSelected) || 0;
+  if (n <= SFTK_PROBE_UPD_MAX) return '';
+  const allN = Math.min(n, SFTK_PROBE_ALL_MAX), N = x => x.toLocaleString('en-US');
+  return `<div class="ds-rec-plan ds-dryrun-scope">
+        <div class="ds-rec-plan-hdr">How much to check — ${N(n)} records of one object are selected:</div>
+        <label class="ds-dryrun-scope-opt"><input type="radio" name="sftkProbeScope" value="sample" checked> <span><strong>The first ${N(SFTK_PROBE_UPD_MAX)} of each object</strong> — ${sftkProbeEta(SFTK_PROBE_UPD_MAX, n)}. The rest is counted as not checked.</span></label>
+        <label class="ds-dryrun-scope-opt"><input type="radio" name="sftkProbeScope" value="all"> <span><strong>Every selected record${n > SFTK_PROBE_ALL_MAX ? `, up to ${N(SFTK_PROBE_ALL_MAX)} of each object` : ''}</strong> — ${sftkProbeEta(allN, n)} for ${N(allN)} records of an object with no automation. Every flow, trigger and rule of the target runs for each record, so an org with automation takes longer; ⏹ Stop ends it and keeps what was checked.</span></label>
+      </div>`;
+}
+if (typeof document !== 'undefined') document.addEventListener('change', e => { const t = e && e.target; if (t && t.name === 'sftkProbeScope' && t.checked) _recProbeAll = t.value === 'all'; });
 async function _recProbeUpdates(objType, payloads, rowMeta, tgtSess, dupFields, warnings) {
-  const all = payloads.slice(0, SFTK_PROBE_UPD_MAX);
+  const all = payloads.slice(0, sftkProbeUpdMax());
   const out = { probe: true, total: payloads.length, checked: 0, ok: 0, failed: 0, failedRecords: [], errors: [...(warnings || [])], broke: false };
   if (!all.length) return out;
   const bypass = !!(dupFields && dupFields.dupBypass && (!Array.isArray(dupFields.dupBypassObjects) || !dupFields.dupBypassObjects.length || dupFields.dupBypassObjects.includes(objType)));

@@ -106,8 +106,8 @@ describe('the pages', () => {
     expect(REC).toContain("for (const a of (PROBE ? [] : childActs)) {\n    if (!a.ovwIds.length) continue;");
     expect(REC).toContain("if (!PROBE && ovwIds.length) {");
     expect(REC).toContain("if (!PROBE && updSrcIds.length) {");
-    expect(REC).toContain("if (PROBE) pushProfile.probe = true;");
-    expect(REC).toContain("if (PROBE) bProfile.probe = true;");
+    expect(REC).toContain("if (PROBE) { pushProfile.probe = true; if (_recProbeAll) pushProfile.probeAll = true; }");
+    expect(REC).toContain("if (PROBE) { bProfile.probe = true; if (_recProbeAll) bProfile.probeAll = true; }");
     expect(REC).toContain("kind:         PROBE ? 'dryrun' : 'reconcile',");
     expect(REC).toContain("...(PROBE ? {} : { undo: { ...undoStub, ...runEnd, runEndByOrg } }),");
     // the selections stay and nothing is re-scanned: the dry run returns before the refresh

@@ -1342,11 +1342,14 @@ function _runDupBypassFor(objType) {
 //   · when nothing fails, only the poison fails → everything else passed.
 // Pure helpers, column-0, so test/extract.mjs can drive them without a DOM.
 // A function, not consts: test/extract.mjs materializes functions only.
-function sftkProbeLimits() {
+function sftkProbeLimits(all) {
   return { sample: 200,      // records per object (one Collections subrequest)
            maxSubs: 5,       // a composite takes 25 subrequests, but only 5 of them may be sObject Collections (or query) operations — every object level is one. The poison is a plain sObject POST and does not count. (Salesforce's documented limit; a 6-level request is refused whole with HTTP 400.)
            maxRounds: 8,     // one level of errors per round; a tree is rarely deeper
-           maxWindows: 25 }; // rolled-back transactions per dry run: 25 × 200 = up to 5,000 records of an object (owner 2026-11-27: "why only 200 records?")
+           // rolled-back transactions per dry run: 25 × 200 = up to 5,000 records of an object (owner 2026-11-27: "why
+           // only 200 records?"). 250 × 200 = 50,000, what a run writes, when the owner of the run asks for every
+           // selected record (profile.probeAll — owner 2026-11-30: "Can dry run support 100k records as well?").
+           maxWindows: all === true ? 250 : 25 };
 }
 
 // A stable token for "the id this record WOULD get": keyed by the SOURCE id,
@@ -1652,7 +1655,7 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
   // token per record in place of the id it would have, so children reference
   // their parents exactly as in a real run. Sync Collections only, one chunk
   // per node, up to sftkProbeLimits().sample records per object.
-  const PL = PROBE ? sftkProbeLimits() : null;   // only a dry run touches the probe helpers
+  const PL = PROBE ? sftkProbeLimits(profile.probeAll === true) : null;   // only a dry run touches the probe helpers
   const probeSubs = [];            // [{ ref, objType, upsertField, node, rows: [{ srcId, payload, label }] }]
   const probeNodeInfo = new Map(); // node → { ref, total, sampledOf }
 
