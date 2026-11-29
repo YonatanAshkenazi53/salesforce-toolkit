@@ -30,9 +30,9 @@ describe('the dry run as one table', () => {
     expect(notes(t, 200, ['2 relink(s)'])).toEqual([
       '1 more Contact selected and not checked: a dry run takes the first 200 records of an object in each step. The real run writes them all.',
       'Not checked by a dry run, and still selected for the real run: 2 relink(s).',
-      'The real run can refuse more: a record that duplicates another record of this same run passes here, and a duplicate rule refuses it once the other one is written.',
+      'Records that duplicate each other inside this run were checked the way the real run writes them, by its batch size: changing the batch size, the threads or the selection before ▶ Deploy can change which of them a duplicate rule refuses.',
     ]);
-    expect(notes(table({ Account: { probed: 2, wouldWrite: 2 } }, { Account: 2 }), 200, [])).toEqual(['The real run can refuse more: a record that duplicates another record of this same run passes here, and a duplicate rule refuses it once the other one is written.']);
+    expect(notes(table({ Account: { probed: 2, wouldWrite: 2 } }, { Account: 2 }), 200, [])).toEqual(['Records that duplicate each other inside this run were checked the way the real run writes them, by its batch size: changing the batch size, the threads or the selection before ▶ Deploy can change which of them a duplicate rule refuses.']);
     expect(notes(table(null, null), 200, [])).toEqual([]);
   });
   it('a stopped run: what was never built counts as in the run and not checked', () => {

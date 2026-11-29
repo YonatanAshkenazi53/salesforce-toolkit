@@ -13,11 +13,12 @@ lives in `CHANGELOG_HISTORY.md` (repo only, never shipped — the packer only sh
 `CHANGELOG.md` itself; no leading underscore, Chrome refuses to load unpacked
 extensions containing root files that start with `_`).
 
-## 1.1.0 — 2026-11-28
+## 1.1.0 — 2026-11-29
 
 - **Parent matching: suggestions measured on the records** (2026-11-28). In the window that sets how a parent is found, Suggestions asks for one field or for the most unique combination of up to 3 fields. Both are ranked from the records of the two orgs, read once: how many records hold the key and how many it names alone. A combination is offered only when it does better than the best single field. A field that is unique in each org but shares no value between them is left out and named. Composite is greyed out, with the reason, when the parent has a single field to match by.
 - **Flows: workflow rules can be backed up, deleted and restored, and have their own tab** (2026-11-28). A workflow rule built in the org has a tick box like a flow. Backup downloads its definition; Delete reads and downloads it first, asks, deletes and re-reads; Restore re-creates it from a backup, inactive, and never overwrites a rule that exists. The actions a rule fires (field updates, email alerts, tasks, outbound messages) are separate components: they are not in the backup and a delete leaves them in the org. A rule installed by a package stays read-only. Process Builder processes and workflow rules each have a tab beside the kinds of flow, and the page separates the org's own flows from package flows.
 - **Deploy: a run says whether it did what the dry run said** (2026-11-27). When Deploy runs the same selection a finished dry run checked, the run is compared with it per object and operation, and the refused inserts record by record. The log ends with "Dry run and real run agree", or with what differed and which records; the result is kept on the run in History.
+- **Deploy: a dry run finds duplicates inside the run** (2026-11-29). A real run writes in batches, and a duplicate rule compares each record with the batches written before it; a dry run sent an object in one call, so two records of the same run that duplicate each other both passed, and the real run then refused one. The dry run now sends the records that passed once more, dealt into calls that stand for the real run's batches (the deployment's batch size, or 200 through Bulk), and refuses what a duplicate rule would refuse there, saying that the duplicate is another record of the same run.
 - **Deploy: a dry run checks every selected record** (2026-11-27). It used to check the first 200 records of each object. Now the selection is sent in as many rolled-back transactions as it takes, 200 records of an object in each, up to 5,000 of an object; a child always travels with its parent, and the children of a refused parent are not sent. Updates are checked the same way. A record of one transaction is not seen by the rules of another.
 - **Flows: package flows are part of the list** (2026-11-27). A flow installed by a managed package is listed in its place by name, with a lock and the name of its package, and the tabs count it. It still cannot be ticked, deleted, backed up or changed. Workflow rules are listed too, under Other: each with its object, whether it is active, a lock when a package installed it, and a link that opens it in Setup.
 - **PII treatments: a city and a postal code get their own treatment, and every option explains itself** (2026-11-27). A city is written as another city name and a postal code keeps its length and format (digits stay digits, letters stay letters); until now a ticked city or postal code was written as a long code. In the list of treatments, hovering any option says what it does and shows what it would write for a value of that very field; the closed list carries the explanation of the treatment it shows.
@@ -449,7 +450,9 @@ Salesforce answered, it says that instead.
   while the run works. Runs of a few thousand records are what has been tested.
 - **How many records — a dry run.** Never Bulk. 200 records of an object in each rolled-back
   transaction, up to 5,000 inserts and 5,000 updates of an object; beyond that the dry run
-  checks the first 5,000 and says so. Up to 5 object levels in one dry run; a deeper
+  checks the first 5,000 and says so. Duplicates inside the run are looked for among the
+  first 1,000 records of an object that passed (200 when the batch size is small).
+  Up to 5 object levels in one dry run; a deeper
   deployment is not checked, so dry-run a smaller selection. Above 2,000 records the real
   run goes through a different API than the dry run did.
 - **How many records — PII masking.** Every record a deployment writes is masked before it

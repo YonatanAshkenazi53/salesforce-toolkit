@@ -1490,6 +1490,38 @@ function sftkProbeCascade(subs, removedByRef) {
   return dropped;
 }
 
+// Duplicates INSIDE the run (owner 2026-11-29: "dry run said only 4 records would fail but a lot more failed" — a real
+// run at batch size 1 refused 9, five more of them duplicates of records the same run had just written). Measured on
+// npc2 the same day, in rolled-back transactions: two matching records sent in ONE Collections call are not compared
+// with each other; sent in TWO calls of the same transaction, the second is refused with DUPLICATES_DETECTED. A real
+// run writes in batches, so a record meets the duplicate rules against every EARLIER batch — and the dry run, which
+// sends an object as one call, never did. This deals the records that passed into calls that stand for the real
+// run's batches. PURE.
+//   idxs   the place of each record in the run's own order (ascending) — its real batch is floor(idx / batchSize)
+//   groups how many Collections calls one transaction has left for this object (5 minus its parent levels)
+//   → { take, parts }: the first `take` records are checked; parts[p][i] = the call record i goes in, in pass p.
+//     Batches ≤ groups: one pass, a call per batch — the real run exactly. More batches: one pass per base-`groups`
+//     digit of the batch number, so any two batches sit in different calls in at least one pass.
+function sftkProbeDupeParts(idxs, batchSize, groups, perCall) {
+  const b = Math.max(1, Number(batchSize) || 1), G = Math.max(0, Number(groups) || 0), cap = Math.max(1, Number(perCall) || 200);
+  const list = (idxs || []).slice();
+  if (G < 2 || list.length < 2) return { take: 0, parts: [] };
+  const build = take => {
+    const units = new Map();
+    for (const x of list.slice(0, take)) { const u = Math.floor(x / b); if (!units.has(u)) units.set(u, units.size); }
+    if (units.size < 2) return { take, parts: [] };   // one real batch: Salesforce compares none of them with each other
+    const r = list.slice(0, take).map(x => units.get(Math.floor(x / b)));
+    const parts = [];
+    if (units.size <= G) parts.push(r);
+    else for (let pow = 1; pow < units.size; pow *= G) parts.push(r.map(x => Math.floor(x / pow) % G));
+    return { take, parts };
+  };
+  // one call holds `perCall` records: take everything when every call of every pass fits, else the most that does
+  const fits = p => p.parts.every(part => { const n = {}; for (const g of part) n[g] = (n[g] || 0) + 1; return Object.values(n).every(v => v <= cap); });
+  for (const take of [list.length, Math.min(list.length, cap * G), Math.min(list.length, cap)]) { const p = build(take); if (fits(p)) return p; }
+  return { take: 0, parts: [] };
+}
+
 // EVERY selected record, not the first 200 (owner 2026-11-27: "why only 200 records?"). One rolled-back transaction
 // holds `size` records per object level, so the rows are dealt into several transactions ("windows"). A row is
 // never sent without the rows of this run it points at: its parents travel with it, also when they were judged in
@@ -3389,6 +3421,91 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
             if (failIdx === sending.length - 1) break;   // nothing after it was waiting
           }
         }
+        // ── duplicates inside the run (sftkProbeDupeParts) ──
+        if (!_runCancelled) {
+          let dupeObjs = null;
+          try {
+            const dq = await sfQueryAll(tgtOrgUrl, tgtSid, 'SELECT SobjectType FROM DuplicateRule WHERE IsActive = true', false);
+            dupeObjs = new Set(((dq && dq.records) || []).map(r => r.SobjectType));
+          } catch (_) { diagnostics.push('🧪 The duplicate rules of the target could not be listed, so records that duplicate each other inside this run were not looked for.'); }
+          const rowOf = new Map(probeSubs.map(x => [x.ref, new Map(x.rows.map(r => [r.srcId, r]))]));
+          const inRun = probeResult.inRun = { checked: 0, refused: 0, unchecked: 0, objects: [] };
+          for (const s of (dupeObjs ? probeSubs : [])) {
+            if (_runCancelled) break;
+            if (!dupeObjs.has(s.objType) || _runDupBypassFor(s.objType) === true) continue;
+            const vm = verdict.get(s.ref);
+            const cands = s.rows.map((row, idx) => ({ row, idx })).filter(x => (vm.get(x.row.srcId) || {}).state === 'ok');
+            if (cands.length < 2) continue;
+            // the parents these records point at travel with them, each level in ONE call (so they are not compared again)
+            const anc = new Map(); let selfRef = false;
+            const walk = row => { for (const v of Object.values(row.payload || {})) {
+              const t = sftkProbeParseToken(v); if (!t) continue;
+              if (t.ref === s.ref) { selfRef = true; continue; }
+              const pr = rowOf.get(t.ref) && rowOf.get(t.ref).get(t.srcId); if (!pr) continue;
+              if (!anc.has(t.ref)) anc.set(t.ref, new Map());
+              if (!anc.get(t.ref).has(t.srcId)) { anc.get(t.ref).set(t.srcId, pr); walk(pr); }
+            } };
+            for (const c of cands) walk(c.row);
+            const ancSubs = () => probeSubs.filter(x => anc.has(x.ref)).map(x => ({ ref: x.ref, objType: x.objType, upsertField: x.upsertField, rows: x.rows.filter(r => anc.get(x.ref).has(r.srcId)) }));
+            const realBulk = profile.apiMode === 'bulk' || (profile.apiMode !== 'sync' && s.rows.length >= BULK_MIN);
+            const realBatch = realBulk ? 200 : BATCH_SIZE;
+            const plan = (selfRef || ancSubs().some(x => x.rows.length > PL.sample)) ? { take: 0, parts: [] }
+              : sftkProbeDupeParts(cands.map(c => c.idx), realBatch, PL.maxSubs - anc.size, PL.sample);
+            const left = cands.length - plan.take;
+            if (!plan.parts.length) {
+              if (plan.take === 0 && cands.length >= 2 && (selfRef || PL.maxSubs - anc.size < 2 || ancSubs().some(x => x.rows.length > PL.sample))) { inRun.unchecked += cands.length; diagnostics.push(`🧪 ${s.objType}: records that duplicate each other inside this run were not looked for — this level sits too deep in the tree for one rolled-back transaction.`); }
+              continue;
+            }
+            const used = cands.slice(0, plan.take);
+            inRun.checked += used.length; inRun.unchecked += left;
+            const newly = [];
+            for (let p = 0; p < plan.parts.length && !_runCancelled; p++) {
+              const G = PL.maxSubs - anc.size, groups = [];
+              for (let g = 0; g < G; g++) {
+                const rows = used.filter((c, i) => plan.parts[p][i] === g && (vm.get(c.row.srcId) || {}).state === 'ok').map(c => c.row);
+                if (rows.length) groups.push({ ref: `${s.ref}g${g}`, objType: s.objType, upsertField: s.upsertField, rows });
+              }
+              if (groups.length < 2) continue;
+              const base = ancSubs(), win = [...base, ...groups];
+              let wr = 0;
+              while (wr < PL.maxRounds) {
+                wr++; round++;
+                if (_runCancelled) { probeStopNote(); break; }
+                const sending = win.filter(x => x.rows.length);
+                if (sending.filter(x => groups.includes(x)).length < 2) break;
+                postRunProgress({ phase: 'probe', round, win: p + 1, wins: plan.parts.length, subs: sending.map(x => ({ obj: x.objType, n: x.rows.length })) });
+                const resp = await sfProbeComposite(tgtOrgUrl, tgtSid, sftkProbeCompositeBody(sending, API_VERSION, o => _runDupBypassFor(o)));
+                const parsed = sftkProbeParseRound(sending, resp);
+                probeResult.rounds = round;
+                if (parsed.persisted.length) probeResult.persisted.push(...parsed.persisted);
+                if (parsed.updated.length && parsed.poisonFailed !== true) probeResult.updatedExisting.push(...parsed.updated);
+                if (parsed.poisonFailed === false) { errors.push('🧪 dry run: the poison record was ACCEPTED, so this round was not rolled back — see the persisted-record check below.'); }
+                const failIdx = parsed.subs.findIndex(x => x.state === 'failing' || x.state === 'error');
+                if (failIdx === -1) break;
+                const fsub = sending[failIdx], fr = parsed.subs[failIdx];
+                if (!groups.includes(fsub) || fr.state === 'error') { diagnostics.push(`🧪 ${s.objType}: the look for duplicates inside this run stopped early (${fr.error || 'a parent level was refused in this pass'}) — what it found until then stands.`); p = plan.parts.length; break; }
+                const bad = fr.rows.filter(x => x.state === 'refused');
+                if (!bad.length) break;
+                for (const x of bad) {
+                  // only a duplicate verdict is new knowledge here: any other refusal in this pass is an effect of the split
+                  if (!(x.errors || []).some(e => e && e.statusCode === 'DUPLICATES_DETECTED')) continue;
+                  vm.set(x.srcId, { state: 'refused', inRun: true, errors: x.errors.map(e => ({ ...e, message: `${e.message || 'Duplicate'} — it duplicates another record of this same run` })) });
+                  newly.push(x.srcId);
+                }
+                sftkProbeCascade(win, { [fsub.ref]: bad.map(x => x.srcId) });
+                if (failIdx === sending.length - 1) break;
+              }
+            }
+            if (newly.length) {
+              inRun.refused += newly.length; inRun.objects.push(s.objType);
+              // what hangs under a record refused here is never written in a real run either
+              const copy = probeSubs.map(x => ({ ref: x.ref, objType: x.objType, upsertField: x.upsertField, rows: x.rows.slice() }));
+              const dropped = sftkProbeCascade(copy, { [s.ref]: newly });
+              for (const [ref, ids] of Object.entries(dropped)) for (const id of ids) { const cur = verdict.get(ref).get(id); if (cur && cur.state === 'ok') verdict.get(ref).set(id, { state: 'cascade' }); }
+            }
+            diagnostics.push(`🧪 ${s.objType}: ${used.length} record(s) that passed were sent again in calls that stand for the real run's batches (${realBulk ? 'Bulk API — Salesforce works in chunks of 200' : `batch size ${realBatch}`}) — ${newly.length ? `${newly.length} would be refused as a duplicate of another record of this same run` : 'none duplicates another record of this run'}${left > 0 ? `; ${left} more were not compared this way` : ''}.`);
+          }
+        }
       } catch (e) {
         errors.push(`🧪 dry run stopped: ${(e && e.message) || e}`);
       }
@@ -3457,7 +3574,7 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
         diagnostics.push(`🧪 ${o}: ${agg.probed} record(s) in a transaction Salesforce rolled back — ${agg.wouldWrite} would be written, ${agg.refused} refused${agg.cascade ? `, ${agg.cascade} not checked (their parent would be refused)` : ''}${agg.earlier ? `, ${agg.earlier} not checked (they point at a record an earlier step of this run creates)` : ''}${agg.unreached ? `, ${agg.unreached} not reached` : ''}${agg.sampledOf ? ` · a sample: the first ${agg.probed} of ${agg.sampledOf}` : ''}.`);
       }
       if (probeResult.left) diagnostics.push(`🧪 ${probeResult.left} record(s) were not checked: they did not fit the ${PL.maxWindows} rolled-back transactions a dry run sends.`);
-      diagnostics.push(`🧪 Dry run limits: every selected record up to ${PL.sample * PL.maxWindows} per object, ${PL.sample} per object in each rolled-back transaction (${probeResult.windows} here); a record of one transaction is not seen by the rules of another; triggers and flows really ran and were rolled back with the transaction (their e-mails and queued jobs were cancelled too; the one exception is a platform event set to “Publish Immediately”, which was sent for real); 🔗 lookups connected after insert and 📎 files were not checked; row locks and limits at full volume can still differ; a record that duplicates ANOTHER RECORD OF THIS RUN can pass here and be refused by a duplicate rule in the real run, once the other one is written.`);
+      diagnostics.push(`🧪 Dry run limits: every selected record up to ${PL.sample * PL.maxWindows} per object, ${PL.sample} per object in each rolled-back transaction (${probeResult.windows} here); a record of one transaction is not seen by the rules of another; triggers and flows really ran and were rolled back with the transaction (their e-mails and queued jobs were cancelled too; the one exception is a platform event set to “Publish Immediately”, which was sent for real); 🔗 lookups connected after insert and 📎 files were not checked; row locks and limits at full volume can still differ; records that duplicate ANOTHER RECORD OF THIS RUN are looked for by sending the records that passed again in calls that stand for the real run’s batches — a different batch size in the real run can change which of them are refused.`);
     } else {
       diagnostics.push('🧪 dry run: nothing to send — no record reached a write.');
     }
