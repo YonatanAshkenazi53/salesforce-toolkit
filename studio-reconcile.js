@@ -6104,7 +6104,7 @@ async function _recLogRefused(log, summary, probe, tgtSess, op) {
       const recs = `${g.names.slice(0, 12).join(' · ')}${n > 12 ? ` · and ${n - 12} more (⬇ Report lists them all)` : ''}`;
       // ONE card per reason (owner 2026-11-14: "kinda hard to see whats going on") — it was four full-width red lines
       if (typeof log.html === 'function') {
-        const card = `<div class="ds-refuse"><div class="ds-refuse-hd"><span class="ds-refuse-n">✗ ${esc(String(n))}</span> ${opName ? `<span class="ds-refuse-op">${esc(opName)}</span> ` : ''}${esc(head.replace(/^\d+ /, ''))}</div>`
+        const card = `<div class="ds-refuse"><div class="ds-refuse-hd"><span class="ds-refuse-n" title="How many records this reason refused — the cards add up to the Refused total above">✗ ${esc(Number(n).toLocaleString('en-US'))} ${n === 1 ? 'record' : 'records'}</span> ${opName ? `<span class="ds-refuse-op">${esc(opName)}</span> ` : ''}${esc(head.replace(/^\d+ /, ''))}</div>`
           + `<div class="ds-refuse-msg">“${esc(why)}”${g.code ? ` <span class="ds-refuse-code">${esc(g.code)}</span>` : ''}</div>`
           + `<div class="ds-refuse-recs">${n === 1 ? 'Record' : 'Records'}: ${esc(recs)}</div>`
           + (note ? `<div class="ds-refuse-note">${esc(note)}</div>` : '') + '</div>';

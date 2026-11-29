@@ -51,3 +51,13 @@ describe('the near-match note says what it means and what to do', () => {
     expect(DV).toContain('notes.push(esc(sftkDepNearNote(scan.nearMisses, scan.missingInTarget)));');
   });
 });
+
+// 2026-11-29 (owner, on four refusal cards each reading "✗ 1"): "i dont think the red number in the picture
+// corresponbds the number of failed records" — it did, and read like a numbering. It now says what it counts.
+describe('a refusal card says what its red number counts', () => {
+  it('"✗ 1 record" / "✗ 3 records", with the count of the records that share the reason', () => {
+    const RC = readFileSync(new URL('../studio-reconcile.js', import.meta.url), 'utf8');
+    expect(RC).toContain("✗ ${esc(Number(n).toLocaleString('en-US'))} ${n === 1 ? 'record' : 'records'}</span>");
+    expect(RC).toContain('const n = g.names.length;');
+  });
+});
