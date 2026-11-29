@@ -1,0 +1,36 @@
+{
+    "fileVersion": 0,
+    "serverMaxRevisionCounter": 5,
+    "sourceMembers": {
+        "CustomField__Vol_Item__c.Amount__c": {
+            "memberType": "CustomField",
+            "serverRevisionCounter": 1,
+            "lastRetrievedFromServer": 1,
+            "isNameObsolete": false
+        },
+        "CustomField__Vol_Item__c.Ext__c": {
+            "memberType": "CustomField",
+            "serverRevisionCounter": 2,
+            "lastRetrievedFromServer": 2,
+            "isNameObsolete": false
+        },
+        "CustomField__Vol_Item__c.Notes__c": {
+            "memberType": "CustomField",
+            "serverRevisionCounter": 3,
+            "lastRetrievedFromServer": 3,
+            "isNameObsolete": false
+        },
+        "CustomObject__Vol_Item__c": {
+            "memberType": "CustomObject",
+            "serverRevisionCounter": 4,
+            "lastRetrievedFromServer": 4,
+            "isNameObsolete": false
+        },
+        "PermissionSet__Vol_Test": {
+            "memberType": "PermissionSet",
+            "serverRevisionCounter": 5,
+            "lastRetrievedFromServer": 5,
+            "isNameObsolete": false
+        }
+    }
+}

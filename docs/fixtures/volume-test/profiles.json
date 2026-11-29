@@ -1,0 +1,14 @@
+[
+ {
+  "format": "sftk-profile",
+  "schema": 1,
+  "exportedBy": "fixture",
+  "exportedAt": "2026-11-30T00:00:00.000Z",
+  "profile": {
+   "name": "SFTK Volume — Vol Items",
+   "sourceOrg": "https://fun-customer-723.scratch.my.salesforce.com",
+   "targetOrg": "https://saas-java-1781.scratch.my.salesforce.com",
+   "tree": { "objectType": "Vol_Item__c", "matchField": "Ext__c", "children": [] }
+  }
+ }
+]

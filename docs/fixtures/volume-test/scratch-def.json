@@ -1,0 +1,6 @@
+{
+  "orgName": "SFTK volume test",
+  "edition": "Enterprise",
+  "hasSampleData": false,
+  "settings": { "lightningExperienceSettings": { "enableS1DesktopEnabled": true } }
+}
