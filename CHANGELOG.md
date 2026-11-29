@@ -449,6 +449,10 @@ Salesforce answered, it says that instead.
   checks the first 5,000 and says so. Up to 5 object levels in one dry run; a deeper
   deployment is not checked, so dry-run a smaller selection. Above 2,000 records the real
   run goes through a different API than the dry run did.
+- **How many records — PII masking.** Every record a deployment writes is masked, at any
+  volume and through both APIs: masking has no limit of its own. The check after the run
+  re-reads the first 2,000 written records of an object, and Suggest PII treatments reads
+  200 records of an object to make its proposals.
 - **How many records — a scan.** Each list of an object (insert, changed, in target only,
   synced, needs a decision) holds its first 5,000 records, and link differs its first
   2,000. The page says when a list is cut.
