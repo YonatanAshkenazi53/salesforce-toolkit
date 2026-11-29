@@ -1,5 +1,5 @@
 'use strict';
-// 🧾 Activity — one feed of everything the Toolkit and Data Studio did, and
+// 🧾 History — one feed of everything the Toolkit and Data Studio did, and
 // when (user 2026-10-27: "history feed of everything you did and when … accessed
 // from the topbar of both tools … and grouped"). Reads the one shared history
 // (sftk-history.js: deployments, rollbacks, Data Studio changes, every Toolkit
@@ -111,7 +111,7 @@ function sftkFeedTime(iso) {
   };
   const filter = { q: '', app: '' };
 
-  // where an entry's actions live: the tool's own history (popup), the History page (studio)
+  // where an entry's actions live: the tool's own history (popup), the Deployment history page (studio)
   const whereHtml = g => {
     if (g.app === 'Toolkit' && g.tab) {
       return studio()
@@ -120,7 +120,7 @@ function sftkFeedTime(iso) {
     }
     return studio()
       ? `<button class="sftk-feed-where sftk-feed-link" data-feed-studio="history" title="The full cards of these runs — per-object counts, the failed records by name, filters">details</button>`
-      : `<a class="sftk-feed-where" href="studio.html#/activity" target="_blank" rel="noopener" title="Opens Data Studio's Activity — roll back, retry, continue and the reports live there">open in Data Studio ↗</a>`;
+      : `<a class="sftk-feed-where" href="studio.html#/activity" target="_blank" rel="noopener" title="Opens Data Studio's Deployment history — roll back, retry, continue and the reports live there">open in Data Studio ↗</a>`;
   };
   // the actions of one entry: in Data Studio the History card's own groups (fix · undo · open · report);
   // in the Toolkit a tool entry's ↩ Undo and ⬇ Report, and for a deployment the way to Data Studio
@@ -130,7 +130,7 @@ function sftkFeedTime(iso) {
       const st = typeof sftkToolUndoState === 'function' ? sftkToolUndoState(e) : { show: false };
       return `<div class="sftk-feed-acts">${st.show ? `<button class="btn btn-sm ${st.disabled ? 'btn-secondary' : 'btn-danger'}" ${st.disabled ? 'disabled' : ''} data-feed-undo="${esc(e.id)}" title="${esc(st.title || '')}">${esc(st.label)}</button>${st.disabled && st.title ? `<span class="sftk-feed-why">${esc(st.title)}</span>` : ''}` : ''}<button class="btn btn-sm btn-secondary" data-feed-report="${esc(e.id)}" title="Download this entry as a JSON audit report — what was written, where, when, and what the org showed.">⬇ Report</button></div>`;
     }
-    return `<div class="sftk-feed-acts"><a class="btn btn-sm btn-secondary" href="studio.html#/activity" target="_blank" rel="noopener" title="A deployment is rolled back, retried, continued and reported from Data Studio — its Activity has the same line with those buttons">↩ roll back · ↻ retry · ⬇ report — in Data Studio ↗</a></div>`;
+    return `<div class="sftk-feed-acts"><a class="btn btn-sm btn-secondary" href="studio.html#/activity" target="_blank" rel="noopener" title="A deployment is rolled back, retried, continued and reported from Data Studio — its Deployment history has the same line with those buttons">↩ roll back · ↻ retry · ⬇ report — in Data Studio ↗</a></div>`;
   };
   const badge = (s, e) => e && e.kind === 'compare' ? '🔍' : s === 'success' ? '✅' : s === 'partial' ? '⚠' : s === 'running' ? '⏳' : '❌';   // a compare found drift or not — it is not a run that went wrong
   const line = e => {
@@ -206,7 +206,7 @@ function sftkFeedTime(iso) {
 
   function open() {
     if (typeof showModal !== 'function') return;
-    showModal(`<div class="${cls.hdr}">🧾 Activity — everything the Toolkit and Data Studio did${studio() ? '<button class="ds-btn ds-btn-xs ds-dc-modal-close" data-dsaction="closeModal" title="Close">✕</button>' : ''}</div>
+    showModal(`<div class="${cls.hdr}">🧾 History — everything the Toolkit and Data Studio did${studio() ? '<button class="ds-btn ds-btn-xs ds-dc-modal-close" data-dsaction="closeModal" title="Close">✕</button>' : ''}</div>
       <div class="sftk-feed">
         <div class="sftk-feed-tools">
           <input type="search" class="${cls.input}" id="sftkFeedQ" placeholder="🔍 find — a tool, a deployment, an org…" aria-label="Find in the activity">

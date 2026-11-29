@@ -292,7 +292,7 @@ function histExportPayload(entries, settings, opts) {
   });
   const retentionNote = (days > 0
     ? `This file contains the ${runs.length} run(s) passed to this export. Runs older than ${days} day(s) are DELETED automatically per the retention setting (from the hot tier AND the on-PC archive) and cannot appear in any export.`
-    : `This file contains the ${runs.length} run(s) passed to this export. Retention is "keep forever": the newest 100 runs stay hot, older runs move to the on-PC 📦 archive — the History page's "Export all (incl. archive)" bundles both.`)
+    : `This file contains the ${runs.length} run(s) passed to this export. Retention is "keep forever": the newest 100 runs stay hot, older runs move to the on-PC 📦 archive — the Deployment history page's "Export all (incl. archive)" bundles both.`)
     + (s.countsOnly ? ' Counts-only mode is ON: per-record ids and labels are stripped from history at write time, so runs carry counts and errors but no record-level detail.' : '')
     + (s.countsOnly ? ' fieldChanges is empty: counts-only mode keeps no values.' : ' fieldChanges lists, per run, every field an update changed — its value in the target just before the run and the value written — for every updated record of a run made with version 1.1 or later (earlier runs: the first 200 updated records per object); a field under the PII policy keeps no before value.');
   return {
@@ -396,7 +396,7 @@ function _histClearAllBody(kitTotal) {
   const n = Number(kitTotal) || 0;
   const stay = n ? `The ${n.toLocaleString('en-US')} change${n === 1 ? '' : 's'} made with Toolkit tools ${n === 1 ? 'stays, with its' : 'stay, each with its'} ↩ Undo` : 'Changes made with Toolkit tools stay, each with its ↩ Undo';
   return `Deletes every deployment, rollback and Data Studio change listed here, the archived ones included, and the ↩ restore points kept for Roll back. Nothing in Salesforce is changed.
-    <div class="ds-subtext" style="margin-top:8px">${stay} — clear them in the tool's own Activity.</div>`;
+    <div class="ds-subtext" style="margin-top:8px">${stay} — clear them in the tool's own History.</div>`;
 }
 function _histWireKitNote() {
   document.querySelectorAll('[data-hist-kit]').forEach(b => b.addEventListener('click', () =>
@@ -412,7 +412,7 @@ function _histActionsHtml(groups) {
   return `<div class="ds-hist-acts">${gs.map(g => `<span class="ds-hist-actg" title="${esc(g.title || '')}"><span class="ds-hist-actg-lbl">${esc(g.label)}</span>${g.buttons.join('')}</span>`).join('')}</div>`;
 }
 
-// The action groups of a deployment / rollback entry — the History card and the 🧾 Activity feed
+// The action groups of a deployment / rollback entry — the Deployment history card and the 🧾 History feed
 // draw the same buttons (user 2026-10-28: "where is all the undo operations?" — on the feed too).
 function _histRunGroups(run) {
   let totalFailed = 0;
@@ -452,7 +452,7 @@ function _histToolGroups(run) {
           ];
 }
 
-// For the 🧾 Activity feed (sftk-feed.js): the same groups, for any entry.
+// For the 🧾 History feed (sftk-feed.js): the same groups, for any entry.
 window.sftkHistActionsFor = function (run) {
   if (!run) return '';
   return _histActionsHtml(run.kind === 'tool' ? _histToolGroups(run) : _histRunGroups(run));
@@ -524,7 +524,7 @@ function renderHistory() {
   const mineArch = _archShown.filter(r => r && !hotIds.has(r.id) && (typeof sftkHistoryToolTab !== 'function' || !sftkHistoryToolTab(r)));
   if (!split.mine.length && !mineArch.length) {
     setMain(`
-      ${dsViewHeader({ icon: 'scroll', title: 'History' })}
+      ${dsViewHeader({ icon: 'scroll', title: 'Deployment history' })}
       <div class="ds-empty-page">
         <div class="ds-empty-icon">${window.sftkCatSvg('sleep', 72)}</div>
         <div class="ds-empty-title">No transfers yet</div>
@@ -552,7 +552,7 @@ function renderHistory() {
   setMain(`
     ${dsViewHeader({
       icon: 'scroll',
-      title: 'History',
+      title: 'Deployment history',
       // sorted is the full displayed set — the filter row below counts
       // against the same array, so the two numbers can never disagree.
       count: `${split.mine.length} run${split.mine.length !== 1 ? 's' : ''} retained${mineArch.length ? ` · 📦 ${mineArch.length} archived shown` : ''}`,
@@ -567,7 +567,7 @@ function renderHistory() {
         <button class="ds-btn ds-btn-sm" id="dsClearCached" title="Delete history, activity log, scan results, and cached Apex log bodies — org labels and settings stay">🧹 Clear cached org data</button>
         <button class="ds-btn ds-btn-danger ds-btn-sm" id="dsClearHistory">🗑 Clear All</button>`,
     })}
-    <div class="ds-hist-intro">Every deployment and rollback, newest first — each card says what it did and offers what you can do next: <b>fix</b> what did not finish, <b>undo</b> it, <b>open</b> the deployment, or download a <b>report</b>. Changes made with Toolkit tools live in their tools; 🧾 <b>Activity</b> in the top bar shows everything together, by day.</div>
+    <div class="ds-hist-intro">Every deployment and rollback, newest first — each card says what it did and offers what you can do next: <b>fix</b> what did not finish, <b>undo</b> it, <b>open</b> the deployment, or download a <b>report</b>. Changes made with Toolkit tools live in their tools; 🧾 <b>History</b> in the top bar shows everything together, by day.</div>
     <div class="ds-hist-filters">
       <div class="ds-hist-status-chips">
         ${[['', 'All'], ['success', '✅ success'], ['partial', '⚠ partial'], ['failed', '❌ failed']].map(([v, lbl]) =>
@@ -1055,7 +1055,7 @@ function _histToolCard(run) {
 window.undoTool = async function(id) {
   if (typeof sftkHistoryUndo !== 'function') return;
   // QA 1.1 #39: a card loaded from the 📦 archive is not in the hot list — hand its entry in, or the undo answers
-  // "no longer in Activity" under an enabled button.
+  // "no longer in History" under an enabled button.
   const held = _histArchHeld(_history, _archShown, id);
   const r = await sftkHistoryUndo(id, held ? { entry: held } : {});
   if (r.cancelled) return;
@@ -1203,7 +1203,7 @@ function _histShowExportAllModal() {
       sev: 'neutral',
       bodyHtml: `
       <div>${esc(retentionLine)}</div>
-      <div style="margin-top:4px;opacity:.85">This exports the RETAINED (newest 100) runs only — runs past that cap live in the 📦 on-PC archive; use "⬇ Export all (incl. archive)" in the 📦 bar below the History cards (a group’s "details" in 🧾 Activity) to get everything in one file.</div>
+      <div style="margin-top:4px;opacity:.85">This exports the RETAINED (newest 100) runs only — runs past that cap live in the 📦 on-PC archive; use "⬇ Export all (incl. archive)" in the 📦 bar below the History cards (a group’s "details" in 🧾 History) to get everything in one file.</div>
       ${_settings.countsOnly ? `<div style="margin-top:4px;opacity:.85">⚠ Counts-only mode is ON: entries carry counts and errors but no per-record ids or labels.</div>` : ''}
       <div style="margin-top:8px">
         <strong>JSON</strong> — every retained run in full detail (an array, one element per run).<br>

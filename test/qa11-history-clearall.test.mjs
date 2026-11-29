@@ -75,7 +75,7 @@ describe('what the dialog says before it runs', () => {
   it('counts the Toolkit changes that stay', () => {
     expect(body(1)).toContain('The 1 change made with Toolkit tools stays, with its ↩ Undo');
     expect(body(1234)).toContain('The 1,234 changes made with Toolkit tools stay, each with its ↩ Undo');
-    expect(body(3)).toContain("clear them in the tool's own Activity.");
+    expect(body(3)).toContain("clear them in the tool's own History.");
   });
   it('is the body of the Clear History dialog, with the count of the list at hand', () => {
     expect(SH).toContain("bodyHtml: _histClearAllBody((typeof sftkHistoryStudioSplit === 'function') ? sftkHistoryStudioSplit(_history).kitTotal : 0),");

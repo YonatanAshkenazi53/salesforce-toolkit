@@ -198,7 +198,7 @@ async function _sftkHistHot() {
 }
 // QA 1.1 #5: the cap is shared by deployments, every tool and every undo, so two long Field Cleaner runs moved the
 // first run's oldest changes to the on-PC archive, where no Toolkit surface read them: they could not be seen,
-// undone, backed up or cleared. A Toolkit tool's archived entries are part of its Activity like any other.
+// undone, backed up or cleared. A Toolkit tool's archived entries are part of its History like any other.
 // → the hot list with the archived Toolkit entries it does not hold put in front (they are older). The hot copy of
 // an id wins. Never a push into the list handed in: Data Studio's `_history` must stay the hot tier only. PURE.
 function sftkHistoryWithArchived(hot, archived) {
@@ -245,12 +245,12 @@ function sftkToolUndoState(entry) {
   if (!u) return { show: true, disabled: true, label: '↩ no undo', title: 'This entry has no undo statement (the action was cut short before it ended).' };
   if (u.done) {
     return { show: true, disabled: true, label: u.done.ok ? '↩ Undone' : '↩ Undo attempted',
-      title: u.done.ok ? `Undone and verified on ${u.done.at}. The undo has its own entry in Activity.` : `An undo was run on ${u.done.at} but not every step was confirmed — see the undo's own entry in Activity.` };
+      title: u.done.ok ? `Undone and verified on ${u.done.at}. The undo has its own entry in History.` : `An undo was run on ${u.done.at} but not every step was confirmed — see the undo's own entry in History.` };
   }
   if (u.none) return { show: true, disabled: true, label: '↩ no undo', title: `Cannot be undone from here — ${u.none}` };
   const n = (u.steps || []).length;
   return { show: true, disabled: false, label: `↩ Undo (${n} step${n === 1 ? '' : 's'})`,
-    title: `Writes the previous state back${u.note ? ` — ${u.note}` : ''}. Each step is re-read to confirm it; the undo is recorded in Activity.` };
+    title: `Writes the previous state back${u.note ? ` — ${u.note}` : ''}. Each step is re-read to confirm it; the undo is recorded in History.` };
 }
 
 // ── The verify spec, evaluated against a query's answer (pure) ──────────
@@ -350,13 +350,13 @@ async function sftkHistoryUndo(entryId, opts) {
   const send = typeof o.send === 'function' ? o.send : _sftkHistSend;
   const log = typeof o.onLog === 'function' ? o.onLog : () => {};
   const all = await sftkHistoryAll();
-  // Activity keeps its newest ${SFTK_HISTORY_CAP} entries at hand and moves older ones to the archive. Every undo is an entry of its
+  // History keeps its newest ${SFTK_HISTORY_CAP} entries at hand and moves older ones to the archive. Every undo is an entry of its
   // own, so a long ↩ Undo all pushed its own oldest targets out while it ran — seen live 2026-11-17 (owner's
-  // screenshot: 37 of 39 undone, the two oldest "no longer in Activity"). The caller that already holds the entry
+  // screenshot: 37 of 39 undone, the two oldest "no longer in History"). The caller that already holds the entry
   // hands it in (o.entry); it is used when the list no longer has it.
   const entry = all.find(h => h && h.id === entryId && h.kind === 'tool')
     || ((o.entry && o.entry.id === entryId && o.entry.kind === 'tool') ? o.entry : null);
-  if (!entry) return { ok: false, text: 'This entry is no longer in Activity.' };
+  if (!entry) return { ok: false, text: 'This entry is no longer in History.' };
   const st = sftkToolUndoState(entry);
   if (st.disabled) return { ok: false, text: st.title || 'This entry cannot be undone.' };
   const steps = entry.toolUndo.steps;
@@ -374,7 +374,7 @@ async function sftkHistoryUndo(entryId, opts) {
         html: `Writes the previous state back in <strong>${(sess.label || _sftkHistOrgKey(orgUrl)).replace(/</g, '&lt;')}</strong>. An undo has no undo.` +
           '<div class="sftk-cf-plan"><ol class="sftk-cf-rows">' +
           '<li><b>Steps</b><span>One at a time; each step is re-read to confirm it</span></li>' +
-          '<li><b>Recorded</b><span>The whole undo is recorded in Activity</span></li>' +
+          '<li><b>Recorded</b><span>The whole undo is recorded in History</span></li>' +
           '<li><b>Redo</b><span>To redo the change, use the tool again</span></li></ol>' +
           (entry.toolUndo.note ? `<details class="sftk-cf-more"><summary>Note from the tool</summary>${String(entry.toolUndo.note).replace(/</g, '&lt;')}</details>` : '') + '</div>',
         needsCheckbox: true,
@@ -453,8 +453,8 @@ async function sftkHistoryUndo(entryId, opts) {
   const tail = note ? ` · not restored: ${note}` : '';
   sftkHistoryUndoAnnounce(entry, { ok: okAll });   // the open tool re-reads the org (2026-11-15)
   const text = okAll ? `Undone — ${okN} step${okN === 1 ? '' : 's'} verified by re-reading the org`
-    : !written ? `Nothing was undone: Salesforce accepted none of the ${stepsRun.length} step${stepsRun.length === 1 ? '' : 's'}, so the org is as it was. The reason is in the undo's entry in Activity. This change can still be undone — try again`
-    : `Undo ran: ${okN} of ${stepsRun.length} step${stepsRun.length === 1 ? '' : 's'} verified — see the undo's entry in Activity`;
+    : !written ? `Nothing was undone: Salesforce accepted none of the ${stepsRun.length} step${stepsRun.length === 1 ? '' : 's'}, so the org is as it was. The reason is in the undo's entry in History. This change can still be undone — try again`
+    : `Undo ran: ${okN} of ${stepsRun.length} step${stepsRun.length === 1 ? '' : 's'} verified — see the undo's entry in History`;
   return { ok: okAll, written, text: text + tail, entry, undoEntry };
 }
 // Did an undo change the org? True when Salesforce accepted at least one of its steps (the "not restored" note
@@ -551,7 +551,7 @@ function sftkHistoryToolTab(entry) {
 function sftkHistoryTabLabel(tab) {
   return Object.prototype.hasOwnProperty.call(SFTK_TOOLKIT_TAB_LABELS, String(tab)) ? SFTK_TOOLKIT_TAB_LABELS[String(tab)] : '';
 }
-// Is the entry one of this tab's? '*' = any Toolkit tool (Activity works on all of them at once, 2026-11-16). PURE.
+// Is the entry one of this tab's? '*' = any Toolkit tool (History works on all of them at once, 2026-11-16). PURE.
 function sftkHistoryInTab(e, tab) {
   const t = sftkHistoryToolTab(e);
   return String(tab) === '*' ? !!t : (!!t && t === String(tab));
@@ -591,7 +591,7 @@ async function sftkHistoryClearTab(tab) {
   if (keep.length !== list.length) await chrome.storage.local.set({ sftk_history: keep });
   return list.length - keep.length + archived;
 }
-// One entry removed (owner 2026-11-18, in the Activity window: "and allow deletion of individuals"). Only the record
+// One entry removed (owner 2026-11-18, in the History window: "and allow deletion of individuals"). Only the record
 // goes, and with it that change's ↩ Undo — nothing in an org is touched. → true when an entry was removed.
 async function sftkHistoryRemove(id) {
   const key = String(id || '');
@@ -614,7 +614,7 @@ async function sftkHistoryRemove(id) {
 // ── A Toolkit entry removed on another page is removed here too (QA 1.1 #61) ─────────────────────────────────────
 // Data Studio keeps the list in memory (`_history`) and writes the whole of it on its next save. Its own storage
 // listener only adds and upgrades entries, so an entry deleted or cleared in the Toolkit stayed in that memory —
-// still drawn in Activity with a live Undo — and the next deployment or rollback wrote it back for every page.
+// still drawn in History with a live Undo — and the next deployment or rollback wrote it back for every page.
 // → the ids of the Toolkit tools' entries the stored list held before a change and no longer holds. Only a Toolkit
 // tool's entry: those are removed on the Toolkit's pages (🗑, Clear, the move to the on-PC archive), never by a
 // write of this page that another page's stale list could appear to undo. PURE.
@@ -657,11 +657,11 @@ function sftkHistoryBackupOf(all, tab, nowIso) {
 // tool, a deployment, or anything that is not a history entry is counted in `dropped` and left out. PURE.
 function sftkHistoryBackupRead(text, tab) {
   let j;
-  try { j = JSON.parse(String(text || '')); } catch (_) { return { ok: false, entries: [], dropped: 0, why: 'This file is not an Activity backup (it is not JSON).' }; }
-  if (!j || j.format !== SFTK_HISTORY_BACKUP_FORMAT || !Array.isArray(j.entries)) return { ok: false, entries: [], dropped: 0, why: 'This file is not an Activity backup made by the Toolkit.' };
+  try { j = JSON.parse(String(text || '')); } catch (_) { return { ok: false, entries: [], dropped: 0, why: 'This file is not an History backup (it is not JSON).' }; }
+  if (!j || j.format !== SFTK_HISTORY_BACKUP_FORMAT || !Array.isArray(j.entries)) return { ok: false, entries: [], dropped: 0, why: 'This file is not an History backup made by the Toolkit.' };
   if (Number(j.version) > 1) return { ok: false, entries: [], dropped: 0, why: 'This backup was made by a newer version of the Toolkit. Update the Toolkit, then restore it.' };
-  // a backup of everything can be read by one tool (it takes its own); one tool's backup by Activity; never tool A's by tool B
-  if (String(tab) !== '*' && String(j.tab) !== '*' && String(j.tab) !== String(tab)) return { ok: false, entries: [], dropped: 0, why: `This is a backup of ${sftkHistoryTabLabel(j.tab) || 'another tool'} — restore it from Activity.` };
+  // a backup of everything can be read by one tool (it takes its own); one tool's backup by History; never tool A's by tool B
+  if (String(tab) !== '*' && String(j.tab) !== '*' && String(j.tab) !== String(tab)) return { ok: false, entries: [], dropped: 0, why: `This is a backup of ${sftkHistoryTabLabel(j.tab) || 'another tool'} — restore it from History.` };
   const good = j.entries.filter(e => e && typeof e === 'object' && typeof e.id === 'string' && e.id && typeof e.startedAt === 'string'
     && typeof e.targetOrg === 'string' && sftkHistoryInTab(e, tab));
   if (!good.length) return { ok: false, entries: [], dropped: j.entries.length, why: String(tab) === '*' ? 'This backup holds no change made with a Toolkit tool.' : 'This backup holds no change of this tool.' };
@@ -736,7 +736,7 @@ function sftkHistoryStudioSplit(all) {
 }
 // Data Studio › History › Clear All removes what that page lists: deployments, rollbacks and Data Studio's own
 // changes. A Toolkit tool's changes are not listed there and stay, each with its ↩ Undo (QA 1.1 #6: Clear All
-// emptied the whole shared list and the archive, so every tool lost its Activity and its Undo without a word).
+// emptied the whole shared list and the archive, so every tool lost its History and its Undo without a word).
 // → what is left of the list. PURE.
 function sftkHistoryStudioClearKeep(all) {
   return (Array.isArray(all) ? all : []).filter(e => !!sftkHistoryToolTab(e));

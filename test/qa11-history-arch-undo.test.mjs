@@ -1,4 +1,4 @@
-// QA 1.1 finding 39: an archived Data Studio tool card showed an enabled Undo that always answered "no longer in Activity".
+// QA 1.1 finding 39: an archived Data Studio tool card showed an enabled Undo that always answered "no longer in History".
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
@@ -52,7 +52,7 @@ describe('end to end with sftk-history.js: Data Studio undoes an archived Pickli
     const send = async m => { sent.push(m.type); return m.type === 'GET_ALL_SF_SESSIONS' ? { sessions: [{ orgUrl: ORG, sid: 'S' }] } : {}; };
     const shown = [{ ...arch.get('pk_1'), _archived: true }];
     // without the entry: the answer the user used to get
-    expect((await ctx.sftkHistoryUndo('pk_1', { send, confirm: false })).text).toBe('This entry is no longer in Activity.');
+    expect((await ctx.sftkHistoryUndo('pk_1', { send, confirm: false })).text).toBe('This entry is no longer in History.');
     const held = _histArchHeld(ctx._history, shown, 'pk_1');
     const r = await ctx.sftkHistoryUndo('pk_1', { send, confirm: false, entry: held });
     expect(r.ok).toBe(true);

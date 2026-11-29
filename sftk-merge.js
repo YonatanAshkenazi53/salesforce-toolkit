@@ -424,7 +424,7 @@ async function sftkMergeRun(ctx) {
         // the reason, in the sentence (user 2026-10-31 saw "— see the lines" with nothing to see): the last refusal line
         const why = lines.filter(l => /❌|⚠|refus|could not|cannot|can't|still there|not allowed|insufficient|invalid|failed/i.test(String(l))).slice(-1)[0];
         return why ? ` — ${String(why).replace(/^[❌⚠✅]\s*/, '')}` : '';
-      })()}. Every line is in 🧾 Activity.`;
+      })()}. Every line is in 🧾 History.`;
   return { ok, text, lines, deleted, kept };
 }
 

@@ -1,5 +1,5 @@
 // owner 2026-11-17, a screenshot of ↩ Undo all: "37 of 39 changes undone … 2 not undone" — the two oldest (two flows)
-// answered "This entry is no longer in Activity". Activity keeps 100 entries at hand; every undo adds one, so the run
+// answered "This entry is no longer in History". History keeps 100 entries at hand; every undo adds one, so the run
 // pushed its own oldest targets into the archive before it reached them. The run now hands each entry to the undo.
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -17,6 +17,6 @@ describe('↩ Undo all and an entry that left the list while it ran', () => {
   });
   it('the undo uses the entry it was handed when the list no longer has it — and only when the id is the same', () => {
     expect(H).toContain("|| ((o.entry && o.entry.id === entryId && o.entry.kind === 'tool') ? o.entry : null);");
-    expect(H.indexOf('|| ((o.entry && o.entry.id === entryId')).toBeLessThan(H.indexOf("if (!entry) return { ok: false, text: 'This entry is no longer in Activity.' };"));
+    expect(H.indexOf('|| ((o.entry && o.entry.id === entryId')).toBeLessThan(H.indexOf("if (!entry) return { ok: false, text: 'This entry is no longer in History.' };"));
   });
 });

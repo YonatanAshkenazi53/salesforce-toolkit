@@ -36,7 +36,7 @@ https://youtu.be/rYgwqpQR324
   lookups connect, automation can be paused for the run, a long run can be paused and continued.
   Where a name exists twice in one org, Merge makes it one record, value by value.
 - **All open orgs** — every deployment against every open org at a glance.
-- **Activity** — everything both pages did, by day, each line with its actions: a roll back
+- **History** — everything both pages did, by day, each line with its actions: a roll back
   that deletes what a run created and restores what it changed, then verifies; retry; undo.
 - **Org Compare** and **Org health**.
 
@@ -47,7 +47,7 @@ https://youtu.be/rYgwqpQR324
   name as well.
 - A write is never reported from the request alone: the org is read again and the receipt
   says what it showed.
-- Every change lands in Activity with its undo, where one exists; where none exists the entry
+- Every change lands in History with its undo, where one exists; where none exists the entry
   says why.
 - No telemetry, no server. The only network calls go to your own Salesforce orgs. See
   [PRIVACY.md](PRIVACY.md) for every key the extension stores locally.
@@ -57,7 +57,7 @@ https://youtu.be/rYgwqpQR324
 | Permission | Why |
 |---|---|
 | `cookies` | Read your existing Salesforce session cookie, so the API calls run as you. No login of its own. |
-| `storage`, `unlimitedStorage` | Everything the extension keeps (flow backups, restore points, Activity) lives in the browser's local storage; large orgs exceed the default quota. |
+| `storage`, `unlimitedStorage` | Everything the extension keeps (flow backups, restore points, History) lives in the browser's local storage; large orgs exceed the default quota. |
 | `scripting` | Fallback only: if a direct API call is rejected (401), retry it from inside the org's own tab. |
 | `alarms` | Opt-in, read-only drift checks on a schedule (record counts) with a badge. No background writes. |
 | `host_permissions` (the salesforce.com, force.com and salesforce-setup.com families) | The API calls themselves. No other host. |

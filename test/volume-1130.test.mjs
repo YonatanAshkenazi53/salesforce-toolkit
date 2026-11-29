@@ -128,3 +128,28 @@ describe('the CSV reader cuts fields out of the text instead of growing them a c
     expect(slice(BG, 'sftkParseCsv')).not.toContain('field += c');
   });
 });
+
+// 2026-11-30 (owner): "i think history is better. activity reminds me salesforce tab named activities" — the 🧾 window
+// of everything the Toolkit did is History; Data Studio's own page of deployments is Deployment history.
+describe('one word for what was done: History', () => {
+  const files = ['popup.html', 'studio.html', 'popup.js', 'studio-core.js', 'sftk-feed.js', 'sftk-toolhistory.js', 'sftk-history.js', 'studio-history.js', 'studio-rollback.js', 'field-cleaner.js', 'user-copy.js', 'dependency-map.js', 'flow-permissions.js', 'sftk-merge.js', 'sftk-confirm.js'];
+  it('no screen text names the window Activity', () => {
+    for (const f of files) {
+      const src = read(f);
+      for (const bad of ['🧾 Activity', 'Undo in Activity', 'in Activity', 'Activity (top bar)', "label: 'Activity'", 'aria-label="Activity', 'title="Activity']) expect(src.includes(bad), f + ' · ' + bad).toBe(false);
+    }
+  });
+  it('the button, the quick-nav entry and the window say History', () => {
+    expect(read('popup.html')).toContain('title="History — everything the Toolkit and Data Studio did, and when"');
+    expect(read('studio.html')).toContain('title="History — everything the Toolkit and Data Studio did, and when"');
+    expect(read('studio-core.js')).toContain("label: 'History',         view: '__activity'");
+    expect(read('sftk-feed.js')).toContain('🧾 History — everything the Toolkit and Data Studio did');
+  });
+  it('Data Studio\'s page of deployments is Deployment history', () => {
+    expect(read('studio-history.js')).toContain("title: 'Deployment history'");
+    expect(read('sftk-feed.js')).toContain("Opens Data Studio's Deployment history");
+  });
+  it('Salesforce\'s own Activity object keeps its name', () => {
+    expect(read('sftk-mdapi.js')).toContain("? 'Activity' : o;");
+  });
+});

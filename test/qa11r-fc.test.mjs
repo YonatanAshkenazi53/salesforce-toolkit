@@ -57,7 +57,7 @@ describe('finding 9 — a submitted deploy is not a refusal', () => {
     ]) {
       const a = FC.indexOf(still), b = FC.indexOf(refusal);
       expect(a).toBeGreaterThan(-1); expect(b).toBeGreaterThan(a);
-      expect(FC.slice(a, b)).toContain('The restore point is kept and Undo is in Activity.');
+      expect(FC.slice(a, b)).toContain('The restore point is kept and Undo is in History.');
       expect(FC.slice(b, b + 600)).toContain('undo: wr && (wr.accepted || (wr.raw && wr.raw.submitted))');
     }
   });
@@ -114,7 +114,7 @@ describe('finding 9 — a submitted deploy is not a refusal', () => {
   };
   it('the report type fix, run: submitted says it is still running and keeps the undo; refused keeps its sentence and has none', async () => {
     const sub = reportType(SUBMITTED);
-    await expect(sub.run).rejects.toThrow(/was sent and Salesforce is still running it\. .*The restore point is kept and Undo is in Activity\./);
+    await expect(sub.run).rejects.toThrow(/was sent and Salesforce is still running it\. .*The restore point is kept and Undo is in History\./);
     expect(sub.S.undo.none).toBeUndefined();
     expect(sub.S.undo.steps).toHaveLength(1);
     const ref = reportType(REFUSED);

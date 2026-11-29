@@ -38,7 +38,7 @@ function sftkReportWhereList() {
       home: 'Home', flows: 'Flows', dependencies: 'Flows', debugger: 'Debugger',
       pages: 'Lightning Pages', fields: 'Field Cleaner', 'copy-perms': 'Copy Permissions',
       licenses: 'Licenses', 'flow-access': 'Flow Access', whatsnew: "What's New",
-      activity: 'Activity',
+      activity: 'History',
     },
     studio: {
       orgs: 'Connected Orgs', profiles: 'Data Deployment', deploy: 'Data Deployment',
@@ -46,7 +46,7 @@ function sftkReportWhereList() {
       compare: 'Org Compare', orghealth: 'Org health', history: 'History',
       rollback: 'Roll back', whatsnew: "What's New", picklists: 'Picklist Manager',
       readiness: 'Deploy Readiness', schema: 'Schema View', fields: 'Field Audit',
-      seed: 'Org Seeder', sequences: 'Sequences', activity: 'Activity',
+      seed: 'Org Seeder', sequences: 'Sequences', activity: 'History',
     },
   };
 }

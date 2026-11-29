@@ -62,12 +62,12 @@ describe('counts-only mode strips every record id', () => {
 });
 
 // 2026-11-13 (owner): "activity is missing from quick nav"
-describe('Quick nav offers Activity in both apps', () => {
+describe('Quick nav offers History in both apps', () => {
   it('Data Studio and the Toolkit', () => {
     const C = read('studio-core.js'), P = read('popup.js');
-    expect(C).toContain("label: 'Activity',         view: '__activity'");
+    expect(C).toContain("label: 'History',         view: '__activity'");
     expect(C).toContain("if (view === '__activity') { eid('sftkFeedBtn')?.click(); return; }");
-    expect(P).toContain("label: 'Activity', desc: 'Everything the Toolkit and Data Studio did");
+    expect(P).toContain("label: 'History', desc: 'Everything the Toolkit and Data Studio did");
   });
 });
 

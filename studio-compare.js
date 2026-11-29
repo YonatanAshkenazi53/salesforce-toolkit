@@ -334,7 +334,7 @@ async function runOrgCompare() {
     completedAt: new Date().toISOString(),
     status:      anyDrift ? 'partial' : 'success',
     summary:     {},
-    // what was compared, for 🧾 Activity (2026-10-31): read-only, so no counts of writes
+    // what was compared, for 🧾 History (2026-10-31): read-only, so no counts of writes
     compare:     { objects: finished.length, drifted: finished.filter(r => ['error', 'drifted'].includes(sftkOcRowStatus(r))).length, errors: finished.filter(r => r.error).length,
       unverified: finished.filter(r => sftkOcRowStatus(r) === 'unverified').length },
     errors:      []

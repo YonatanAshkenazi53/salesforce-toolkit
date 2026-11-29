@@ -685,9 +685,9 @@ async function storageSaveHistory() {
     if (typeof sftkArchPut === 'function') { try { await sftkArchPut(spill); } catch (_) {} }
     try {
       await chrome.storage.local.set({ sftk_history: _history });
-      showToast?.('Storage quota hit — older runs were moved to the on-PC archive (History page → 📦).', 'warning', 6000);
+      showToast?.('Storage quota hit — older runs were moved to the on-PC archive (Deployment history page → 📦).', 'warning', 6000);
     } catch (e2) {
-      showToast?.(`History could not be saved (${e2?.message || 'storage quota'}) — export it from the History page before it is lost.`, 'error', 8000);
+      showToast?.(`History could not be saved (${e2?.message || 'storage quota'}) — export it from the Deployment history page before it is lost.`, 'error', 8000);
     }
   }
 }
@@ -1095,9 +1095,9 @@ const CMD_VIEWS = [
   { i: 'chart',     label: 'Org health',       view: 'orghealth', desc: 'What needs attention in one org' },
   { i: 'flow',      label: 'Schema View',      view: 'schema',    desc: 'Flow & object graph' },
   { i: 'megaphone', label: "What's New",       view: 'whatsnew',  desc: 'Changelog — what shipped, per version' },
-  // Activity is a panel of the top bar, not a view — Quick nav opens it the way its button does (owner 2026-11-13:
+  // History is a panel of the top bar, not a view — Quick nav opens it the way its button does (owner 2026-11-13:
   // "activity is missing from quick nav")
-  { i: 'clock',     label: 'Activity',         view: '__activity', desc: 'Everything the Toolkit and Data Studio did, and when — history, undo, export' },
+  { i: 'clock',     label: 'History',         view: '__activity', desc: 'Everything the Toolkit and Data Studio did, and when — history, undo, export' },
   // Report a problem (sftk-report.js) — the same action as the topbar flag: a prefilled GitHub issue, nothing from the org.
   // It is an action that opens github.com, not a view, so it renders under its own "Help" header after the views
   // (group). The desc is the SAME string as the Toolkit palette row (popup.js); `keys` are extra search words the

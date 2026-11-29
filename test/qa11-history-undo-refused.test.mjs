@@ -57,7 +57,7 @@ describe('an undo Salesforce refused outright', () => {
     const { H, store, send } = load([e], m => (m.path === 'second' ? { error: 'FIELD_CUSTOM_VALIDATION_EXCEPTION' } : {}));
     const r = await H.sftkHistoryUndo('fc_2', { send, confirm: false });
     expect(r).toMatchObject({ ok: false, written: true });
-    expect(r.text).toBe('Undo ran: 1 of 2 steps verified — see the undo\'s entry in Activity');
+    expect(r.text).toBe('Undo ran: 1 of 2 steps verified — see the undo\'s entry in History');
     expect(store.sftk_history.find(x => x.id === 'fc_2').toolUndo.done).toMatchObject({ ok: false });
   });
 });

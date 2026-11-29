@@ -1166,7 +1166,7 @@ const FieldCleaner = (() => {
         <div id="fcUndoAll"></div>
         <div id="fcResults"></div>
         <!-- 2026-11-16 (owner: "we should remove history from field cleaner page. same for the restore points. we have
-             the activity tab for them"): the list of changes and the restore points are in Activity (top bar). -->
+             the activity tab for them"): the list of changes and the restore points are in History (top bar). -->
 
       </div>`;
 
@@ -4613,7 +4613,7 @@ const FieldCleaner = (() => {
           '<div class="sftk-cf-plan"><ol class="sftk-cf-rows">' +
           '<li><b>Saved as</b><span>Any edit: the object’s flows, triggers, validation and duplicate rules run; last-modified changes</span></li>' +
           '<li><b>Refused</b><span>A record Salesforce refuses is reported with the reason and left as it is</span></li>' +
-          '<li><b>Undo</b><span>' + (undoable ? '🧾 Activity (top bar) can take this copy back' : `Larger than ${N(FC_COPY_UNDO)} records, so Activity keeps no undo — the receipt below is the way back`) + '</span></li></ol></div>',
+          '<li><b>Undo</b><span>' + (undoable ? '🧾 History (top bar) can take this copy back' : `Larger than ${N(FC_COPY_UNDO)} records, so History keeps no undo — the receipt below is the way back`) + '</span></li></ol></div>',
         needsCheckbox: true,
         ack: overN ? `I understand ${N(overN)} existing value${overN === 1 ? '' : 's'} in ${to} ${overN === 1 ? 'is' : 'are'} overwritten` : `I understand ${N(targets.length)} record${targets.length === 1 ? ' is' : 's are'} updated`,
       },
@@ -4726,7 +4726,7 @@ const FieldCleaner = (() => {
         }
       }
       await sftkHistoryEnd(j, { undo: steps.length ? { steps }
-        : { none: (wr && wr.accepted && wrote.length) ? `more than ${N(FC_COPY_UNDO)} records were written — Activity keeps no undo at that size; the receipt CSV lists every record and what ${to} held before` : 'nothing was accepted by Salesforce, so there is nothing to undo' } });
+        : { none: (wr && wr.accepted && wrote.length) ? `more than ${N(FC_COPY_UNDO)} records were written — History keeps no undo at that size; the receipt CSV lists every record and what ${to} held before` : 'nothing was accepted by Salesforce, so there is nothing to undo' } });
     }
 
     // What happened, in words — then the plan again, from what the org holds now.
@@ -4765,7 +4765,7 @@ const FieldCleaner = (() => {
       revOverride: { html: `Gives each of these the access to <strong>${esc(obj)}.${esc(to)}</strong> that it has to ${esc(obj)}.${esc(from)}${_replReadOnly() ? ' (read only — the new field cannot be edited)' : ''}.` +
           '<div class="sftk-cf-plan"><ol class="sftk-cf-rows">' +
           '<li><b>Not touched</b><span>Access is only added: nothing is lowered or removed</span></li>' +
-          '<li><b>Undo</b><span>🧾 Activity (top bar) can take it back</span></li></ol></div>', needsCheckbox: false },
+          '<li><b>Undo</b><span>🧾 History (top bar) can take it back</span></li></ol></div>', needsCheckbox: false },
       confirmLabel: '🔑 Copy access',
       production: gate.production ? { label: gate.label } : null,
     });
@@ -5423,7 +5423,7 @@ const FieldCleaner = (() => {
   // ↩ Undo on a cleared row (owner 2026-11-16: "After deletion, we will show an undo button near the deleted/removed
   // metadata items"): the change(s) that row made are undone right here — one confirmation, each step re-read — and
   // the list is read again from the org. A row whose change is not found (made before entries carried their row,
-  // or already undone) opens Activity on this tool, where every change is listed.
+  // or already undone) opens History on this tool, where every change is listed.
   async function undoRow(componentId, btn) {
     const subj = _fcSubject();
     const list = typeof sftkHistoryUndoableForRow === 'function'
@@ -5567,9 +5567,9 @@ const FieldCleaner = (() => {
         : [{ label: componentName, sub: type }],
       revOverride: {
         html: type === 'Flow'
-          ? `⚠ <strong>Flow versions that mention the field are deleted</strong> — Salesforce locks the field per version. A restore point of each is kept first: ↩ Undo in Activity puts the version that was active back as the active version, and ↩ Restore points in Activity hold every deleted version.${_flowPlanBoxHtml(asks && !activeMode ? null : activeMode === 'delete' ? { rows: flowPlan.rowsDelete, lines: flowPlan.linesDelete } : { rows: flowPlan.rows, lines: flowPlan.lines })}`
-          : `${swap ? `⇄ <strong>${esc(_selObj.api)}.${esc(_selField.api)} → ${esc(swapTo)}</strong>. ${esc(_groupNote(type, cfg))}` : `✏ ${cfg.note || 'The field reference is removed from this component.'}`} The change deploys immediately. ${type === 'SearchLayout' ? 'The layout as it is now is kept: ↩ Undo in Activity puts it back.' : ['Report', 'ReportType', 'Layout', 'LayoutRelatedList', 'FlexiPage'].includes(type)
-              ? 'A <strong>restore point</strong> is saved first — ↩ Restore points, in Activity, can put the previous version back.'
+          ? `⚠ <strong>Flow versions that mention the field are deleted</strong> — Salesforce locks the field per version. A restore point of each is kept first: ↩ Undo in History puts the version that was active back as the active version, and ↩ Restore points in History hold every deleted version.${_flowPlanBoxHtml(asks && !activeMode ? null : activeMode === 'delete' ? { rows: flowPlan.rowsDelete, lines: flowPlan.linesDelete } : { rows: flowPlan.rows, lines: flowPlan.lines })}`
+          : `${swap ? `⇄ <strong>${esc(_selObj.api)}.${esc(_selField.api)} → ${esc(swapTo)}</strong>. ${esc(_groupNote(type, cfg))}` : `✏ ${cfg.note || 'The field reference is removed from this component.'}`} The change deploys immediately. ${type === 'SearchLayout' ? 'The layout as it is now is kept: ↩ Undo in History puts it back.' : ['Report', 'ReportType', 'Layout', 'LayoutRelatedList', 'FlexiPage'].includes(type)
+              ? 'A <strong>restore point</strong> is saved first — ↩ Restore points, in History, can put the previous version back.'
               : 'There is no undo besides re-adding the field by hand.'}`,
         needsCheckbox: type === 'Flow',
       },
@@ -6402,10 +6402,10 @@ const FieldCleaner = (() => {
                     bad: `${flowName}: the deploy was accepted, but the org shows no new active version yet` } },
         }],
         // the undo's result prints this after "not restored:" — so it opens with what stays out
-        note: `${[gone.length > 1 ? `the other ${gone.length - 1} deleted version(s), kept under ↩ Restore points in Activity` : '', out.interviewsDeleted ? `${out.interviewsDeleted} deleted flow interview(s), which cannot be re-created` : ''].filter(Boolean).join('; ') || 'nothing else — one version was deleted'}. What comes back: v${plan.active.num}, the one that was active, as the active version (Salesforce numbers it anew)${out.newVersion ? `; the fixed v${out.newVersion} stays as an obsolete version` : ''}.${zipNote}`,
+        note: `${[gone.length > 1 ? `the other ${gone.length - 1} deleted version(s), kept under ↩ Restore points in History` : '', out.interviewsDeleted ? `${out.interviewsDeleted} deleted flow interview(s), which cannot be re-created` : ''].filter(Boolean).join('; ') || 'nothing else — one version was deleted'}. What comes back: v${plan.active.num}, the one that was active, as the active version (Salesforce numbers it anew)${out.newVersion ? `; the fixed v${out.newVersion} stays as an obsolete version` : ''}.${zipNote}`,
       };
     } else {
-      out.undo = { none: `the flow versions that used the field were deleted, and a deleted flow version cannot be re-created (Salesforce keeps no Recycle Bin for them); their metadata is kept under ↩ Restore points in Activity, from where a version can be put back as a draft.${zipNote}` };
+      out.undo = { none: `the flow versions that used the field were deleted, and a deleted flow version cannot be re-created (Salesforce keeps no Recycle Bin for them); their metadata is kept under ↩ Restore points in History, from where a version can be put back as a draft.${zipNote}` };
     }
     return out;
   }
@@ -7333,7 +7333,7 @@ const FieldCleaner = (() => {
       });
       if (wr.accepted && wr.ok) return `✅ Search layout updated · ${swap ? (ed.newAlreadyThere ? `${swapTo} was already a column, so the old one was removed` : `${swapTo} now sits where ${field} was`) : 'the column is removed'} — verified by re-reading the org`;
       if (wr.accepted) throw fail(`The deploy was accepted, but on re-read the “${componentName}” search layout still lists ${field} — check it in Setup.`);
-      if (!wr.accepted && wr.raw && wr.raw.submitted) throw fail(`The update of the “${componentName}” search layout was sent and Salesforce is still running it. Check Setup → Deployment Status, then re-scan. The restore point is kept and Undo is in Activity.`);
+      if (!wr.accepted && wr.raw && wr.raw.submitted) throw fail(`The update of the “${componentName}” search layout was sent and Salesforce is still running it. Check Setup → Deployment Status, then re-scan. The restore point is kept and Undo is in History.`);
       throw fail(`Salesforce won't accept the search layout update (${_feText(String((wr.raw && wr.raw.error) || 'refused'))}). Nothing was changed — take the column out in Setup.`);
     } finally {
       await sftkHistoryEnd(j, { undo: wr && (wr.accepted || (wr.raw && wr.raw.submitted))
@@ -7413,7 +7413,7 @@ const FieldCleaner = (() => {
       if (wr.accepted) throw fail(swap
         ? `"${componentName}" was deployed, but on re-read it does not show ${swapTo} in place of the column — check it in Setup → Report Types.`
         : `"${componentName}" was deployed but still lists the column on re-read — check it in Setup → Report Types.`);
-      if (!wr.accepted && wr.raw && wr.raw.submitted) throw fail(`The update of the report type "${componentName}" was sent and Salesforce is still running it. Check Setup → Deployment Status, then re-scan. The restore point is kept and Undo is in Activity.`);
+      if (!wr.accepted && wr.raw && wr.raw.submitted) throw fail(`The update of the report type "${componentName}" was sent and Salesforce is still running it. Check Setup → Deployment Status, then re-scan. The restore point is kept and Undo is in History.`);
       throw fail(`Salesforce won't accept the report type update for "${componentName}" (${_feText(String((wr.raw && wr.raw.error) || 'refused'))}). Click "Open in Setup" to remove the column by hand.`);
     } finally {
       await sftkHistoryEnd(j, { undo: wr && (wr.accepted || (wr.raw && wr.raw.submitted))
@@ -7609,17 +7609,17 @@ const FieldCleaner = (() => {
       catch (e) { appendInlineError(componentId, e.message); return; }
     }
     const special = spec.special === 'settingValue'
-      ? `${_swapOn() ? `⇄ <strong>The field’s name in the value becomes ${esc(_replField.api)}</strong>` : '✂ <strong>Only the field’s name is taken out of the value</strong>'} — the record and whatever else the value holds stay. This is a write to the record’s data; the value as it is now is kept, and ↩ Undo in Activity writes it back.`
+      ? `${_swapOn() ? `⇄ <strong>The field’s name in the value becomes ${esc(_replField.api)}</strong>` : '✂ <strong>Only the field’s name is taken out of the value</strong>'} — the record and whatever else the value holds stay. This is a write to the record’s data; the value as it is now is kept, and ↩ Undo in History writes it back.`
         + `<div class="sftk-cf-plan"><ol class="sftk-cf-rows">${prePlan.shown.map(x => `<li><b>${esc(x.col)}</b><span><code>${esc(x.before)}</code> → ${x.after ? `<code>${esc(x.after)}</code>` : '<i>empty</i>'}</span></li>`).join('')}</ol></div>`
       : spec.special === 'lookupFilter'
-      ? `✂ <strong>Only the filter is removed from the lookup field</strong> — the field itself and its data stay. The field’s definition is read first and kept as a <strong>restore point</strong>; ↩ Undo in Activity (and ↩ Restore points, in Activity) puts the filter back.`
+      ? `✂ <strong>Only the filter is removed from the lookup field</strong> — the field itself and its data stay. The field’s definition is read first and kept as a <strong>restore point</strong>; ↩ Undo in History (and ↩ Restore points, in History) puts the filter back.`
       : spec.edit === 'leadMapping'
-        ? `✂ <strong>Only the mapping line of ${esc(obj)}.${esc(field)} is removed</strong> — the other mappings and the conversion settings stay. The settings are read first and kept as a <strong>restore point</strong>; ↩ Undo in Activity (and ↩ Restore points, in Activity) puts the line back.`
+        ? `✂ <strong>Only the mapping line of ${esc(obj)}.${esc(field)} is removed</strong> — the other mappings and the conversion settings stay. The settings are read first and kept as a <strong>restore point</strong>; ↩ Undo in History (and ↩ Restore points, in History) puts the line back.`
         : spec.special === 'pb'
-          ? `🗑 <strong>Every version of the process is deleted</strong> — it is switched off first if it runs. Its latest version is read first and kept as a <strong>restore point</strong>; ↩ Undo in Activity (and ↩ Restore points, in Activity) deploys it back as a new, inactive version — activate it in Setup if you need it to run again.`
+          ? `🗑 <strong>Every version of the process is deleted</strong> — it is switched off first if it runs. Its latest version is read first and kept as a <strong>restore point</strong>; ↩ Undo in History (and ↩ Restore points, in History) deploys it back as a new, inactive version — activate it in Setup if you need it to run again.`
           : type === 'EmailAlertViaTemplate'
-            ? `🗑 <strong>The email alert is deleted from the org</strong>. It does not name ${esc(obj)}.${esc(field)} itself — it sends a template that does; fixing the template (under Email Templates) keeps the alert. Salesforce refuses the delete while a workflow rule, a flow or an approval process still uses the alert. Its full definition is read first and kept as a <strong>restore point</strong>; ↩ Undo in Activity (and ↩ Restore points, in Activity) deploys it back.`
-          : `🗑 <strong>The ${esc(spec.what)} is deleted from the org</strong> — not just its reference to ${esc(obj)}.${esc(field)}. Its full definition is read first and kept as a <strong>restore point</strong>; ↩ Undo in Activity (and ↩ Restore points, in Activity) deploys it back.${spec.code ? ' In a production org Salesforce may run the org’s Apex tests before it deletes code.' : ''}${type === 'MatchingRule' ? ' A matching rule a duplicate rule still uses is refused by Salesforce — delete that duplicate rule first.' : ''}${type === 'DuplicateRule' ? ' <strong>A duplicate rule guards the org’s data</strong> — nothing here switches one off or edits one behind a deployment; deleting it is yours to decide, here, with a way back.' : ''}`;
+            ? `🗑 <strong>The email alert is deleted from the org</strong>. It does not name ${esc(obj)}.${esc(field)} itself — it sends a template that does; fixing the template (under Email Templates) keeps the alert. Salesforce refuses the delete while a workflow rule, a flow or an approval process still uses the alert. Its full definition is read first and kept as a <strong>restore point</strong>; ↩ Undo in History (and ↩ Restore points, in History) deploys it back.`
+          : `🗑 <strong>The ${esc(spec.what)} is deleted from the org</strong> — not just its reference to ${esc(obj)}.${esc(field)}. Its full definition is read first and kept as a <strong>restore point</strong>; ↩ Undo in History (and ↩ Restore points, in History) deploys it back.${spec.code ? ' In a production org Salesforce may run the org’s Apex tests before it deletes code.' : ''}${type === 'MatchingRule' ? ' A matching rule a duplicate rule still uses is refused by Salesforce — delete that duplicate rule first.' : ''}${type === 'DuplicateRule' ? ' <strong>A duplicate rule guards the org’s data</strong> — nothing here switches one off or edits one behind a deployment; deleting it is yours to decide, here, with a way back.' : ''}`;
     const verb = (spec.special === 'settingValue' && _swapOn()) ? 'Replace' : (spec.special === 'lookupFilter' || spec.edit) ? 'Remove' : 'Delete';
     const vIcon = verb === 'Replace' ? '⇄' : verb === 'Remove' ? '✂' : '🗑', vDone = verb === 'Replace' ? 'replaced' : verb === 'Remove' ? 'removed' : 'deleted';
     const sure = await sftkConfirmDestructive({
@@ -7629,7 +7629,7 @@ const FieldCleaner = (() => {
       // no "I understand this is permanent" tick (owner 2026-11-15): it is not permanent — the definition is kept as a
       // restore point and ↩ Undo deploys it back, as the text above says. The org-name gate of a production org stays.
       revOverride: { html: special, needsCheckbox: false, cls: 'sftk-rev-newver' },
-      undoHint: 'Undo in Activity',
+      undoHint: 'Undo in History',
       confirmLabel: `${vIcon} ${verb} the ${spec.what}`,
       production: gate.production ? { label: gate.label } : null,
     });
@@ -7678,7 +7678,7 @@ const FieldCleaner = (() => {
         return `✅ Deleted — the ${spec.what} is gone${ranTests ? ' (the org’s Apex tests ran first)' : ''} — verified by re-reading the org`;
       }
       if (wr.accepted) throw new Error(`"${componentName}" — the ${verb.toLowerCase()} was accepted, but on re-read the ${spec.what} is still there. Re-scan, and check it in Setup.`);
-      if (wr.raw && wr.raw.submitted) throw new Error(`The ${verb.toLowerCase()} of the ${spec.what} "${componentName}" was sent and Salesforce is still running it (the org's Apex tests take time). Check Setup → Deployment Status, then re-scan. Undo is in Activity.`);
+      if (wr.raw && wr.raw.submitted) throw new Error(`The ${verb.toLowerCase()} of the ${spec.what} "${componentName}" was sent and Salesforce is still running it (the org's Apex tests take time). Check Setup → Deployment Status, then re-scan. Undo is in History.`);
       throw new Error(`Salesforce won't ${verb.toLowerCase()} the ${spec.what} "${componentName}" (${_feText(String((wr.raw && wr.raw.error) || 'refused'))}). Clear it in Setup, then re-scan.`);
     } finally {
       await sftkHistoryEnd(j, { undo: wr && (wr.accepted || (wr.raw && wr.raw.submitted))
@@ -7854,9 +7854,9 @@ const FieldCleaner = (() => {
       items: [{ label: componentName, sub: spec.what }],
       // an edit with a restore point is not "permanent": the badge says where the way back is
       revOverride: { html: vrChoice
-        ? `${ico} <strong>Choose what happens to the rule.</strong> The rule as it is now is kept as a <strong>restore point</strong>: ↩ Undo in Activity puts it back.`
-        : `${ico} <strong>${esc(ed.how.join('; '))}.</strong> Only the field’s own places change — everything else in the ${esc(spec.what)} is deployed back exactly as Salesforce returned it. The ${esc(spec.what)} as it is now is kept as a <strong>restore point</strong>: ↩ Undo in Activity (or ↩ Restore points, in Activity) deploys it back.`, needsCheckbox: false, cls: 'sftk-rev-newver' },
-      undoHint: 'Undo in Activity',
+        ? `${ico} <strong>Choose what happens to the rule.</strong> The rule as it is now is kept as a <strong>restore point</strong>: ↩ Undo in History puts it back.`
+        : `${ico} <strong>${esc(ed.how.join('; '))}.</strong> Only the field’s own places change — everything else in the ${esc(spec.what)} is deployed back exactly as Salesforce returned it. The ${esc(spec.what)} as it is now is kept as a <strong>restore point</strong>: ↩ Undo in History (or ↩ Restore points, in History) deploys it back.`, needsCheckbox: false, cls: 'sftk-rev-newver' },
+      undoHint: 'Undo in History',
       extraHtml: vrChoice ? `${vrWays}${cfEdit.html}` : `${diffHd}${_xmlDiffHtml(rec.innerXml, ed.xml)}${cfEdit.html}`,
       confirmLabel: vrChoice ? vrGo[vrMode] : `${ico} ${verb} in the ${spec.what}`,
       production: gate.production ? { label: gate.label } : null,
@@ -7935,7 +7935,7 @@ const FieldCleaner = (() => {
         // walk goes on to the next item with this one still counted.
         const isVr = type === 'ValidationRule' || type === 'ValidationRuleInactive';
         const stillOpen = !!handAdded && _editStillNames(type, after || finalXml, field) && !(isVr && /<active>\s*false\s*<\/active>/i.test(after || finalXml));
-        if (stillOpen) throw new Error(`Your edit of "${componentName}" was deployed and is in the org (verified by re-reading it), but the ${spec.what} still names ${field}${isVr ? ' and is active' : ''} — it still stops the delete. Press ✂ again to finish it, or ↩ Undo in Activity to take the edit back.`);
+        if (stillOpen) throw new Error(`Your edit of "${componentName}" was deployed and is in the org (verified by re-reading it), but the ${spec.what} still names ${field}${isVr ? ' and is active' : ''} — it still stops the delete. Press ✂ again to finish it, or ↩ Undo in History to take the edit back.`);
         _afterDelete(type);
         const label = handAdded
           ? `✅ Deployed as you edited it in the dialog — every line you changed is in the org and ${isVr && _editStillNames(type, after || finalXml, field) ? 'the rule is inactive' : `nothing in it names ${field} any more`}, verified by re-reading it`
@@ -7947,7 +7947,7 @@ const FieldCleaner = (() => {
       if (wr.accepted) throw new Error(handAdded
         ? `"${componentName}" — the deploy was accepted, but on re-read the ${spec.what} does not hold your edit (three reads). It is NOT counted as done. Open 🔍 to see what the org holds, then try again.`
         : `"${componentName}" — the deploy was accepted, but on re-read the ${spec.what} still names ${field}. Re-scan, and check it in Setup.`);
-      if (!wr.accepted && wr.raw && wr.raw.submitted) throw new Error(`The edited ${spec.what} "${componentName}" was sent and Salesforce is still running the deploy. Check Setup → Deployment Status, then re-scan. The restore point is kept and Undo is in Activity.`);
+      if (!wr.accepted && wr.raw && wr.raw.submitted) throw new Error(`The edited ${spec.what} "${componentName}" was sent and Salesforce is still running the deploy. Check Setup → Deployment Status, then re-scan. The restore point is kept and Undo is in History.`);
       throw new Error(`Salesforce refused the edited ${spec.what} "${componentName}": ${_feText(String((wr.raw && wr.raw.error) || 'refused'))}. Nothing was changed — 🗑 delete it, or edit it in Setup.`);
     } finally {
       await sftkHistoryEnd(j, { undo: wr && (wr.accepted || (wr.raw && wr.raw.submitted))
@@ -8575,7 +8575,7 @@ const FieldCleaner = (() => {
         // record page with {!Record.Region__c} reached ✂ of Account.Region__c and lost Contact's field. A page that
         // does not say its object cannot be told — never guessed to be the one cleaned.
         const root = segs.length ? segs.shift() : 'record';
-        // the object named outright ({!Account.Region__c}) is its own answer; {!Task.Region__c} is Activity's too (round 3)
+        // the object named outright ({!Account.Region__c}) is its own answer; {!Task.Region__c} is History's too (round 3)
         if (sftkMdIsOwnObj(root, obj)) cur = root;
         else if (root === 'record' || root === 'objectrecord' || root === '$record') {
           if (!pageObj) { unknownKind = 'page'; return 'unknown'; }
@@ -9390,7 +9390,7 @@ const FieldCleaner = (() => {
       // purge them so the field delete isn't blocked (see purgeOldFlowVersions).
       return await purgeOldFlowVersions(flowId, flowName, journal);
     } finally {
-      await sftkHistoryEnd(journal, { undo: { none: 'the flow versions that used the field were deleted, and a deleted flow version cannot be re-created (Salesforce keeps no Recycle Bin for them); their metadata is kept under ↩ Restore points in Activity, from where a version can be put back as a draft' } });
+      await sftkHistoryEnd(journal, { undo: { none: 'the flow versions that used the field were deleted, and a deleted flow version cannot be re-created (Salesforce keeps no Recycle Bin for them); their metadata is kept under ↩ Restore points in History, from where a version can be put back as a draft' } });
     }
   }
 
@@ -9452,7 +9452,7 @@ const FieldCleaner = (() => {
     const orig = sftkMdPretty(ctx.xml);
     box.innerHTML = `
       <div class="fc-xml-editor">
-        <div class="fc-xml-ed-hint">✎ Edit the XML and deploy it back — exactly this text is sent (as the ${esc(ctx.spec.what)} “${esc(ctx.fullName)}”). The <code>&lt;fullName&gt;</code> line names it and stays as it is. A restore point is kept; ↩ Undo in Activity deploys the original back.</div>
+        <div class="fc-xml-ed-hint">✎ Edit the XML and deploy it back — exactly this text is sent (as the ${esc(ctx.spec.what)} “${esc(ctx.fullName)}”). The <code>&lt;fullName&gt;</code> line names it and stays as it is. A restore point is kept; ↩ Undo in History deploys the original back.</div>
         <textarea class="fc-xml-ta" spellcheck="false" wrap="off" aria-label="The XML of ${esc(ctx.componentName)}"></textarea>
         <div class="fc-xml-ed-bar">
           <span class="fc-xml-ed-state">No change yet</span>
@@ -9501,7 +9501,7 @@ const FieldCleaner = (() => {
     go.addEventListener('click', async () => {
       go.disabled = true;
       const r = await _xmlEditorDeploy(ctx, ta.value, out);
-      const doneNote = '✅ Deployed — every line you changed is in the org, verified by re-reading it. Below is what the org holds now; ↩ Undo in Activity puts the previous XML back.';
+      const doneNote = '✅ Deployed — every line you changed is in the org, verified by re-reading it. Below is what the org holds now; ↩ Undo in History puts the previous XML back.';
       if (r === 'deployed' && ctx.back) await ctx.back(doneNote);
       else if (r === 'deployed') await _xmlInspectMd(ctx.type, ctx.componentId, ctx.componentName, panel, ctx.inspBtn, doneNote);
       else sync();
@@ -9526,8 +9526,8 @@ const FieldCleaner = (() => {
       title: `Deploy your XML — ${spec.what} “${componentName}”`,
       icon: '⬆',
       items: [{ label: componentName, sub: spec.what }],
-      revOverride: { html: `⬆ <strong>Your edited XML is deployed as the ${esc(spec.what)}</strong> — ${diff.filter(x => x.op !== ' ').length} line(s) differ from what the org holds now. The ${esc(spec.what)} as it is now is kept as a <strong>restore point</strong>: ↩ Undo in Activity (or ↩ Restore points, in Activity) deploys it back.`, needsCheckbox: false, cls: 'sftk-rev-newver' },
-      undoHint: 'Undo in Activity',
+      revOverride: { html: `⬆ <strong>Your edited XML is deployed as the ${esc(spec.what)}</strong> — ${diff.filter(x => x.op !== ' ').length} line(s) differ from what the org holds now. The ${esc(spec.what)} as it is now is kept as a <strong>restore point</strong>: ↩ Undo in History (or ↩ Restore points, in History) deploys it back.`, needsCheckbox: false, cls: 'sftk-rev-newver' },
+      undoHint: 'Undo in History',
       extraHtml: `<div class="fc-xml-diff-hd">The XML — <span class="xd-del">− as it is</span> · <span class="xd-add">+ as you wrote it</span></div>${_xmlDiffHtml(ctx.xml, text)}`,
       confirmLabel: '⬆ Deploy',
       production: gate.production ? { label: gate.label } : null,
@@ -9563,9 +9563,9 @@ const FieldCleaner = (() => {
           return { ok: false, text: null };
         },
       });
-      if (wr.accepted && wr.ok) { say('fc-xml-ed-ok', '✅ Deployed — every line you changed is in the org, verified by re-reading it. ↩ Undo in Activity puts the previous XML back.'); return 'deployed'; }
+      if (wr.accepted && wr.ok) { say('fc-xml-ed-ok', '✅ Deployed — every line you changed is in the org, verified by re-reading it. ↩ Undo in History puts the previous XML back.'); return 'deployed'; }
       if (wr.accepted) { say('fc-xml-ed-err', `⚠ Salesforce accepted the deploy, but on re-read not every line you wrote is there — Salesforce may have normalised it. Open 🔍 again to see what the org holds.`); return 'odd'; }
-      if (!wr.accepted && wr.raw && wr.raw.submitted) { say('fc-xml-ed-err', `⚠ The deploy was sent and Salesforce is still running it — it is not refused. Check Setup → Deployment Status, then open 🔍 again to see what the org holds. The restore point is kept and ↩ Undo is in Activity. Its words: <span class="fc-xml-ed-raw">${esc(String((wr.raw && wr.raw.error) || ''))}</span>`); return 'submitted'; }
+      if (!wr.accepted && wr.raw && wr.raw.submitted) { say('fc-xml-ed-err', `⚠ The deploy was sent and Salesforce is still running it — it is not refused. Check Setup → Deployment Status, then open 🔍 again to see what the org holds. The restore point is kept and ↩ Undo is in History. Its words: <span class="fc-xml-ed-raw">${esc(String((wr.raw && wr.raw.error) || ''))}</span>`); return 'submitted'; }
       say('fc-xml-ed-err', `❌ Salesforce refused the deploy — nothing was changed. Its words: <span class="fc-xml-ed-raw">${esc(String((wr.raw && wr.raw.error) || 'refused'))}</span>`);
       return 'refused';
     } finally {
@@ -9730,8 +9730,8 @@ const FieldCleaner = (() => {
       icon: o.ico,
       items: [{ label: componentName, sub: spec.what }],
       onRender: () => edits.forEach(e => e.onRender()),
-      revOverride: { html: `${o.ico} <strong>${esc(o.how)}.</strong> The ${esc(spec.what)} is deployed back with ${changed.length === 1 ? 'this file' : `these ${changed.length} files`} changed and ${code.sources.length > changed.length ? 'the rest' : 'its metadata'} exactly as the org holds ${code.sources.length > changed.length ? 'them' : 'it'}. The ${esc(spec.what)} as it is now is kept as a <strong>restore point</strong>: ↩ Undo in Activity (or ↩ Restore points, in Activity) deploys it back.${apex && gate.production ? ' <strong>In a production org Salesforce runs the org’s Apex tests before it accepts code.</strong>' : ''}`, needsCheckbox: false, cls: 'sftk-rev-newver' },
-      undoHint: 'Undo in Activity',
+      revOverride: { html: `${o.ico} <strong>${esc(o.how)}.</strong> The ${esc(spec.what)} is deployed back with ${changed.length === 1 ? 'this file' : `these ${changed.length} files`} changed and ${code.sources.length > changed.length ? 'the rest' : 'its metadata'} exactly as the org holds ${code.sources.length > changed.length ? 'them' : 'it'}. The ${esc(spec.what)} as it is now is kept as a <strong>restore point</strong>: ↩ Undo in History (or ↩ Restore points, in History) deploys it back.${apex && gate.production ? ' <strong>In a production org Salesforce runs the org’s Apex tests before it accepts code.</strong>' : ''}`, needsCheckbox: false, cls: 'sftk-rev-newver' },
+      undoHint: 'Undo in History',
       extraHtml: diffs,
       confirmLabel: o.confirmLabel,
       production: gate.production ? { label: gate.label } : null,
@@ -9776,8 +9776,8 @@ const FieldCleaner = (() => {
         if (!stillNames) _afterDelete(type);
         return { ok: true, stillNames, diffs, ranTests };
       }
-      if (wr.accepted) throw new Error(`"${componentName}" — Salesforce accepted the deploy, but half a minute later its API still hands back the previous source. The org may lag behind a code deploy: open 🔍 again in a moment (or read it in Setup) before deciding anything — ↩ Undo in Activity is there either way.`);
-      if (wr.raw && wr.raw.submitted) throw new Error(`The change to the ${spec.what} "${componentName}" was sent and Salesforce is still running it (the org's Apex tests take time). Check Setup → Deployment Status, then open it again. Undo is in Activity.`);
+      if (wr.accepted) throw new Error(`"${componentName}" — Salesforce accepted the deploy, but half a minute later its API still hands back the previous source. The org may lag behind a code deploy: open 🔍 again in a moment (or read it in Setup) before deciding anything — ↩ Undo in History is there either way.`);
+      if (wr.raw && wr.raw.submitted) throw new Error(`The change to the ${spec.what} "${componentName}" was sent and Salesforce is still running it (the org's Apex tests take time). Check Setup → Deployment Status, then open it again. Undo is in History.`);
       throw new Error(`Salesforce refused the ${spec.what} "${componentName}": ${_feText(String((wr.raw && wr.raw.error) || 'refused'))}. Nothing was changed.`);
     } finally {
       await sftkHistoryEnd(j, { undo: wr && (wr.accepted || (wr.raw && wr.raw.submitted))
@@ -9864,7 +9864,7 @@ const FieldCleaner = (() => {
     const { code, spec } = ctx;
     box.innerHTML = `
       <div class="fc-xml-editor">
-        <div class="fc-xml-ed-hint">✎ Edit the source and deploy it back — exactly this text is sent (as the ${esc(spec.what)} “${esc(ctx.fullName)}”), every file of it. A restore point is kept; ↩ Undo in Activity deploys the originals back.${spec.metaTag === 'ApexClass' || spec.metaTag === 'ApexTrigger' ? ' In a production org Salesforce runs the org’s Apex tests before it accepts code.' : ''}</div>
+        <div class="fc-xml-ed-hint">✎ Edit the source and deploy it back — exactly this text is sent (as the ${esc(spec.what)} “${esc(ctx.fullName)}”), every file of it. A restore point is kept; ↩ Undo in History deploys the originals back.${spec.metaTag === 'ApexClass' || spec.metaTag === 'ApexTrigger' ? ' In a production org Salesforce runs the org’s Apex tests before it accepts code.' : ''}</div>
         ${code.sources.map((s, i) => `<div class="fc-code-ed-file"><div class="fc-code-file-hd"><code>${esc(s.file)}</code><span class="fc-code-file-n fc-code-ed-n" data-i="${i}">unchanged</span></div><textarea class="fc-xml-ta fc-code-ta" data-i="${i}" spellcheck="false" wrap="off" aria-label="The source of ${esc(s.file)}"></textarea></div>`).join('')}
         <div class="fc-xml-ed-bar">
           <span class="fc-xml-ed-state">No change yet</span>
@@ -9924,7 +9924,7 @@ const FieldCleaner = (() => {
           histTitle: `✎ Code edited — ${spec.what} "${ctx.componentName}"`,
         });
         if (d === 'cancel') { say('fc-xml-ed-note', 'Not deployed — cancelled. Your text is still in the boxes.'); sync(); return; }
-        await _codeInspect(ctx.type, ctx.componentId, ctx.componentName, panel, ctx.inspBtn, `✅ Deployed — every file you changed is in the org, verified by re-reading it.${d.stillNames ? '' : ` Nothing in the ${spec.what} names the field now.`} ↩ Undo in Activity puts the previous source back.`);
+        await _codeInspect(ctx.type, ctx.componentId, ctx.componentName, panel, ctx.inspBtn, `✅ Deployed — every file you changed is in the org, verified by re-reading it.${d.stillNames ? '' : ` Nothing in the ${spec.what} names the field now.`} ↩ Undo in History puts the previous source back.`);
       } catch (e) {
         say('fc-xml-ed-err', `❌ ${esc(e.message)}`);
         sync();
@@ -9958,8 +9958,8 @@ const FieldCleaner = (() => {
         title: o.title || `${o.ico} ${kind} — ${componentName}`,
         icon: o.ico || '✉️',
         items: [{ label: componentName, sub: kind }],
-        revOverride: { html: `${o.ico || '✉️'} <strong>${esc(o.how)}.</strong> The template's other fields are not touched. Its texts as they are now are kept as a <strong>restore point</strong>: ↩ Undo in Activity (or ↩ Restore points, in Activity) puts them back.`, needsCheckbox: false, cls: 'sftk-rev-newver' },
-        undoHint: 'Undo in Activity',
+        revOverride: { html: `${o.ico || '✉️'} <strong>${esc(o.how)}.</strong> The template's other fields are not touched. Its texts as they are now are kept as a <strong>restore point</strong>: ↩ Undo in History (or ↩ Restore points, in History) puts them back.`, needsCheckbox: false, cls: 'sftk-rev-newver' },
+        undoHint: 'Undo in History',
         extraHtml: changed.map((k, i) => `<div class="fc-xml-diff-hd"><code>${esc(k)}</code> — <span class="xd-del">− as it is</span> · <span class="xd-add">+ as it will be</span></div>${_textDiffHtml(rec[k], next[k])}${edits[i].html}`).join(''),
         confirmLabel: o.confirmLabel || '⬆ Deploy',
         production: gate.production ? { label: gate.label } : null,
@@ -10074,7 +10074,7 @@ const FieldCleaner = (() => {
     const fields = String(rec.TemplateType || '').toLowerCase() === 'visualforce' ? ['Subject', 'Markup'] : ['Subject', 'Body', 'HtmlValue'];
     box.innerHTML = `
       <div class="fc-xml-editor">
-        <div class="fc-xml-ed-hint">✎ Edit the texts and save them back — exactly this text is written to the ${esc(kind)} “${esc(ctx.componentName)}”. A restore point is kept; ↩ Undo in Activity puts the previous texts back.</div>
+        <div class="fc-xml-ed-hint">✎ Edit the texts and save them back — exactly this text is written to the ${esc(kind)} “${esc(ctx.componentName)}”. A restore point is kept; ↩ Undo in History puts the previous texts back.</div>
         ${fields.map((k, i) => `<div class="fc-code-ed-file"><div class="fc-code-file-hd"><code>${esc(k)}</code><span class="fc-code-file-n fc-code-ed-n" data-i="${i}">unchanged</span></div><textarea class="fc-xml-ta fc-code-ta fc-tpl-ta" data-i="${i}" data-k="${esc(k)}" spellcheck="false" wrap="${k === 'Subject' ? 'soft' : 'off'}" aria-label="${esc(k)}"></textarea></div>`).join('')}
         <div class="fc-xml-ed-bar">
           <span class="fc-xml-ed-state">No change yet</span>
@@ -10105,7 +10105,7 @@ const FieldCleaner = (() => {
       try {
         const d = await _tplDeploy({ componentId: ctx.componentId, componentName: ctx.componentName, rec }, next, { confirm: true, ico: '⬆', how: `${n} field${n === 1 ? '' : 's'} edited by hand`, title: `Save your text — ${kind} “${ctx.componentName}”`, confirmLabel: '⬆ Save', histTitle: `✎ Email template edited — "${ctx.componentName}"` });
         if (d === 'cancel') { say('fc-xml-ed-note', 'Not saved — cancelled. Your text is still in the boxes.'); sync(); return; }
-        await _tplInspect(ctx.componentId, ctx.componentName, panel, ctx.inspBtn, `✅ Saved — ${d.changed.join(', ')} ${d.changed.length === 1 ? 'is' : 'are'} in the org as you wrote ${d.changed.length === 1 ? 'it' : 'them'}, verified by re-reading. ↩ Undo in Activity puts the previous texts back.`);
+        await _tplInspect(ctx.componentId, ctx.componentName, panel, ctx.inspBtn, `✅ Saved — ${d.changed.join(', ')} ${d.changed.length === 1 ? 'is' : 'are'} in the org as you wrote ${d.changed.length === 1 ? 'it' : 'them'}, verified by re-reading. ↩ Undo in History puts the previous texts back.`);
       } catch (e) { say('fc-xml-ed-err', `❌ ${esc(e.message)}`); sync(); }
     });
     tas[0]?.focus();
@@ -10515,7 +10515,7 @@ const FieldCleaner = (() => {
       } catch (e) { lastErr = e; }
     }
     if (window.SFToolkitDebug?.enabled) window.SFToolkitDebug.log('fields', 'error', 'snapshot failed', lastErr && lastErr.message);
-    throw new Error(`The restore point for “${name}” could not be saved (${(lastErr && lastErr.message) || 'storage error'}) — nothing was changed. Free some space (Activity → Back up · Restore · Clear) and try again.`);
+    throw new Error(`The restore point for “${name}” could not be saved (${(lastErr && lastErr.message) || 'storage error'}) — nothing was changed. Free some space (History → Back up · Restore · Clear) and try again.`);
   }
 
   // A restore point's kind in words: "🗑 validation rule", "✂ workflow rule", "Layout"…
@@ -10656,7 +10656,7 @@ const FieldCleaner = (() => {
   async function renderSnapshotLog() {
     renderUndoAll();
     // The list of changes and the restore points are not on this page any more (owner 2026-11-16: "we have the
-    // activity tab for them"): Activity lists the changes; its ↩ Restore points button opens the window below,
+    // activity tab for them"): History lists the changes; its ↩ Restore points button opens the window below,
     // which holds the #fcSnapLog this function fills.
     const el = eid('fcSnapLog');
     if (!el) return;
@@ -10696,7 +10696,7 @@ const FieldCleaner = (() => {
     });
   }
 
-  // ↩ Restore points, opened from Activity: the metadata saved before each fix, with ↩ Restore. A flow's deleted
+  // ↩ Restore points, opened from History: the metadata saved before each fix, with ↩ Restore. A flow's deleted
   // versions other than the one ↩ Undo brings back are only here.
   function openRestorePoints() {
     if (typeof showModal !== 'function') return;

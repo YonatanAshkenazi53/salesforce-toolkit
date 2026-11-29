@@ -284,10 +284,10 @@ describe('CHANGELOG and listing', () => {
     return doc.slice(start, doc.indexOf('THE TOOLKIT', start));
   };
 
-  it('NEW IN 1.1 does not list Activity — it shipped in 1.0.0', () => {
+  it('NEW IN 1.1 does not list History — it shipped in 1.0.0', () => {
     const ch = read('CHANGELOG.md');
-    expect(ch.slice(ch.indexOf('## 1.0.0'))).toMatch(/Activity/);
-    expect(newIn11()).not.toMatch(/^• Activity/m);
+    expect(ch.slice(ch.indexOf('## 1.0.0'))).toMatch(/History/);
+    expect(newIn11()).not.toMatch(/^• History/m);
     expect(newIn11()).not.toMatch(/CSV\/JSON export on each line/);
   });
 

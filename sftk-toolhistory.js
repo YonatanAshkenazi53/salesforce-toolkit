@@ -7,14 +7,14 @@
 // A change made by a Toolkit tool is still ONE entry in the shared history
 // list (sftk-history.js: what was written, what the org showed, the undo).
 // What changed is where it is shown: in the tool that made it —
-//   • the tool's own window (sftkToolHistoryOpen), opened from Activity — the
+//   • the tool's own window (sftkToolHistoryOpen), opened from History — the
 //     tool's changes with ↩ Undo and ⬇ Report, ⬇ Back up, ⬆ Restore, 🗑 Clear;
-//   (a list inside the tool's own page existed until 2026-11-16; the owner took it off: Activity has it).
+//   (a list inside the tool's own page existed until 2026-11-16; the owner took it off: History has it).
 // Owner 2026-11-16: "why do we need both history and activity" · "i dont want
 // all the history displayed here, only the history of the last run … if i go
 // and delete another field, it should display only the new field … and all
 // of them under the activity or history, i prefer to remain with the
-// activity" — so the top bar has ONE button, Activity; the "History (N)"
+// activity" — so the top bar has ONE button, History; the "History (N)"
 // button is gone, and the list inside a tool is about the thing in
 // front of the user (inline's `subject`), not about everything ever done.
 // Data Studio › History lists deployments, rollbacks and Data Studio's own
@@ -200,17 +200,17 @@
     if (!sure) { if (typeof after === 'function') after(false); return; }
     const gone = await sftkHistoryClearTab(tab);
     _showAll.delete(tab); _said.clear();
-    say(tab, `🗑 Activity cleared — ${gone.toLocaleString('en-US')} entr${gone === 1 ? 'y' : 'ies'} removed from this browser. Nothing in Salesforce was changed.`);
+    say(tab, `🗑 History cleared — ${gone.toLocaleString('en-US')} entr${gone === 1 ? 'y' : 'ies'} removed from this browser. Nothing in Salesforce was changed.`);
     if (typeof after === 'function') after(true);
   }
 
-  // ── the top bar ── one button for what was done: Activity (owner 2026-11-16); the tool's own "History (N)" button
-  // is gone. This window is opened from Activity ("this tool only"), from a row's ↩ Undo, and by a link from Data Studio.
+  // ── the top bar ── one button for what was done: History (owner 2026-11-16); the tool's own "History (N)" button
+  // is gone. This window is opened from History ("this tool only"), from a row's ↩ Undo, and by a link from Data Studio.
   async function open(tab) {
     const t = tab || _tab; if (!t || typeof showModal !== 'function') return;
     if (t !== '*' && !sftkHistoryTabLabel(t)) return;
     showModal(`<div class="sftk-th-top">
-        <div class="sftk-th-top-t"><span class="sftk-th-top-name">🧾 ${t === '*' ? 'Toolkit changes' : `Activity — ${esc(sftkHistoryTabLabel(t))}`}</span><span class="sftk-th-count" id="sftkThCount"></span></div>
+        <div class="sftk-th-top-t"><span class="sftk-th-top-name">🧾 ${t === '*' ? 'Toolkit changes' : `History — ${esc(sftkHistoryTabLabel(t))}`}</span><span class="sftk-th-count" id="sftkThCount"></span></div>
         <button type="button" class="sftk-cf-x" id="sftkThClose" aria-label="Close" title="Close">✕</button>
       </div>
       <div class="sftk-th-tools">
@@ -264,6 +264,6 @@
   if (typeof window !== 'undefined') {
     window.sftkToolHistorySetTab = setTab;
     window.sftkToolHistoryOpen = open;
-    window.sftkToolHistoryManage = () => open('*');   // Activity's "Back up · Restore · Clear"
+    window.sftkToolHistoryManage = () => open('*');   // History's "Back up · Restore · Clear"
   }
 })();

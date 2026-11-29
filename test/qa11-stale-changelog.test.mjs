@@ -21,7 +21,7 @@ describe('1.1.0 What\'s New card', () => {
 
   it('keeps no statement a newer bullet of the same card reversed (68, 74)', () => {
     expect(CARD).not.toMatch(/A switch above Scan/);
-    expect(CARD).not.toMatch(/Undo in History/);
+    expect(CARD).not.toMatch(/Undo in Activity/);   // the window is named History since 2026-11-30 (it was Activity from 2026-11-16)
     expect(CARD).not.toMatch(/Restore\s+points under the results/);
     expect(CARD).not.toMatch(/The pause panel is three tabs/);
     expect(CARD).not.toMatch(/The first 200\s+updated records per object are kept/);

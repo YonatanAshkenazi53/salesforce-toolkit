@@ -23,7 +23,7 @@ const read = f => readFileSync(join(root, f), 'utf8');
 // their literal prefix is pinned). Icons are checked against the mask tables.
 const SWEEP = {
   'studio-compare.js':   { calls: 1, icon: 'search',    titleSrc: "title: 'Org Compare'" },
-  'studio-history.js':   { calls: 2, icon: 'scroll',    titleSrc: "title: 'History'",
+  'studio-history.js':   { calls: 2, icon: 'scroll',    titleSrc: "title: 'Deployment history'",
                            ids: ['dsRetentionDays', 'dsCountsOnly', 'dsHistExportAll', 'dsClearCached', 'dsClearHistory'] },
   'studio-readiness.js': { calls: 1, icon: 'shield',    titleSrc: "title: 'Deployment Readiness'" },
   'studio-reconcile.js': { calls: 1, icon: 'swap',      titleSrc: 'title: `Transfer — ',
@@ -114,6 +114,6 @@ describe('the conversion preserved each view\'s behaviour surface', () => {
 
   it('the empty-state History header exists alongside the main one', () => {
     // Two renders, one shape: the no-runs branch must not regress to a bare <h2>.
-    expect(SRC['studio-history.js']).toMatch(/dsViewHeader\(\{ icon: 'scroll', title: 'History' \}\)/);
+    expect(SRC['studio-history.js']).toMatch(/dsViewHeader\(\{ icon: 'scroll', title: 'Deployment history' \}\)/);
   });
 });

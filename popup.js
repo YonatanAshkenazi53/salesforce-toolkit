@@ -323,7 +323,7 @@ function openToolkitPalette() {
   const ITEMS = [
     ...HOME_FEATURES.map(f => ({ i: f.i, label: f.title, desc: f.desc, run: () => f.action() })),
     { i: 'home',  label: 'Home', desc: 'Back to the tool overview', run: () => renderHomePage() },
-    { i: 'clock', label: 'Activity', desc: 'Everything the Toolkit and Data Studio did, and when — history, undo, export', run: () => document.getElementById('sftkFeedBtn')?.click() },
+    { i: 'clock', label: 'History', desc: 'Everything the Toolkit and Data Studio did, and when — history, undo, export', run: () => document.getElementById('sftkFeedBtn')?.click() },
     { i: 'globe', label: 'Open Data Studio', desc: 'Cross-org data compare, transfer & reconcile', run: () => document.getElementById('dataStudioBtn')?.click() },
     // sftk-report.js — read 'where' when the palette OPENS, i.e. the tool the user was in, not the palette itself.
     // desc is the same string as Data Studio's row (studio-core.js CMD_VIEWS); `keys` are extra search words.
@@ -1414,7 +1414,7 @@ async function deleteFlowInterviews(label, list, which) {
   sftkDialog({
     icon: r.failed ? '⚠' : '✅', title: r.failed ? `${r.deleted} deleted, ${r.failed} refused` : `${r.deleted} interview${r.deleted === 1 ? '' : 's'} deleted`,
     sev: r.failed ? 'amber' : 'good',
-    bodyHtml: r.failed ? `<ul class="modal-list">${r.errors.slice(0, 10).map(e => `<li>${escHtml(e)}</li>`).join('')}</ul>` : '<p>Verified by re-reading the org. Activity keeps this change.</p>',
+    bodyHtml: r.failed ? `<ul class="modal-list">${r.errors.slice(0, 10).map(e => `<li>${escHtml(e)}</li>`).join('')}</ul>` : '<p>Verified by re-reading the org. History keeps this change.</p>',
     actions: [{ id: 'modalCancel', label: 'Close', kind: 'secondary' }],
   });
   document.getElementById('modalCancel')?.addEventListener('click', () => closeModal());
@@ -2051,7 +2051,7 @@ function buildGroupElement(label, versions, depMap, o) {
   wholeBtn.className = 'flow-whole-btn';
   wholeBtn.textContent = currentMode === 'delete' ? '🗑 whole flow' : '✓ all versions';
   wholeBtn.title = currentMode === 'delete'
-    ? `Select every version of ${label} — the flow itself is deleted, after a restore point is kept in Activity`
+    ? `Select every version of ${label} — the flow itself is deleted, after a restore point is kept in History`
     : `Select every version of ${label}`;
   wholeBtn.addEventListener('click', e => {
     e.stopPropagation();
@@ -2367,14 +2367,14 @@ async function onDeleteClick() {
     })),
     // user 2026-10-17 ("rollback"): a restore point of every version is kept in History first, and ↩ Undo
     // brings it back as a Draft version — so this is not the permanent delete it was
-    revOverride: { html: 'A restore point of every flow is kept in Activity before anything is deleted; <strong>↩ Undo</strong> brings each flow back as one version — the one that was active, active again, or its newest as a Draft. Its other versions stay deleted (⬇ Backup keeps them all). A flow whose restore point cannot be taken is <strong>not</strong> deleted.'
+    revOverride: { html: 'A restore point of every flow is kept in History before anything is deleted; <strong>↩ Undo</strong> brings each flow back as one version — the one that was active, active again, or its newest as a Draft. Its other versions stay deleted (⬇ Backup keeps them all). A flow whose restore point cannot be taken is <strong>not</strong> deleted.'
       + (_pendingInterviews.length ? ` ${_pendingInterviews.length} flow interview(s) are deleted first and cannot be re-created.` : ''), cls: 'sftk-rev-undo', ack: 'I understand what is deleted and how it comes back' },
     confirmLabel: `🗑 Delete ${toDelete.length}`,
     // The subflow check above may have run against a map that was never fully
     // built, or against one whose edges came from the stored cache — say which
     // here rather than let the summary imply an all-clear it did not earn.
     undoHint: deleteCheckProvenance()
-      + 'Activity keeps the restore points; ⬇ Backup still gives you a file of your own.',
+      + 'History keeps the restore points; ⬇ Backup still gives you a file of your own.',
     production: gate.production ? { label: gate.label } : null,
   });
   if (!finalOk) return;
@@ -2564,7 +2564,7 @@ async function askScanBeforeDelete() {
       title: `The subflow check has no data`,
       sev: 'red',
       bodyHtml: `
-        <p>${escHtml(coverage)} Without that map the toolkit cannot tell whether another flow calls the versions you are about to delete — and a deleted flow comes back from Activity as one version only.</p>
+        <p>${escHtml(coverage)} Without that map the toolkit cannot tell whether another flow calls the versions you are about to delete — and a deleted flow comes back from History as one version only.</p>
         <p class="modal-warning-text">Finishing the scan reads ${left.reads} flow version(s) in ${left.calls} batched API call(s) (${escHtml(left.estLabel)}). You can stop it at any point.</p>
       `,
       actions: [{ id: 'modalCancel', label: `Cancel delete`, kind: 'secondary' }, { id: 'modalSkip', label: `Delete without checking`, kind: 'danger' }, { id: 'modalScan', label: `Scan now (${left.calls} call${left.calls === 1 ? '' : 's'})`, kind: 'primary' }],
@@ -2587,7 +2587,7 @@ async function askStaleBeforeDelete(reason) {
       sev: 'red',
       bodyHtml: `
         <p>Part of this org's dependency map was reused from the stored cache, and ${escHtml(String(reason || 'it could not be re-checked against the org'))}.</p>
-        <p class="modal-warning-text">That means “nothing calls these flows” has <b>not</b> been confirmed against the org as it is right now, and a deleted flow comes back from Activity as one version only. Reopening the popup (or resuming the scan) re-reads the org from scratch.</p>
+        <p class="modal-warning-text">That means “nothing calls these flows” has <b>not</b> been confirmed against the org as it is right now, and a deleted flow comes back from History as one version only. Reopening the popup (or resuming the scan) re-reads the org from scratch.</p>
       `,
       actions: [{ id: 'modalCancel', label: `Cancel delete`, kind: 'secondary' }, { id: 'modalSkip', label: `Delete without a verified check`, kind: 'danger' }],
     });
@@ -2756,7 +2756,7 @@ async function showActiveWarningModal(activeFlows) {
         <p style="margin-bottom:8px;font-size:12px">Optionally download a backup before deleting:</p>
         <ul class="modal-list backup-list">${rows}</ul>
         <button class="btn btn-secondary btn-sm" id="backupAllBtn" style="margin:6px 0 10px">⬇ Download All Backups</button>
-        <p class="modal-warning-text">Deleting active flows may break automations, processes, or user-facing screens that depend on them. A restore point of every version is kept in Activity first; ↩ Undo brings a version back as a Draft, not active.</p>
+        <p class="modal-warning-text">Deleting active flows may break automations, processes, or user-facing screens that depend on them. A restore point of every version is kept in History first; ↩ Undo brings a version back as a Draft, not active.</p>
       `,
       actions: [{ id: 'modalCancel', label: `Cancel`, kind: 'secondary' }, { id: 'modalConfirm', label: `I understand, delete anyway`, kind: 'danger' }],
     });
@@ -3469,7 +3469,7 @@ async function deleteOneFlow(flow, done, total, journal, track) {
         // flow) a switch-back-on of the deleted version was attempted. Two more tries, then: deleted, not re-read.
         let q2 = q;
         for (let t = 0; t < 2 && (!q2 || q2.error); t++) { await wait(1200); q2 = await sendBg({ type: 'SF_QUERY', orgUrl, sid, tooling: true, _suppressError: true, query: `SELECT Id FROM Flow WHERE Id = '${flow.Id}'` }); }
-        // Thrown, not returned as a verdict (QA 1.1 finding 57): Activity then says "could not be re-read", not "still shows the old state".
+        // Thrown, not returned as a verdict (QA 1.1 finding 57): History then says "could not be re-read", not "still shows the old state".
         if (!q2 || q2.error) { rereadFailed = String((q2 && q2.error) || 'no answer'); throw new Error(rereadFailed); }
         return { ok: !(q2.records && q2.records.length), text: null };
       },

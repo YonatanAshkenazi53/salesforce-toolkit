@@ -107,7 +107,7 @@ describe('what a file may bring in', () => {
     }
   });
   it('refuses another tool\'s backup and a newer format', () => {
-    expect(H.sftkHistoryBackupRead(wrap([fc(1)], { tab: 'flows' }), 'fields').why).toMatch(/restore it from Activity/);
+    expect(H.sftkHistoryBackupRead(wrap([fc(1)], { tab: 'flows' }), 'fields').why).toMatch(/restore it from History/);
     expect(H.sftkHistoryBackupRead(wrap([fc(1)], { version: 2 }), 'fields').why).toMatch(/newer version/);
   });
   it('takes only this tool\'s well-formed entries: no deployment, no other tool, no junk', () => {
@@ -121,7 +121,7 @@ describe('what a file may bring in', () => {
   });
 });
 
-describe('everything at once (Activity) and one field at a time (inside the tool)', () => {
+describe('everything at once (History) and one field at a time (inside the tool)', () => {
   it("'*' is every Toolkit tool and never a deployment", async () => {
     const { H, store } = load([fc(1), other(1), run(1)]);
     const file = H.sftkHistoryBackupOf(store.sftk_history, '*', 'n');
@@ -132,7 +132,7 @@ describe('everything at once (Activity) and one field at a time (inside the tool
     expect(r.ok).toBe(true);
     expect((await H.sftkHistoryRestoreBackup(r.entries, 'n')).added).toBe(2);
   });
-  it('one tool takes only its own from a backup of everything; Activity takes a single tool\'s backup', () => {
+  it('one tool takes only its own from a backup of everything; History takes a single tool\'s backup', () => {
     const { H } = load([]);
     const everything = JSON.stringify(H.sftkHistoryBackupOf([fc(1), other(1)], '*', 'n'));
     expect(H.sftkHistoryBackupRead(everything, 'fields').entries.map(e => e.id)).toEqual(['fc_1']);
