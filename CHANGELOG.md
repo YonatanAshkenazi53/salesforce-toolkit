@@ -440,4 +440,16 @@ Salesforce answered, it says that instead.
 - A rollback cannot undo automation that already ran; hard-deleted records cannot come
   back; a Draft flow rewritten in place by ⚙ API versions has no previous copy to restore.
 - Bulk API 2.0 cannot bypass duplicate rules, and no API passes a rule set to Block.
+- **How many records — a deployment.** Under 2,000 records of an object go in synchronous
+  calls of up to 200 records (the batch size, 1–200). From 2,000 records of an object the
+  run uses one Bulk API 2.0 job; the threshold can be changed per deployment. The Toolkit
+  sets no ceiling of its own: your org's daily API and Bulk limits apply.
+- **How many records — a dry run.** Never Bulk. 200 records of an object in each rolled-back
+  transaction, up to 5,000 inserts and 5,000 updates of an object; beyond that the dry run
+  checks the first 5,000 and says so. Up to 5 object levels in one dry run; a deeper
+  deployment is not checked, so dry-run a smaller selection. Above 2,000 records the real
+  run goes through a different API than the dry run did.
+- **How many records — a scan.** Each list of an object (insert, changed, in target only,
+  synced, needs a decision) holds its first 5,000 records, and link differs its first
+  2,000. The page says when a list is cut.
 
