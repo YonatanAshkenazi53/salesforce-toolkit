@@ -5637,22 +5637,29 @@ function sftkParseCsv(text) {
   const src = String(text || '');
   if (!src.trim()) return [];
   const rows = [];
-  let row = [], field = '', inQuotes = false;
+  // A field is CUT out of the text in whole pieces, never grown a character at a time. Grown that way (it was, until
+  // 2026-11-30) every character costs a string node of its own: the simulated run of test/volume-sim-1130 held
+  // 1.6 GB for the result files of 50,000 records of 1 KB — about 32 times the data. Same answers, piece by piece.
+  let row = [], parts = null, from = 0, inQuotes = false;   // from = where the piece being read starts
+  const take = to => { if (to > from) { const p = src.slice(from, to); parts = parts === null ? p : parts + p; } };
+  const end = () => { const v = parts === null ? '' : parts; parts = null; return v; };
   for (let i = 0; i < src.length; i++) {
-    const c = src[i];
+    const c = src.charCodeAt(i);
     if (inQuotes) {
-      if (c === '"') {
-        if (src[i + 1] === '"') { field += '"'; i++; }
-        else inQuotes = false;
-      } else field += c;
+      if (c === 34) {                                          // "
+        take(i);
+        if (src.charCodeAt(i + 1) === 34) { from = i + 1; i++; }   // "" = one quote: the second one opens the next piece
+        else { inQuotes = false; from = i + 1; }
+      }
       continue;
     }
-    if (c === '"') { inQuotes = true; continue; }
-    if (c === ',') { row.push(field); field = ''; continue; }
-    if (c === '\r') continue;
-    if (c === '\n') { row.push(field); rows.push(row); row = []; field = ''; continue; }
-    field += c;
+    if (c === 34) { take(i); inQuotes = true; from = i + 1; continue; }
+    if (c === 44) { take(i); row.push(end()); from = i + 1; continue; }   // ,
+    if (c === 13) { take(i); from = i + 1; continue; }                    // \r
+    if (c === 10) { take(i); row.push(end()); rows.push(row); row = []; from = i + 1; continue; }   // \n
   }
+  take(src.length);
+  const field = end();
   if (field !== '' || row.length) { row.push(field); rows.push(row); }
   if (!rows.length) return [];
   const header = rows.shift();

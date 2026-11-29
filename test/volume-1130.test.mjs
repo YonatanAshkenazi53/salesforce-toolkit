@@ -96,3 +96,35 @@ describe('a list of the scan holds 50,000 records', () => {
     expect(RC).not.toContain('.filter(id => (a.cs.changed || []).some(r => r.sourceId === id))');
   });
 });
+
+describe('the CSV reader cuts fields out of the text instead of growing them a character at a time', () => {
+  const parse = new Function(`${slice(BG, 'sftkParseCsv')}; return sftkParseCsv;`)();
+  // the reader as it was until 2026-11-30, kept here as the reference: the new one must answer the same
+  const old = text => { const src = String(text || ''); if (!src.trim()) return []; const rows = []; let row = [], field = '', inQuotes = false;
+    for (let i = 0; i < src.length; i++) { const c = src[i];
+      if (inQuotes) { if (c === '"') { if (src[i + 1] === '"') { field += '"'; i++; } else inQuotes = false; } else field += c; continue; }
+      if (c === '"') { inQuotes = true; continue; } if (c === ',') { row.push(field); field = ''; continue; } if (c === '\r') continue;
+      if (c === '\n') { row.push(field); rows.push(row); row = []; field = ''; continue; } field += c; }
+    if (field !== '' || row.length) { row.push(field); rows.push(row); } if (!rows.length) return [];
+    const header = rows.shift();
+    return rows.filter(r => r.length && !(r.length === 1 && r[0] === '')).map(r => { const o = {}; header.forEach((h, i) => { o[h] = r[i] ?? ''; }); return o; }); };
+  it('the cases a result file carries', () => {
+    expect(parse('"sf__Id","sf__Created",Name\n"001","true","Acme, Inc."\n"002","false","He said ""hi"""\n')).toEqual([
+      { sf__Id: '001', sf__Created: 'true', Name: 'Acme, Inc.' }, { sf__Id: '002', sf__Created: 'false', Name: 'He said "hi"' }]);
+    expect(parse('a,b\r\n1,"two\nlines"\r\n,\r\n')).toEqual([{ a: '1', b: 'two\nlines' }, { a: '', b: '' }]);
+    expect(parse('a,b\n1')).toEqual([{ a: '1', b: '' }]);
+    expect(parse('   ')).toEqual([]);
+  });
+  it('answers exactly as the old reader did, on 3,000 texts made of the characters that matter', () => {
+    const ALPHA = ['a', 'b', ',', '"', '\n', '\r', ' ', 'ש', '""', '",', ',"', '"\n'];
+    let seed = 7; const rnd = n => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
+    for (let t = 0; t < 3000; t++) {
+      let s = 'h1,h2,h3\n'; const len = rnd(40);
+      for (let i = 0; i < len; i++) s += ALPHA[rnd(ALPHA.length)];
+      expect(parse(s), JSON.stringify(s)).toEqual(old(s));
+    }
+  });
+  it('no field is grown a character at a time', () => {
+    expect(slice(BG, 'sftkParseCsv')).not.toContain('field += c');
+  });
+});
