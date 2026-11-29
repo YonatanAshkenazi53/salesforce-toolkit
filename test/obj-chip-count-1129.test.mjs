@@ -1,0 +1,53 @@
+// 2026-11-29 (owner): "why it says act on 6" / "the child records has 6 ticked records in total both under insert and
+// update ... and it says act on 10" — the object switcher added the five tabs up.
+import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+const DV = readFileSync(new URL('../studio-deploy.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+const grab = name => { const a = DV.indexOf('function ' + name + '('); let d = 0, i = DV.indexOf('{', a); for (; i < DV.length; i++) { if (DV[i] === '{') d++; else if (DV[i] === '}' && --d === 0) break; } return new Function('return ' + DV.slice(a, i + 1))(); };
+const chip = grab('sftkDepObjChipCount');
+const cells = (ins, chg, ext, link, amb) => ({ ins: { n: ins }, chg: { n: chg }, ext: { n: ext }, link: { n: link }, amb: { n: amb } });
+
+describe('the object switcher counts the records a deployment writes', () => {
+  it('the owner\'s parent: 4 to insert, 1 changed, 1 only in the target → 5 to deploy, the sixth named apart', () => {
+    const c = chip(cells(4, 1, 1, 0, 0));
+    expect(c.deploy).toBe(5);
+    expect(c.text).toBe('5 to deploy · 1 in target only');
+    expect(c.title).toContain('4 to insert · 1 changed');
+  });
+  it('the owner\'s child: 2 to insert, 4 changed, the same 4 linked differently → 6, not 10', () => {
+    const c = chip(cells(2, 4, 0, 4, 0));
+    expect(c.deploy).toBe(6);
+    expect(c.text).toBe('6 to deploy');
+    expect(c.title).toContain('4 linked to a different parent');
+  });
+  it('records that need a decision are said, and not added in; nothing to do reads 0', () => {
+    expect(chip(cells(1, 0, 0, 0, 3)).text).toBe('1 to deploy · 3 need a decision');
+    expect(chip(cells(0, 0, 0, 0, 0)).text).toBe('0 to deploy');
+    expect(chip(null).deploy).toBe(0);
+    expect(chip(cells(1200, 34, 0, 0, 0)).text).toBe('1,234 to deploy');
+  });
+  it('the switcher uses it, and the old sum of five tabs is gone', () => {
+    expect(DV).toContain('const work = pr && pr.scanned ? sftkDepObjChipCount(pr.cells) : null;');
+    expect(DV).not.toContain('to act on`}</small>');
+  });
+});
+
+// 2026-11-29 (owner, on the near-match note): "what this message means? what the user can do about it?"
+describe('the near-match note says what it means and what to do', () => {
+  const note = grab('sftkDepNearNote');
+  it('names the record and the difference, the consequence, and both ways out', () => {
+    const t = note(1, [{ name: 'SFTK PKG PARENT A', nearMiss: { reason: 'letter case' } }, { name: 'Other' }]);
+    expect(t).toContain('1 record in the source looks like a record the target already holds: "SFTK PKG PARENT A" (letter case).');
+    expect(t).toContain('creates a second copy in the target');
+    expect(t).toContain('switch on Ignore case or Trim spaces, then rescan');
+    expect(t).toContain('If they really are different records, nothing needs doing.');
+  });
+  it('more than three are counted, not listed; no rows still reads', () => {
+    const rows = [1, 2, 3, 4, 5].map(i => ({ name: 'R' + i, nearMiss: { reason: 'spaces' } }));
+    expect(note(5, rows)).toContain('"R1" (spaces), "R2" (spaces), "R3" (spaces) and 2 more.');
+    expect(note(2, null)).toContain('2 records in the source look like records the target already holds. ');
+  });
+  it('the page draws it, escaped', () => {
+    expect(DV).toContain('notes.push(esc(sftkDepNearNote(scan.nearMisses, scan.missingInTarget)));');
+  });
+});

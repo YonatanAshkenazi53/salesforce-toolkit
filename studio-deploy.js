@@ -203,6 +203,37 @@ const SFTK_DEPLOY_NODE_WORK = [
   ['ins', '🔴', 'to insert'], ['chg', '🟡', 'changed'], ['ext', '🔵', 'only in the target'],
   ['link', '⇄', 'linked differently'], ['amb', '⚠', 'need a decision'],
 ];
+// PURE. What the object switcher says under an object's name (owner 2026-11-29: "why it says act on 6" on an object
+// with 4 to insert and 1 changed; "the child records has 6 ticked records in total ... and it says act on 10"). The
+// old number added the five tabs up: a record that is changed AND linked to a different parent was counted twice,
+// and a record only the target holds was counted as work. Now: the records a deployment writes (insert + changed —
+// what "Tick all" ticks), and the other tabs named apart, never added in.
+//   cells  a plan row's cells { ins, chg, ext, link, amb: { n } } → { deploy, text, title }
+function sftkDepObjChipCount(cells) {
+  const n = k => (cells && cells[k] && Number(cells[k].n)) || 0, f = v => v.toLocaleString('en-US');
+  const deploy = n('ins') + n('chg');
+  const more = [n('ext') ? f(n('ext')) + ' in target only' : '', n('amb') ? f(n('amb')) + ' need a decision' : ''].filter(Boolean);
+  const text = f(deploy) + ' to deploy' + (more.length ? ' · ' + more.join(' · ') : '');
+  const title = [f(n('ins')) + ' to insert', f(n('chg')) + ' changed',
+    n('link') ? f(n('link')) + ' linked to a different parent (the same records can also be among the changed)' : '',
+    n('ext') ? f(n('ext')) + ' only in the target — not written by a deployment unless you pick delete or pull' : '',
+    n('amb') ? f(n('amb')) + ' need a decision before they can be deployed' : ''].filter(Boolean).join(' · ');
+  return { deploy, text, title };
+}
+// PURE. The near-match note, in full (owner 2026-11-29: "what this message means? what the user can do about it?").
+// It names the records, says what a deployment would do with them as things stand, and gives the two ways out.
+//   n     how many pairs the scan found;  rows  the scan's to-insert rows (the ones carrying nearMiss are named)
+function sftkDepNearNote(n, rows) {
+  const near = (rows || []).filter(r => r && r.nearMiss);
+  const names = near.slice(0, 3).map(r => '"' + String(r.name || r.matchKey || r.sourceId || '?') + '"' + (r.nearMiss.reason ? ' (' + r.nearMiss.reason + ')' : ''));
+  const who = names.length ? ': ' + names.join(', ') + (near.length > names.length ? ' and ' + (near.length - names.length) + ' more' : '') : '';
+  const one = Number(n) === 1;
+  return '≈ ' + n + ' record' + (one ? '' : 's') + ' in the source look' + (one ? 's' : '') + ' like ' + (one ? 'a record' : 'records') + ' the target already holds' + who + '. '
+    + 'The values they are matched by differ only in upper/lower case or in spaces, so they count as different records: '
+    + (one ? 'it is' : 'they are') + ' listed under Insert, and deploying ' + (one ? 'it' : 'them') + ' creates a second copy in the target. '
+    + 'To treat them as the same record, open this object’s matching and switch on Ignore case or Trim spaces, then rescan — '
+    + 'or correct the value in one of the orgs. If they really are different records, nothing needs doing. The rows are marked ≈.';
+}
 function sftkDeployNodeFacts(n, parentObj, row) {
   const role = (n && n.depth) ? `under ${parentObj || '?'} · ${n.field || '?'}` : 'the root object';
   if (!row || !row.scanned) return { role, counted: false, src: null, tgt: null, work: [], total: null, inSync: false };
@@ -667,7 +698,7 @@ async function renderDeploy() {
     const card = sftkRecDupsHtml(cs, { ...p, tree: node || p.tree }, obj, pk).replace(/<button[^>]*data-rec-dupfix[^>]*>[\s\S]*?<\/button>/g, '');
     if (card) notes.push(`<div class="ds-dep-childdup">${card}</div>`);
   }
-  if (scan.nearMisses) notes.push(`≈ ${scan.nearMisses} record pair(s) almost matched — keys differ only by whitespace or case (marked ≈ on the rows).`);
+  if (scan.nearMisses) notes.push(esc(sftkDepNearNote(scan.nearMisses, scan.missingInTarget)));
   if (scan.personContacts) { const l = sftkPaContactsLine(scan.personContacts, srcL, tgtL); if (l) notes.push(esc(l)); }
   for (const w of (scan.warnings || [])) notes.push(`⚠ ${esc(String(w).replace(/^[⚠\s]+/, ''))}`);
   const notesHtml = notes.length ? `<details${_depFoldOpen('notes')} class="ds-rec-card ds-rec-card-warn ds-dep-fold ds-dep-subfold" data-fold="notes"><summary class="ds-rec-card-hd"><span class="ds-rec-card-ico">⚠</span><span class="ds-rec-card-title">Worth reading before you deploy</span><span class="ds-rec-card-hint">${notes.length} note${notes.length === 1 ? '' : 's'}</span><span class="ds-dep-foldsum">${notes.length} note${notes.length === 1 ? '' : 's'} — open to read</span></summary>${notes.map(n => `<div class="ds-rec-card-line ds-dep-note-row">${n}</div>`).join('')}</details>` : '';
@@ -683,8 +714,8 @@ async function renderDeploy() {
     <div class="ds-dep-rec" id="dsDepRecords">
       <div class="ds-dep-objsw"><span class="ds-dep-lbl">Object</span>${objects.map(o => {
         const pr = plan.find(r => r.pathKey === o.pathKey);
-        const work = pr && pr.scanned ? ['ins', 'chg', 'ext', 'link', 'amb'].reduce((n, k) => n + ((pr.cells[k] && pr.cells[k].n) || 0), 0) : null;
-        return `<button class="ds-dep-objbtn" data-dep-obj="${esc(o.pathKey)}" aria-pressed="${o.pathKey === cur.pathKey}">${o.depth ? '↳ '.repeat(o.depth) : ''}${esc(o.obj)} <small>${work == null ? 'not scanned' : `${work.toLocaleString('en-US')} to act on`}</small></button>`;
+        const work = pr && pr.scanned ? sftkDepObjChipCount(pr.cells) : null;
+        return `<button class="ds-dep-objbtn" data-dep-obj="${esc(o.pathKey)}" aria-pressed="${o.pathKey === cur.pathKey}"${work ? ` title="${esc(work.title)}"` : ''}>${o.depth ? '↳ '.repeat(o.depth) : ''}${esc(o.obj)} <small>${work == null ? 'not scanned' : esc(work.text)}</small></button>`;
       }).join('')}</div>
       <div class="ds-dep-tabs" role="tablist">${tabs.map(t => `<button role="tab" data-dep-tab="${t.k}" aria-selected="${t.k === _depTab}">${t.label} <b>${planRow && planRow.cells[t.k] ? esc(planRow.cells[t.k].text) : '—'}</b></button>`).join('')}</div>
       <div id="dsDepList"></div>
