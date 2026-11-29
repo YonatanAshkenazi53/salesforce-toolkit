@@ -61,3 +61,24 @@ describe('a refusal card says what its red number counts', () => {
     expect(RC).toContain('const n = g.names.length;');
   });
 });
+
+// 2026-11-29 (owner): the automation card above the results; "why its greyed out?" on a duplicate rule's box; and a
+// duplicate-rule refusal that named no way out.
+describe('the duplicate rule in the automation panel and in the dry run result', () => {
+  const RC = readFileSync(new URL('../studio-reconcile.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const g2 = name => { const a = RC.indexOf('function ' + name + '('); let d = 0, i = RC.indexOf('{', a); for (; i < RC.length; i++) { if (RC[i] === '{') d++; else if (RC[i] === '}' && --d === 0) break; } return new Function('return ' + RC.slice(a, i + 1))(); };
+  it('a locked box says why it is locked and where to unlock it', () => {
+    expect(DV).toContain("kind === 'dupe' && !bypass ? tipDupeLocked : tip(kind)");
+    expect(DV).toContain('Greyed out because this deployment respects duplicate rules');
+    expect(DV).toContain('the box is locked while Duplicate rules is set to “Respect”');
+  });
+  it('a duplicate-rule refusal comes with what to do; rules and flows keep their own notes', () => {
+    const note = g2('sftkProbePauseNote');
+    const t = note({ what: 'a duplicate rule', by: '' }, 'Thing__c', { rules: [], flows: [] });
+    expect(t).toContain('Duplicate rules are respected on Thing__c');
+    expect(t).toContain('choose “Bypass” under Duplicate rules');
+    expect(t).toContain('The rule itself is never switched off.');
+    expect(note({ what: 'a validation rule', by: 'R1' }, 'Thing__c', { rules: [], flows: [] })).toContain('R1 is not ticked');
+    expect(note({ what: 'a required field', by: '' }, 'Thing__c', { rules: [], flows: [] })).toBe('');
+  });
+});

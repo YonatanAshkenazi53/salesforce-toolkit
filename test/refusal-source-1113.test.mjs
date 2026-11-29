@@ -55,7 +55,9 @@ describe('a dry run says which refusals the ⏸ pauses would remove', () => {
     expect(N({ what: 'a custom error of a flow or an Apex trigger (no active validation rule here has this message)', by: '' }, 'O', { rules: [], flows: [{ label: 'F1', object: 'O' }], flowsOn: true })).toMatch(/If this error comes from it, the real run would not meet it/);
   });
   it('nothing to say for other causes, or outside a dry run', () => {
-    expect(N({ what: 'a duplicate rule', by: '' }, 'O', { rules: [], flows: [] })).toBe('');
+    expect(N({ what: 'a required field', by: '' }, 'O', { rules: [], flows: [] })).toBe('');
+    // a duplicate rule has its own way out since 2026-11-29 (owner: "if we show an issue we also show a solution")
+    expect(N({ what: 'a duplicate rule', by: '' }, 'O', { rules: [], flows: [] })).toContain('choose “Bypass” under Duplicate rules');
     expect(N(rule, 'O', null)).toBe('');
   });
   it('the dry run button passes what would be paused', () => {
@@ -76,10 +78,12 @@ describe('the run log, easier to read', () => {
     expect(RC).toContain("window.sftkCatSvg('load', 44)");   // 2026-11-19: bigger, on the owner's word
     expect(RC).toContain("prog.querySelector('.ds-prog-cat')?.remove();");
   });
-  it('the log sits under the Dry run / Deploy buttons, above the automation card; both fold and are remembered', () => {
+  it('the automation card sits under the Dry run / Deploy buttons, above the log and its results (owner 2026-11-29); both fold and are remembered', () => {
     const a = DEP.indexOf('<div id="dsRecProgress" class="ds-rec-progress"></div>'), b = DEP.indexOf('<div id="dsDepPausePanel" class="ds-dep-foot"></div>');
     expect(a).toBeGreaterThan(0);
-    expect(a).toBeLessThan(b);
+    expect(b).toBeGreaterThan(0);
+    expect(b).toBeLessThan(a);
+    expect(DEP.indexOf('<div class="ds-dep-actionbar">')).toBeLessThan(b);
     expect(DEP).toContain(`<details class="ds-dep-pause ds-dep-fold" data-fold="pause"\${_depFoldOpen('pause')}>`);
     expect(DEP).toContain("const SFTK_DEP_FOLDS = ['info', 'plan', 'parents', 'notes', 'tree', 'pause', 'lastlog'];");
   });

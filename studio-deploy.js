@@ -775,9 +775,12 @@ async function renderDeploy() {
       <span id="dsDepHardNote" class="ds-dep-hardnote" style="${_recDeleteMode === 'hard' ? '' : 'display:none'}">🔥 Hard-deleted records skip the Recycle Bin — <strong>↩ Roll back cannot bring them back</strong>. Only the Recycle Bin mode can be undone.</span>
       ${(() => { const n = sftkEngineNote(p); return n ? `<span id="dsDepEngineNote" class="ds-dep-enginenote${n.kind === 'warn' ? ' ds-dep-enginenote-warn' : ''}">${esc(n.text)}</span>` : ''; })()}
     </div>
+    <!-- owner 2026-11-29: the Automation panel sits ABOVE the run's log and results — it is what you tick before the
+         next run, and a long dry run result pushed it off the screen. (Until then: under the log, 2026-11-13.) -->
+    <div id="dsDepPausePanel" class="ds-dep-foot"></div>
     <div id="dsRecProgress" class="ds-rec-progress"></div>
     ${_depLastRunLog ? `<details${_depFoldOpen('lastlog')} class="ds-rec-card ds-dep-lastlog ds-dep-fold" data-fold="lastlog"><summary class="ds-rec-card-title">📜 Last run on this page — the numbers above are already refreshed; History keeps this run too</summary><div class="ds-rec-progress">${_depLastRunLog.html}</div></details>` : ''}
-    <div id="dsDepPausePanel" class="ds-dep-foot"></div></div>`);
+    </div>`);
 
   if (liveLog) { const slot = eid('dsRecProgress'); if (slot && slot !== liveLog) slot.replaceWith(liveLog); }
   _depWireChrome(p);
@@ -2574,11 +2577,12 @@ function _depPausePaint(p) {
   const written = sftkDeployWrittenObjects(sftkDeployObjects(p.tree), _recSel, _recChildSel);
   const rows = sftkPauseRows(objects, lists, _depPauseSkip, written);
   const tipSched = 'A schedule-triggered flow that starts on this object. It does not run when a record is written — it runs on its clock. Ticked: switched off before the first write and back on when the run ends, so it cannot fire mid-run. Unticked (the default): left as it is.';
+  const tipDupeLocked = 'Greyed out because this deployment respects duplicate rules: the "Duplicate rules" box beside the ▶ Deploy button is set to "Respect", so a record this rule flags is refused. To change that, choose "Bypass for this deployment" in that box — this tick then decides, object by object, whether an Alert rule lets the records through. A rule set to Block still blocks, and the rule itself is never switched off.';
   const tip = kind => kind === 'dupe'
     ? 'Ticked: the writes on this object carry the duplicate-rule header, so a rule set to Alert lets the records through (a rule set to Block still blocks). Unticked: the rule is respected and a record it flags is refused. The rule itself is never switched off.'
     : 'Ticked: switched off before the first write and back on when the run ends — also when it fails or is cancelled. Unticked: stays on for this run, and can refuse or change the records.';
   const state = (kind, x, w) => {
-    if (kind === 'dupe') return !bypass ? { cls: 'on', text: 'Respected — choose “Bypass” under Duplicate rules to let an Alert rule through' } : !w ? { cls: 'idle', text: 'Not written in this run' } : x.on ? { cls: 'off', text: 'Bypassed — an Alert lets records through' } : { cls: 'on', text: 'Respected' };
+    if (kind === 'dupe') return !bypass ? { cls: 'on', text: 'Respected · the box is locked while Duplicate rules is set to “Respect” — choose “Bypass” there (beside ▶ Deploy) to unlock it' } : !w ? { cls: 'idle', text: 'Not written in this run' } : x.on ? { cls: 'off', text: 'Bypassed — an Alert lets records through' } : { cls: 'on', text: 'Respected' };
     if (!w) return { cls: 'idle', text: x.on ? 'Ticked — but no record of this object is selected, so it stays as it is' : 'Stays on' };
     if (x.on) return { cls: 'off', text: '⏸ Off during the run, back on after' };
     return { cls: 'on', text: kind === 'flow' && x.scheduled ? 'Left as it is (runs on its clock, not on a write)' : '▶ Stays on — can refuse or change these records' };
@@ -2591,7 +2595,7 @@ function _depPausePaint(p) {
   const item = (kind, x, w) => {
     const st = state(kind, x, w);
     const ticked = kind === 'dupe' ? (bypass && x.on) : x.on;
-    return `<label class="ds-dep-pause-row${ticked ? '' : ' ds-dep-pause-off'}" title="${esc(kind === 'flow' && x.scheduled ? tipSched : tip(kind))}"><input type="checkbox" class="ds-dep-pause-cb" data-key="${esc(x.key)}" data-obj="${esc(x.object)}" data-kind="${kind}" ${ticked ? 'checked' : ''} ${kind === 'dupe' && !bypass ? 'disabled' : ''}><span class="ds-dep-pause-name">${esc(itemName(kind, x))}</span><span class="ds-dep-pause-meta">${pkgBadge(x)}${meta(kind, x)}</span><span class="ds-dep-pause-state ds-dep-pause-state-${st.cls}">${esc(st.text)}</span></label>`;
+    return `<label class="ds-dep-pause-row${ticked ? '' : ' ds-dep-pause-off'}" title="${esc(kind === 'flow' && x.scheduled ? tipSched : kind === 'dupe' && !bypass ? tipDupeLocked : tip(kind))}"><input type="checkbox" class="ds-dep-pause-cb" data-key="${esc(x.key)}" data-obj="${esc(x.object)}" data-kind="${kind}" ${ticked ? 'checked' : ''} ${kind === 'dupe' && !bypass ? 'disabled' : ''}><span class="ds-dep-pause-name">${esc(itemName(kind, x))}</span><span class="ds-dep-pause-meta">${pkgBadge(x)}${meta(kind, x)}</span><span class="ds-dep-pause-state ds-dep-pause-state-${st.cls}">${esc(st.text)}</span></label>`;
   };
   const card = r => {
     const secs = kinds.map(k => ({ k, items: r[k.field] || [] })).filter(x => x.items.length);
