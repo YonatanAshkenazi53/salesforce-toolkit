@@ -153,3 +153,57 @@ describe('one word for what was done: History', () => {
     expect(read('sftk-mdapi.js')).toContain("? 'Activity' : o;");
   });
 });
+
+// 2026-11-30, live on two scratch orgs: the scan of 100,000 records stopped with "source query failed: Message
+// exceeded maximum allowed size of 64MiB" — one object in one message. The records now travel in parts.
+describe('every record of a query travels to the page in parts', () => {
+  const CORE = read('studio-core.js');
+  const inParts = new Function(`${slice(CORE, 'sftkQueryAllInParts')}; return sftkQueryAllInParts;`)();
+  const part = (fetch) => new Function('sfFetchWithProxy', 'sfErrorMsg', 'sfQueryViaComposite', 'API_VERSION', 'SFTK_URL_MAX', 'SFTK_QUERY_PART_CHARS',
+    `${slice(BG, 'sfQueryAllPart')}; return sfQueryAllPart;`)(fetch, (s, b) => 'HTTP ' + s, async () => { throw new Error('composite not expected'); }, 'v62.0', 8000, 250);
+  // a fake Salesforce: 10 records, 2 a page, each page about 100 characters
+  const sf = () => { const calls = []; return { calls, fetch: async (org, sid, url) => { calls.push(url.replace(org, ''));
+    const m = /query\/CUR-(\d+)$/.exec(url), from = m ? Number(m[1]) : 0;
+    const recs = [from, from + 1].map(i => ({ Id: 'R' + i, Name: 'record number ' + i + ' with some text' }));
+    return { ok: true, status: 200, body: JSON.stringify({ totalSize: 10, records: recs, ...(from + 2 < 10 ? { nextRecordsUrl: '/services/data/v62.0/query/CUR-' + (from + 2) } : {}) }) }; } }; };
+  it('the background hands back a part of about the size asked, with where to carry on', async () => {
+    const S = sf(), fn = part(S.fetch);
+    const a = await fn('https://o', 'S', 'SELECT Id FROM X', false, null);
+    expect(a.records.length).toBe(4);            // two pages of ~160 characters pass 250
+    expect(a.serverTotal).toBe(10);
+    expect(a.next).toBe('/services/data/v62.0/query/CUR-4');
+    const b = await fn('https://o', 'S', 'SELECT Id FROM X', false, a.next);
+    expect(b.records.map(r => r.Id)).toEqual(['R4', 'R5', 'R6', 'R7']);
+    expect(b.next).toBe('/services/data/v62.0/query/CUR-8');
+    const c = await fn('https://o', 'S', 'SELECT Id FROM X', false, b.next);
+    expect(c.records.map(r => r.Id)).toEqual(['R8', 'R9']);
+    expect(c.next).toBe(null);
+  });
+  it('a continuation is Salesforce\'s own cursor path and nothing else', async () => {
+    const fn = part(sf().fetch);
+    for (const bad of ['https://evil.example/x', '/services/data/v62.0/sobjects/Account', '/services/data/v62.0/query/?q=DELETE', '//evil.example/services/data/v62.0/query/X'])
+      await expect(fn('https://o', 'S', 'SELECT Id FROM X', false, bad)).rejects.toThrow('not a Salesforce query cursor');
+  });
+  it('the page puts the parts together into the answer SF_QUERY_ALL always gave', async () => {
+    const S = sf(), fn = part(S.fetch), sent = [];
+    const res = await inParts({ type: 'SF_QUERY_ALL', orgUrl: 'https://o', sid: 'S', tooling: false, query: 'SELECT Id FROM X' },
+      async m => { sent.push(m.type + (m.next ? ' ' + m.next : '')); return fn(m.orgUrl, m.sid, m.query, m.tooling !== false, m.next || null); });
+    expect(sent).toEqual(['SF_QUERY_ALL_PART', 'SF_QUERY_ALL_PART /services/data/v62.0/query/CUR-4', 'SF_QUERY_ALL_PART /services/data/v62.0/query/CUR-8']);
+    expect(res).toEqual({ records: expect.any(Array), totalSize: 10, serverTotal: 10, done: true });
+    expect(res.records.map(r => r.Id)).toEqual(['R0', 'R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'R7', 'R8', 'R9']);
+  });
+  it('a part that fails is the answer — nothing partial is passed off as the whole', async () => {
+    let n = 0;
+    const res = await inParts({ type: 'SF_QUERY_ALL', query: 'q' }, async () => (++n === 1 ? { records: [{ Id: 'a' }], serverTotal: 5, next: '/services/data/v62.0/query/C-1' } : { error: 'SESSION_EXPIRED' }));
+    expect(res).toEqual({ error: 'SESSION_EXPIRED' });
+  });
+  it('fewer records than Salesforce counted: the read is marked incomplete, as before', async () => {
+    const res = await inParts({ type: 'SF_QUERY_ALL', query: 'q' }, async () => ({ records: [{ Id: 'a' }], serverTotal: 3, next: null }));
+    expect(res.incomplete).toEqual({ expected: 3, got: 1 });
+  });
+  it('Data Studio sends every "all records" query this way, and a part is 8 MB of JSON', () => {
+    expect(CORE).toContain("if (msg && msg.type === 'SF_QUERY_ALL') return sftkQueryAllInParts(msg, _sendBgOne);");
+    expect(BG).toContain('const SFTK_QUERY_PART_CHARS = 8 * 1024 * 1024;');
+    expect(BG).toContain("SF_QUERY_ALL_PART:           { required: ['orgUrl', 'sid', 'query'] },");
+  });
+});

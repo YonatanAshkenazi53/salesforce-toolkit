@@ -338,12 +338,34 @@ chrome.storage?.local?.get('ds_settings')
   .catch(() => {});
 
 // ── Background bridge ─────────────────────────────────────────
-function sendBg(msg) {
+function _sendBgOne(msg) {
   return new Promise(r =>
     chrome.runtime.sendMessage(msg, res =>
       r(res || { error: chrome.runtime.lastError?.message || 'No response' })
     )
   );
+}
+// "Every record of this query" arrives in PARTS and is put together here: Chrome refuses one message past 64 MiB,
+// and a whole object in one answer passed it at 100,000 records (live, two scratch orgs, 2026-11-30 — "source query
+// failed: Message exceeded maximum allowed size of 64MiB"). The answer has the shape SF_QUERY_ALL always had,
+// the completeness check included: Salesforce's own count from the first part against what arrived.
+// PURE but for `send`.
+async function sftkQueryAllInParts(msg, send) {
+  const records = []; let serverTotal = null, next = null, first = true;
+  do {
+    const res = await send({ ...msg, type: 'SF_QUERY_ALL_PART', ...(next ? { next } : {}) });
+    if (!res || res.error || !Array.isArray(res.records)) return res || { error: 'No response' };
+    if (first && typeof res.serverTotal === 'number') serverTotal = res.serverTotal;
+    first = false;
+    for (const r of res.records) records.push(r);
+    next = res.next || null;
+  } while (next);
+  const incomplete = (serverTotal !== null && records.length !== serverTotal) ? { expected: serverTotal, got: records.length } : null;
+  return { records, totalSize: records.length, serverTotal, done: true, ...(incomplete ? { incomplete } : {}) };
+}
+function sendBg(msg) {
+  if (msg && msg.type === 'SF_QUERY_ALL') return sftkQueryAllInParts(msg, _sendBgOne);
+  return _sendBgOne(msg);
 }
 
 // Field types that count as "string-displayable" — used by the Pick Records

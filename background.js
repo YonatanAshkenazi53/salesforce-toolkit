@@ -4183,6 +4183,7 @@ const MESSAGE_CONTRACTS = {
   GET_ALL_SF_SESSIONS:         { required: [] },
   SF_QUERY:                    { required: ['orgUrl', 'sid', 'query'] },
   SF_QUERY_ALL:                { required: ['orgUrl', 'sid', 'query'] },
+  SF_QUERY_ALL_PART:           { required: ['orgUrl', 'sid', 'query'] },
   SF_REST_QUERY:               { required: ['orgUrl', 'sid', 'query'] },
   SF_TOOLING_DELETE:           { required: ['orgUrl', 'sid', 'sobject', 'id'] },
   SF_REST_DELETE:              { required: ['orgUrl', 'sid', 'sobject', 'id'] },
@@ -4241,6 +4242,8 @@ async function dispatchMessage(message) {
       return sfQuery(orgUrl, sid, message.query, message.tooling !== false);
     case 'SF_QUERY_ALL':
       return sfQueryAll(orgUrl, sid, message.query, message.tooling !== false);
+    case 'SF_QUERY_ALL_PART':
+      return sfQueryAllPart(orgUrl, sid, message.query, message.tooling !== false, message.next || null);
     case 'SF_TOOLING_DELETE':
       return sfDelete(orgUrl, sid, `services/data/${API_VERSION}/tooling/sobjects/${message.sobject}/${message.id}`);
     case 'SF_REST_DELETE':
@@ -4707,6 +4710,36 @@ async function sfQuery(orgUrl, sid, query, tooling = true) {
   const { ok, status, body } = await sfFetchWithProxy(orgUrl, sid, url);
   if (!ok) throw new Error(sfErrorMsg(status, body, url));
   return JSON.parse(body);
+}
+
+// ONE PART of a query's records, for a page. Chrome refuses a message past 64 MiB, and SF_QUERY_ALL answers a whole
+// object in one message: the scan of 100,000 records of 1 KB each stopped with "Message exceeded maximum allowed size
+// of 64MiB" (live, two scratch orgs, 2026-11-30). Pages of Salesforce are read until about SFTK_QUERY_PART_CHARS of
+// JSON are in hand; the part goes back with where to carry on (`next`, the path of Salesforce's own nextRecordsUrl).
+// The page puts the parts together (sendBg in studio-core.js) and applies the completeness check itself.
+const SFTK_QUERY_PART_CHARS = 8 * 1024 * 1024;
+async function sfQueryAllPart(orgUrl, sid, query, tooling = true, next = null) {
+  const base = tooling ? `services/data/${API_VERSION}/tooling` : `services/data/${API_VERSION}`;
+  // a continuation is Salesforce's own cursor path and nothing else — never a URL a page made up
+  if (next && !/^\/services\/data\/v\d+\.\d+\/(tooling\/)?query\/[A-Za-z0-9_-]+$/.test(String(next))) throw new Error('This continuation is not a Salesforce query cursor.');
+  let url = next ? `${orgUrl}${next}` : `${orgUrl}/${base}/query?q=${encodeURIComponent(query)}`;
+  const records = []; let serverTotal = null, chars = 0;
+  while (url) {
+    let data;
+    if (!next && !tooling && url.length > SFTK_URL_MAX && !records.length) {
+      data = await sfQueryViaComposite(orgUrl, sid, url.slice(orgUrl.length));
+      chars += JSON.stringify(data.records || []).length;
+    } else {
+      const { ok, status, body } = await sfFetchWithProxy(orgUrl, sid, url);
+      if (!ok) throw new Error(sfErrorMsg(status, body, url));
+      data = JSON.parse(body); chars += body.length;
+    }
+    if (serverTotal === null && typeof data.totalSize === 'number') serverTotal = data.totalSize;
+    for (const r of (data.records || [])) records.push(r);
+    url = data.nextRecordsUrl ? `${orgUrl}${data.nextRecordsUrl}` : null;
+    if (chars >= SFTK_QUERY_PART_CHARS) break;
+  }
+  return { records, serverTotal, next: url ? url.slice(orgUrl.length) : null, part: true };
 }
 
 async function sfQueryAll(orgUrl, sid, query, tooling = true) {
