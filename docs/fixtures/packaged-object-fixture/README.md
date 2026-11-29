@@ -65,10 +65,10 @@ shows the field as a KEY FIELD of the step New. Deploy each folder of `all-app/m
 `sf project deploy start -o npc --source-dir <folder> --test-level NoTestRun` (flows, reports, objects, then
 pathAssistants).
 
-Records added by hand in npc on 2026-11-29, for the dry run's look for duplicates INSIDE a run: two Lookup Parents
-named `SFTK Pkg Parent Twin` and `SFTK PKG PARENT TWIN` (the second created with the header
-`Sforce-Duplicate-Rule-Header: allowSave=true`). Neither exists in npc2. A dry run at batch size 1 refuses one of
-them as a duplicate of the other; at batch size 200 both pass, as in a real run. Delete them to get the old counts back.
+The two twin Lookup Parents added by hand in npc on 2026-11-29 (`SFTK Pkg Parent Twin`, `SFTK PKG PARENT TWIN`), for the dry run's
+look for duplicates INSIDE a run, were deleted on 2026-11-30 on the owner's word. To repeat that test, create two parents
+whose names differ only by case (the second with the header `Sforce-Duplicate-Rule-Header: allowSave=true`): a dry run at
+batch size 1 refuses one as a duplicate of the other; at batch size 200 both pass, as in a real run.
 
 Not files here:
 - a custom setting record: `sf data create record -o npc -s SFTK_Gap_Set__c -v "Name=PkgRef Field_Name__c='dlrs__LookupChild__c.SFTK_Pkg_Tag__c'"` (the setting comes from gap-kinds-fixture);
