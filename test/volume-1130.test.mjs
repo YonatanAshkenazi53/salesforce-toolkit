@@ -1,0 +1,98 @@
+// 2026-11-30 (owner): "I saw orgs with 100k records" / "If we choose bulk api why don't we support a lot more" /
+// "we need as much as possible". A run writes what the scan's lists hold, and a list held 5,000; an object went to
+// Bulk API 2.0 as ONE upload whatever its size. A list now holds 50,000 (what a rollback can take back), and the
+// records are cut into uploads of at most 50 MB of CSV, a job each.
+import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+const read = f => readFileSync(new URL('../' + f, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+const BG = read('background.js'), SC = read('studio-scan.js'), RC = read('studio-reconcile.js');
+const slice = (src, name) => { let a = src.indexOf('async function ' + name + '('); if (a < 0) a = src.indexOf('function ' + name + '(');
+  let d = 0, i = src.indexOf('{', src.indexOf(')', a)); for (; i < src.length; i++) { if (src[i] === '{') d++; else if (src[i] === '}' && --d === 0) break; } return src.slice(a, i + 1); };
+const pure = new Function(`${['sftkCsvField', 'sftkUtf8Len', 'sftkBulkParts'].map(n => slice(BG, n)).join('\n')}; return { sftkUtf8Len, sftkBulkParts };`)();
+
+describe('cutting an object into Bulk uploads by the size of its CSV', () => {
+  const rows = (n, len) => Array.from({ length: n }, (_, i) => ({ Name: 'x'.repeat(len), External__c: String(i) }));
+  it('counts bytes, not letters: a Hebrew letter is 2, an emoji 4', () => {
+    expect(pure.sftkUtf8Len('abc')).toBe(3);
+    expect(pure.sftkUtf8Len('שלום')).toBe(8);
+    expect(pure.sftkUtf8Len('€')).toBe(3);
+    expect(pure.sftkUtf8Len('🎭')).toBe(4);
+  });
+  it('what fits in one upload stays one upload — the run is what it was', () => {
+    expect(pure.sftkBulkParts(rows(5000, 100), 50 * 1024 * 1024)).toEqual([[0, 5000]]);
+    expect(pure.sftkBulkParts([], 1000)).toEqual([]);
+  });
+  it('every record lands in exactly one part, in order, and no part passes the limit', () => {
+    const R = rows(1000, 100), max = 20000, parts = pure.sftkBulkParts(R, max);
+    expect(parts.length).toBeGreaterThan(5);
+    expect(parts[0][0]).toBe(0);
+    expect(parts[parts.length - 1][1]).toBe(1000);
+    for (let i = 1; i < parts.length; i++) expect(parts[i][0]).toBe(parts[i - 1][1]);
+    const csvBytes = ([a, b]) => Buffer.byteLength(['Name,External__c', ...R.slice(a, b).map(r => `${r.Name},${r.External__c}`)].join('\n'), 'utf8');
+    for (const p of parts) expect(csvBytes(p)).toBeLessThanOrEqual(max);
+  });
+  it('a record larger than the limit travels alone — Salesforce answers for it', () => {
+    const R = [{ Name: 'a' }, { Name: 'b'.repeat(5000) }, { Name: 'c' }];
+    expect(pure.sftkBulkParts(R, 1000)).toEqual([[0, 1], [1, 2], [2, 3]]);
+  });
+  it('the limit of one upload is 50 MB of CSV, under the 100 MB Salesforce takes', () => {
+    expect(BG).toContain('const SFTK_BULK_UPLOAD_BYTES = 50 * 1024 * 1024;');
+  });
+});
+
+describe('several Bulk jobs for one object', () => {
+  const make = (one) => new Function('sfBulkIngestOne', '_runCancelled', `
+    const SFTK_BULK_UPLOAD_BYTES = 60;
+    ${['sftkCsvField', 'sftkUtf8Len', 'sftkBulkParts', 'sftkUnconfirmedRows', 'sfBulkIngest'].map(n => slice(BG, n)).join('\n')}
+    return sfBulkIngest;`)(one, false);
+  const R = Array.from({ length: 6 }, (_, i) => ({ Name: 'record-number-' + i }));   // 15 bytes a row + 5 of header: 3 rows an upload
+  it('the answers come back in the order of the records, and progress counts across the jobs', async () => {
+    const calls = [], prog = [];
+    const fn = make(async (u, s, o) => { calls.push(o.records.length); o.onProgress({ state: 'JobComplete', processed: o.records.length, failed: 0 }); return o.records.map(r => ({ id: 'T' + r.Name.slice(-1), success: true, errors: [] })); });
+    const res = await fn('https://t', 'S', { objectType: 'Account', records: R, onProgress: p => prog.push(p) });
+    expect(calls).toEqual([3, 3]);
+    expect(res.map(r => r.id)).toEqual(['T0', 'T1', 'T2', 'T3', 'T4', 'T5']);
+    expect(prog[prog.length - 1]).toMatchObject({ processed: 6, total: 6, part: 2, parts: 2 });
+  });
+  it('a job that fails leaves ITS records unconfirmed, and the uploads after it are not sent', async () => {
+    let n = 0;
+    const R9 = Array.from({ length: 9 }, (_, i) => ({ Name: 'record-number-' + i }));
+    const fn = make(async (u, s, o) => { n++; if (n === 2) throw new Error('Bulk job Failed: InvalidBatch'); return o.records.map(() => ({ id: 'T', success: true, errors: [] })); });
+    const res = await fn('https://t', 'S', { objectType: 'Account', records: R9 });
+    expect(n).toBe(2);                                             // the third upload never left
+    expect(res.slice(0, 3).every(r => r.success)).toBe(true);
+    expect(res.slice(3, 6).every(r => r.unconfirmed === true && /Bulk upload 2 of 3 failed \(Bulk job Failed: InvalidBatch\)/.test(r.errors[0].message))).toBe(true);
+    expect(res.slice(6).every(r => r.errors[0].statusCode === 'BULK_CANCELLED' && /were not sent\. Fix what it names, then ↻ Retry failed\./.test(r.errors[0].message))).toBe(true);
+  });
+  it('one upload: the single job, untouched — it throws as it always did', async () => {
+    const fn = make(async () => { throw new Error('Bulk job Failed: X'); });
+    await expect(fn('https://t', 'S', { objectType: 'Account', records: [{ Name: 'a' }] })).rejects.toThrow('Bulk job Failed: X');
+  });
+  it('the engine\'s line for records that were not sent names both ways it happens', () => {
+    expect(BG).toContain('the Bulk job was aborted when you cancelled, or an earlier Bulk upload of this object failed and the rest was not sent.');
+  });
+});
+
+describe('a list of the scan holds 50,000 records', () => {
+  const info = new Function(`${['sftkBucketCapShipped', 'sftkScanBucketInfo'].map(n => slice(SC, n)).join('\n')}; return sftkScanBucketInfo;`)();
+  const rows = n => Array.from({ length: n }, (_, i) => ({ sourceId: 'S' + i }));
+  it('the cap, and the link list stays at 2,000', () => {
+    expect(SC).toContain('const BUCKET_CAP = 50000;');
+    expect(SC).toContain('const LINK_CAP   = 2000;');
+  });
+  it('a complete list of 5,000 or more carries the cap it was measured against, so it does not read as cut', () => {
+    expect(SC).toContain('...((!_bucketCaps && [_capMissing, _capChanged, _capIdent, _capOnly].some(c => c.total >= 5000)) ? { listCap: BUCKET_CAP } : {}),');
+    expect(info({ listCap: 50000, missingInTarget: rows(7000) }, 'missingInTarget')).toMatchObject({ shown: 7000, capped: false });
+  });
+  it('a scan stored before the change has no such mark: 5,000 rows still read as possibly cut', () => {
+    expect(info({ missingInTarget: rows(5000) }, 'missingInTarget')).toMatchObject({ shown: 5000, capped: true, total: null });
+  });
+  it('a cut list says its measured total', () => {
+    const scan = { missingInTarget: rows(10), bucketCaps: { cap: 50000, missingInTarget: { shown: 50000, total: 120000, capped: true, cap: 50000 } } };
+    expect(info(scan, 'missingInTarget')).toMatchObject({ shown: 50000, total: 120000, capped: true });
+  });
+  it('the run builder looks ids up in a Set, never by searching the list for each id', () => {
+    expect(RC).toContain('a.ovwIds = [...(a.sel.overwrite || [])].filter(id => _chgSet.has(id));');
+    expect(RC).not.toContain('.filter(id => (a.cs.changed || []).some(r => r.sourceId === id))');
+  });
+});

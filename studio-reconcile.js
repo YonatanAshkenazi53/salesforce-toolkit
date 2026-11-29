@@ -2838,8 +2838,10 @@ async function runReconcile(profile, objType, buckets, opts) {
     a.skippedDeep = onePass.dropped[a.pathKey] || 0;
     // R4 — drift overwrites + target-only deletes, validated against the
     // child scan's buckets so stray ids can never reach the writers.
-    a.ovwIds = [...(a.sel.overwrite || [])].filter(id => (a.cs.changed || []).some(r => r.sourceId === id));
-    a.delIds = [...(a.sel.del || [])].filter(id => (a.cs.onlyInTarget || []).some(r => r.targetId === id));
+    // Sets, not a search of the list per id: 50,000 ticked against 50,000 listed is 2.5 billion steps otherwise
+    const _chgSet = new Set((a.cs.changed || []).map(r => r.sourceId)), _extSet = new Set((a.cs.onlyInTarget || []).map(r => r.targetId));
+    a.ovwIds = [...(a.sel.overwrite || [])].filter(id => _chgSet.has(id));
+    a.delIds = [...(a.sel.del || [])].filter(id => _extSet.has(id));
   }
   const childDelTotal = childActs.reduce((s, a) => s + a.delIds.length, 0);
   const anyChildAct = childActs.some(a => a.groupA.length || a.groupB.length || a.groupC.length || a.sel.relink.size || a.ovwIds.length || a.delIds.length);

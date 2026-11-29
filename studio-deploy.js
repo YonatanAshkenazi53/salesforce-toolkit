@@ -592,7 +592,7 @@ async function renderDeploy() {
       ? `<button class="ds-back-link" id="dsDepBackOrigin" title="Return to the deployment this parents-first step was opened from">‹ Back to ${esc(origin.name || p._parentOf.objType)}</button>`
       : `<button class="ds-back-link" id="dsDepBack" title="Back to Data Deployment">‹ Back to deployments</button>`,
     title: `Deploy — <span style="color:var(--brand)">${esc(p.name || objType)}</span>`,
-    help: 'Reads both orgs, says what is already in the target, and writes only what you select. Nothing is selected until you select it. More than 5,000 records in one list? Run what is listed, 🔄 Refresh state, repeat.',
+    help: 'Reads both orgs, says what is already in the target, and writes only what you select. Nothing is selected until you select it. A list holds up to 50,000 records; with more, run what is listed, 🔄 Refresh state, repeat.',
     subtitle: `${esc(srcL)} → ${esc(tgtL)} ${prodBadge(p.targetOrg)}${fresh ? ` · scanned ${esc(timeAgo(scan.runAt))}` : ''}`,
     actions: `${p.ephemeral ? `<button class="ds-btn ds-btn-sm ds-btn-primary" data-dsaction="saveEphemeralProfile" title="Keep this as a saved deployment — right now it disappears when you leave this page.">💾 Save as deployment</button>` : ''}
       ${fresh && !p.ephemeral && (scan.missingInTarget || []).length && (scan.onlyInTarget || []).length ? `<button class="ds-btn ds-btn-sm" id="dsDepMatchReview" title="The same record on both sides under different names? Pair a 🔴 Insert row with a 🔵 In target only row once — the pair is remembered for this target.">🔗 Match review</button>` : ''}

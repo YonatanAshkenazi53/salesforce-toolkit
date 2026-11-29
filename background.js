@@ -2656,7 +2656,7 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
       // create/upsert of EVERY node (2026-11-26; the root only until then, so a
       // child written with data blending was listed under Insert again). Studio-side
       // callers merge these into profile.matchMemory (sftkTakeIdPairs) so future
-      // scans match these records by identity. Capped at 20,000 per object.
+      // scans match these records by identity. Capped at 50,000 per object (the length of a list of the scan, 2026-11-30).
       const idPairs = [];
       let reqMissingDiagPushed = false; // emit the payload-keys diag only once per node
       // Upsert mode (v1): applies to the ROOT object only, keyed by an
@@ -2833,7 +2833,7 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
             if (result.created === true) upsCreated++;
             else if (result.created === false) upsUpdated++;
             transferredSourceIds.push(recs[i + j].Id);
-            if (!PROBE && idPairs.length < 20000) idPairs.push([recs[i + j].Id, result.id]);
+            if (!PROBE && idPairs.length < 50000) idPairs.push([recs[i + j].Id, result.id]);
             if (!PROBE && targetRecords.length < 200) {
               targetRecords.push({ id: result.id, label: recLabel(i + j, result.id) });
             }
@@ -3067,7 +3067,7 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
       // result files are unreadable after an abort we genuinely cannot tell,
       // and each record's own line in ↻ Retry failed says which case it is.
       if (notProcessed) {
-        errors.push(`${objType}: ${notProcessed} record(s) were not confirmed written — the Bulk job was aborted when you cancelled. Each one is listed under "↻ Retry failed" with its exact status.`);
+        errors.push(`${objType}: ${notProcessed} record(s) were not confirmed written — the Bulk job was aborted when you cancelled, or an earlier Bulk upload of this object failed and the rest was not sent. Each one is listed under "↻ Retry failed" with its exact status.`);
       }
       // T11b honesty: say when the payload-value capture stopped, and when
       // labels could not be resolved because the target describe was missing.
@@ -3096,7 +3096,7 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
       // M3c — srcId→tgtId pairs for the studio's match memory (every node).
       // Callers merge these then strip them before persisting to History.
       if (idPairs.length) {
-        summary[objType].idPairs = (summary[objType].idPairs || []).concat(idPairs).slice(0, 20000);
+        summary[objType].idPairs = (summary[objType].idPairs || []).concat(idPairs).slice(0, 50000);
       }
       if (stampF && ok && !PROBE) summary[objType].stampedWith = stampF;
       // Target record refs → History renders them as clickable links.
@@ -5983,12 +5983,82 @@ async function sfBulkQuery(orgUrl, sid, soql, opts = {}) {
   }
 }
 
+// One Bulk API 2.0 job takes ONE upload, and Salesforce refuses an upload past 150 MB once it is base64-encoded
+// (about 100 MB of CSV). Until 2026-11-30 an object went up as one CSV whatever its size (owner: "If we choose bulk
+// api why don't we support a lot more"). The records are now cut into uploads of at most SFTK_BULK_UPLOAD_BYTES of
+// CSV, a job each, one after the other.
+const SFTK_BULK_UPLOAD_BYTES = 50 * 1024 * 1024;
+
+// The UTF-8 size of a string without building it (a Hebrew letter is 2 bytes, an emoji 4). PURE.
+function sftkUtf8Len(s) {
+  let n = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c < 0x80) n += 1; else if (c < 0x800) n += 2;
+    else if (c >= 0xD800 && c <= 0xDBFF) { n += 4; i++; } else n += 3;
+  }
+  return n;
+}
+
+// Where to cut the records so no upload passes maxBytes of CSV: [[from, to), …], in order, every record in exactly
+// one part. A single record larger than the limit travels alone (Salesforce then answers for it). PURE — depends on
+// sftkCsvField, sftkUtf8Len.
+function sftkBulkParts(records, maxBytes) {
+  const rows = Array.isArray(records) ? records : [];
+  const max = Number(maxBytes) > 0 ? Number(maxBytes) : 50 * 1024 * 1024;
+  if (!rows.length) return [];
+  const cols = new Set();
+  for (const r of rows) for (const k of Object.keys(r || {})) cols.add(k);
+  let head = 0; for (const c of cols) head += sftkUtf8Len(sftkCsvField(c)) + 1;
+  const parts = []; let from = 0, size = head;
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i] || {}; let b = cols.size;   // a comma or the line end per column
+    for (const k of Object.keys(r)) b += sftkUtf8Len(sftkCsvField(r[k]));
+    if (i > from && size + b > max) { parts.push([from, i]); from = i; size = head; }
+    size += b;
+  }
+  parts.push([from, rows.length]);
+  return parts;
+}
+
+// Every record of an object through Bulk API 2.0, in as many jobs as its size needs. Returns SaveResult-shaped
+// objects ALIGNED to the input records. One job: exactly sfBulkIngestOne (it throws as it always did). Several:
+// a job that fails leaves ITS records unconfirmed (it may have written some), and the uploads after it are not
+// sent — their records come back "not processed", like the records of a cancelled job.
+async function sfBulkIngest(orgUrl, sid, opts) {
+  const o = opts || {}, rows = Array.isArray(o.records) ? o.records : [];
+  if (!rows.length) return [];
+  const parts = sftkBulkParts(rows, SFTK_BULK_UPLOAD_BYTES);
+  if (parts.length <= 1) return sfBulkIngestOne(orgUrl, sid, o);
+  const notSent = (n, why) => Array.from({ length: n }, () => ({ id: null, success: false,
+    errors: [{ message: `Not processed — ${why}`, statusCode: 'BULK_CANCELLED' }] }));
+  const out = []; let done = 0, failed = 0, stopped = '';
+  for (let p = 0; p < parts.length; p++) {
+    const slice = rows.slice(parts[p][0], parts[p][1]);
+    if (stopped || _runCancelled) { out.push(...notSent(slice.length, stopped || 'the run was cancelled before this record’s Bulk upload was sent.')); continue; }
+    let lp = 0, lf = 0;
+    try {
+      const res = await sfBulkIngestOne(orgUrl, sid, { ...o, records: slice, onProgress: pr => {
+        lp = pr.processed || 0; lf = pr.failed || 0;
+        if (typeof o.onProgress === 'function') { try { o.onProgress({ state: pr.state, processed: done + lp, failed: failed + lf, total: rows.length, part: p + 1, parts: parts.length }); } catch (_) {} }
+      } });
+      out.push(...res);
+      done += slice.length; failed += res.filter(r => r && !r.success).length;
+    } catch (e) {
+      const msg = (e && e.message) || String(e);
+      out.push(...sftkUnconfirmedRows(slice.length, `Bulk upload ${p + 1} of ${parts.length} failed (${msg})`));
+      stopped = `Bulk upload ${p + 1} of ${parts.length} of this object failed (${msg}), so the uploads after it were not sent. Fix what it names, then ↻ Retry failed.`;
+    }
+  }
+  return out;
+}
+
 // Run ONE Bulk API 2.0 ingest job end to end: create → upload CSV → close →
 // poll → collect per-record results. Returns SaveResult-shaped objects
 // ALIGNED to the input records, so callers treat bulk and Collections
 // results identically.
 // onProgress({state, processed, failed}) fires on every poll.
-async function sfBulkIngest(orgUrl, sid, opts) {
+async function sfBulkIngestOne(orgUrl, sid, opts) {
   const { objectType, operation, externalIdFieldName, records, onProgress } = opts || {};
   const rows = Array.isArray(records) ? records : [];
   if (!rows.length) return [];

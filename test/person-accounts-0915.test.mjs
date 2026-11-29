@@ -56,7 +56,7 @@ describe('Person Account CONTACTS are left out everywhere, and said so', () => {
   it('2026-09-18: a matched pair SHOWS as synced; nothing about them is ever offered', () => {
     const i = SC.indexOf('Person Account contacts: never OFFERED.');
     expect(i).toBeGreaterThan(0);
-    expect(i).toBeLessThan(SC.indexOf('const BUCKET_CAP = 5000;'));
+    expect(i).toBeLessThan(SC.indexOf('const BUCKET_CAP = 50000;'));
     const pass = SC.slice(i, SC.indexOf('const BUCKET_CAP = 5000;'));
     expect(pass).toContain('c.waiting    = drop(missingInTarget, bySrc);');
     expect(pass).toContain('drop(changed, r => bySrc(r) || byTgt(r)) + drop(linkMismatch');

@@ -13,11 +13,12 @@ lives in `CHANGELOG_HISTORY.md` (repo only, never shipped — the packer only sh
 `CHANGELOG.md` itself; no leading underscore, Chrome refuses to load unpacked
 extensions containing root files that start with `_`).
 
-## 1.1.0 — 2026-11-29
+## 1.1.0 — 2026-11-30
 
 - **Parent matching: suggestions measured on the records** (2026-11-28). In the window that sets how a parent is found, Suggestions asks for one field or for the most unique combination of up to 3 fields. Both are ranked from the records of the two orgs, read once: how many records hold the key and how many it names alone. A combination is offered only when it does better than the best single field. A field that is unique in each org but shares no value between them is left out and named. Composite is greyed out, with the reason, when the parent has a single field to match by.
 - **Flows: workflow rules can be backed up, deleted and restored, and have their own tab** (2026-11-28). A workflow rule built in the org has a tick box like a flow. Backup downloads its definition; Delete reads and downloads it first, asks, deletes and re-reads; Restore re-creates it from a backup, inactive, and never overwrites a rule that exists. The actions a rule fires (field updates, email alerts, tasks, outbound messages) are separate components: they are not in the backup and a delete leaves them in the org. A rule installed by a package stays read-only. Process Builder processes and workflow rules each have a tab beside the kinds of flow, and the page separates the org's own flows from package flows.
 - **Deploy: a run says whether it did what the dry run said** (2026-11-27). When Deploy runs the same selection a finished dry run checked, the run is compared with it per object and operation, and the refused inserts record by record. The log ends with "Dry run and real run agree", or with what differed and which records; the result is kept on the run in History.
+- **Deploy: one run writes up to 50,000 records of an object** (2026-11-30). A run writes what the lists of the scan hold, and a list held 5,000 records; it now holds 50,000, for inserts and for updates each. A large object goes to Bulk API 2.0 in as many uploads as its size needs, 50 MB each, where it used to be one upload whatever its size. If one upload fails, its records are marked unconfirmed, the uploads after it are not sent, and ↻ Retry failed lists them. A run remembers up to 50,000 written records of an object, so a later scan recognises them.
 - **Deploy: a dry run finds duplicates inside the run** (2026-11-29). A real run writes in batches, and a duplicate rule compares each record with the batches written before it; a dry run sent an object in one call, so two records of the same run that duplicate each other both passed, and the real run then refused one. The dry run now sends the records that passed once more, dealt into calls that stand for the real run's batches (the deployment's batch size, or 200 through Bulk), and refuses what a duplicate rule would refuse there, saying that the duplicate is another record of the same run.
 - **Deploy: a dry run checks every selected record** (2026-11-27). It used to check the first 200 records of each object. Now the selection is sent in as many rolled-back transactions as it takes, 200 records of an object in each, up to 5,000 of an object; a child always travels with its parent, and the children of a refused parent are not sent. Updates are checked the same way. A record of one transaction is not seen by the rules of another.
 - **Flows: package flows are part of the list** (2026-11-27). A flow installed by a managed package is listed in its place by name, with a lock and the name of its package, and the tabs count it. It still cannot be ticked, deleted, backed up or changed. Workflow rules are listed too, under Other: each with its object, whether it is active, a lock when a package installed it, and a link that opens it in Setup.
@@ -441,13 +442,15 @@ Salesforce answered, it says that instead.
 - A rollback cannot undo automation that already ran; hard-deleted records cannot come
   back; a Draft flow rewritten in place by ⚙ API versions has no previous copy to restore.
 - Bulk API 2.0 cannot bypass duplicate rules, and no API passes a rule set to Block.
-- **How many records — a deployment.** Under 2,000 records of an object go in synchronous
-  calls of up to 200 records (the batch size, 1–200). From 2,000 records of an object the
-  run uses one Bulk API 2.0 job; the threshold can be changed per deployment. That job is
-  one upload of all the object's records: Salesforce takes about 100 MB of data in one
-  upload, and the Toolkit does not split a larger one, so deploy a very large object in
-  parts (a filter per part). All records of an object are held in the browser's memory
-  while the run works. Runs of a few thousand records are what has been tested.
+- **How many records — a deployment.** One run writes up to 50,000 inserts and 50,000
+  updates of an object: what the lists of the scan hold. An object with more takes several
+  rounds (run, 🔄 Refresh state, run again) or a filter per part. Under 2,000 records of an
+  object go in synchronous calls of up to 200 records (the batch size, 1–200). From 2,000
+  the run uses Bulk API 2.0, in uploads of 50 MB each; the threshold can be changed per
+  deployment. All records of an object are held in the browser's memory while the run
+  works. What has been tested: real runs of a few thousand records, and the Deploy page
+  with lists of 50,000. A real run of 50,000 has not been made, so try a large object in a
+  sandbox first.
 - **How many records — a dry run.** Never Bulk. 200 records of an object in each rolled-back
   transaction, up to 5,000 inserts and 5,000 updates of an object; beyond that the dry run
   checks the first 5,000 and says so. Duplicates inside the run are looked for among the
@@ -461,6 +464,6 @@ Salesforce answered, it says that instead.
   re-reads the first 2,000 written records of an object, and Suggest PII treatments reads
   200 records of an object to make its proposals.
 - **How many records — a scan.** Each list of an object (insert, changed, in target only,
-  synced, needs a decision) holds its first 5,000 records, and link differs its first
-  2,000. The page says when a list is cut.
+  synced, needs a decision) holds its first 50,000 records, and link differs its first
+  2,000. The page says when a list is cut, and how many records there are in all.
 

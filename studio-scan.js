@@ -404,7 +404,7 @@ function sftkScanBucketInfo(scan, bucket, cap) {
   const caps = (s.bucketCaps && typeof s.bucketCaps === 'object') ? s.bucketCaps : null;
   const dflt = bucket === 'linkMismatch'
     ? (caps && Number(caps.linkCap) > 0 ? Math.floor(Number(caps.linkCap)) : 2000)
-    : (caps && Number(caps.cap)     > 0 ? Math.floor(Number(caps.cap))     : 5000);
+    : (caps && Number(caps.cap)     > 0 ? Math.floor(Number(caps.cap))     : (Number(s.listCap) > 0 ? Math.floor(Number(s.listCap)) : 5000));
   const c = Number(cap) > 0 ? Math.floor(Number(cap)) : dflt;
   const rec = caps ? caps[bucket] : null;
   if (rec && Number.isFinite(Number(rec.total))) {
@@ -1617,7 +1617,10 @@ async function runDiffScan(profile, node = null, scope = null) {
   // L6 — the per-bucket SHIP caps. The buckets above are COMPLETE (both sides
   // were paged in full by SF_QUERY_ALL); these caps only decide how much of
   // each one travels into chrome.storage.
-  const BUCKET_CAP = 5000;
+  // 50,000 since 2026-11-30 (owner: "I saw orgs with 100k records" / "we need as much as possible") — it was 5,000,
+  // and a run writes only what a list holds, so 5,000 was the ceiling of a run. 50,000 is what a rollback can take
+  // back (sftkUndoMaxRows). The page paints 300 rows at a time, so the length of a list costs storage, not paint.
+  const BUCKET_CAP = 50000;
   const LINK_CAP   = 2000;
   // What actually SHIPS is onlyInTarget capped at 5000, and orphans are
   // appended last — so that slice eats orphan rows first. Count the survivors,
@@ -1889,6 +1892,10 @@ async function runDiffScan(profile, node = null, scope = null) {
       identical.length       > BUCKET_CAP
     ),
     ...(_bucketCaps ? { bucketCaps: _bucketCaps } : {}),
+    // A list of 5,000 or more that is COMPLETE carries the cap it was measured against: a reader with no bucketCaps
+    // falls back to "as long as the cap = may be cut", and its default is the 5,000 of the scans stored before
+    // 2026-11-30. Absent on a small org, whose result keeps its shape.
+    ...((!_bucketCaps && [_capMissing, _capChanged, _capIdent, _capOnly].some(c => c.total >= 5000)) ? { listCap: BUCKET_CAP } : {}),
     ...(_bucketCapNote ? { bucketCapNote: _bucketCapNote } : {}),
     // Set when the dot-path (lookup-by-name) compare 400'd and the scan fell
     // back to the plain plan — lookups are excluded from drift in this result.
@@ -2185,7 +2192,7 @@ window.refreshProfileDiff = refreshProfileDiff;
 // refreshProfileDiff (auto-learn), the ring scans in studio-ring.js (which run
 // on clones), the transfer/fan-out learn hooks, and Match Review's manual
 // [Pair ⇒]. Memory is keyed per TARGET org identity:
-//   profile.matchMemory = { [orgKey(tgtUrl)]: { [srcId]: tgtId } }   (cap 20,000)
+//   profile.matchMemory = { [orgKey(tgtUrl)]: { [srcId]: tgtId } }   (cap 200,000)
 // No-ops safely for unknown/ephemeral profile ids, empty pair lists, or an
 // unresolvable org key. Never throws.
 window.sftkLearnPairs = async function (profileId, tgtUrl, learnedPairs) {
@@ -2196,7 +2203,7 @@ window.sftkLearnPairs = async function (profileId, tgtUrl, learnedPairs) {
     const key = _orgKey(tgtUrl || '');
     if (!key) return;
     if (!p.matchMemory || typeof p.matchMemory !== 'object') p.matchMemory = {};
-    p.matchMemory[key] = sftkMemoryMerge(p.matchMemory[key], learnedPairs, 20000);   // every object's pairs since 2026-11-26 (5,000 while it was the root's alone)
+    p.matchMemory[key] = sftkMemoryMerge(p.matchMemory[key], learnedPairs, 200000);   // every object's pairs since 2026-11-26 (5,000 while it was the root's alone; 20,000 until a list held 50,000, 2026-11-30)
     await storageSaveProfiles();
   } catch (e) {
     window.SFToolkitDebug?.log('scan', 'warn', 'match-memory merge failed', e?.message || String(e));

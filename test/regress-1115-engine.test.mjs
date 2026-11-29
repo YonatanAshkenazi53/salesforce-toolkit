@@ -612,12 +612,12 @@ describe('sfBulkIngest reads each result file twice at most, and an unreadable o
       if (/failedResults/.test(url)) return plan.bad(calls.filter(c => /failedResults/.test(c.url)).length);
       return { ok: true, status: 200, body: JSON.stringify({ state: 'JobComplete', numberRecordsProcessed: 2, numberRecordsFailed: 0 }) };
     };
-    const names = ['sfBulkIngest', 'sftkRecordsToCsv', 'sftkCsvField', 'sftkParseCsv', 'sftkBulkCompletedResults',
+    const names = ['sfBulkIngestOne', 'sftkRecordsToCsv', 'sftkCsvField', 'sftkParseCsv', 'sftkBulkCompletedResults',
       'sftkCorrelateBulkResults', 'sftkBulkKeyNorm', 'sftkIsUnconfirmed', 'sftkUnconfirmedRows', 'sfErrorMsg'];
     const fns = new Function('sfFetchWithProxy', 'setTimeout', `
       const API_VERSION = 'v62.0'; let _runCancelled = false;
       ${names.map(sliceFn).join('\n')}
-      return { sfBulkIngest, sftkIsUnconfirmed };
+      return { sfBulkIngest: sfBulkIngestOne, sftkIsUnconfirmed };
     `)(sfFetchWithProxy, (fn) => { fn(); return 0; });
     return { ...fns, calls };
   };
@@ -677,8 +677,8 @@ describe('sfBulkIngest reads each result file twice at most, and an unreadable o
     const calls = B.calls;
     const failing = new Function('sfFetchWithProxy', 'setTimeout', `
       const API_VERSION = 'v62.0'; let _runCancelled = false;
-      ${['sfBulkIngest', 'sftkRecordsToCsv', 'sftkCsvField', 'sfErrorMsg'].map(sliceFn).join('\n')}
-      return sfBulkIngest;
+      ${['sfBulkIngestOne', 'sftkRecordsToCsv', 'sftkCsvField', 'sfErrorMsg'].map(sliceFn).join('\n')}
+      return sfBulkIngestOne;
     `)(async (o, s, url, opts) => {
       const method = (opts && opts.method) || 'GET';
       calls.push({ method, url, body: opts && opts.body });

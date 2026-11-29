@@ -217,7 +217,7 @@ describe('a finished Bulk job whose result files cannot be read', () => {
     expect(B.sftkIsUnconfirmed(out[1])).toBe(false);
   });
   it('sfBulkIngest reads each result file twice at most and hands null on failure', () => {
-    const fn = sliceFn('sfBulkIngest');
+    const fn = sliceFn('sfBulkIngestOne');
     expect(fn).toMatch(/for \(let attempt = 0; attempt < 2; attempt\+\+\)/);
     expect(fn).toContain('return sftkBulkCompletedResults(rows, columns, okRows, badRows);');
     expect(fn).not.toMatch(/okRes\.ok \? sftkParseCsv/);
