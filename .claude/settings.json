@@ -1,0 +1,17 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"C:/Users/yonas/OneDrive/Desktop/Saleforce Toolkit/.claude/hooks/pack_if_stale.ps1\"",
+            "timeout": 90,
+            "statusMessage": "Checking whether the store build needs a repack…"
+          }
+        ]
+      }
+    ]
+  }
+}
