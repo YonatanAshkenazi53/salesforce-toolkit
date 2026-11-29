@@ -108,7 +108,6 @@ describe(`a simulated Salesforce: ${N.toLocaleString('en-US')} Accounts through 
     const secs = (performance.now() - t0) / 1000;
     const S = result.summary.Account || {};
     const expectFail = Math.floor(N / FAIL_EVERY);
-    // eslint-disable-next-line no-console
     console.log(`[volume-sim] ${N.toLocaleString('en-US')} records · ${secs.toFixed(1)} s · ${stats.queries} source queries · ${stats.jobs.length} Bulk upload(s) ${JSON.stringify(stats.jobs)} · heap ${heap0.toFixed(0)} → peak ${stats.peakHeapMB.toFixed(0)} MB${stats.liveMB ? ` (held after a collection: ${stats.liveMB.toFixed(0)} MB)` : ""} · created ${S.created} · failed ${S.failed} · status ${result.status || ''}`);
     // nothing took the synchronous road
     expect(stats.collections).toBe(0);
