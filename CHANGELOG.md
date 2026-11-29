@@ -442,15 +442,19 @@ Salesforce answered, it says that instead.
 - Bulk API 2.0 cannot bypass duplicate rules, and no API passes a rule set to Block.
 - **How many records — a deployment.** Under 2,000 records of an object go in synchronous
   calls of up to 200 records (the batch size, 1–200). From 2,000 records of an object the
-  run uses one Bulk API 2.0 job; the threshold can be changed per deployment. The Toolkit
-  sets no ceiling of its own: your org's daily API and Bulk limits apply.
+  run uses one Bulk API 2.0 job; the threshold can be changed per deployment. That job is
+  one upload of all the object's records: Salesforce takes about 100 MB of data in one
+  upload, and the Toolkit does not split a larger one, so deploy a very large object in
+  parts (a filter per part). All records of an object are held in the browser's memory
+  while the run works. Runs of a few thousand records are what has been tested.
 - **How many records — a dry run.** Never Bulk. 200 records of an object in each rolled-back
   transaction, up to 5,000 inserts and 5,000 updates of an object; beyond that the dry run
   checks the first 5,000 and says so. Up to 5 object levels in one dry run; a deeper
   deployment is not checked, so dry-run a smaller selection. Above 2,000 records the real
   run goes through a different API than the dry run did.
-- **How many records — PII masking.** Every record a deployment writes is masked, at any
-  volume and through both APIs: masking has no limit of its own. The check after the run
+- **How many records — PII masking.** Every record a deployment writes is masked before it
+  is sent, through both APIs; masking sets no limit of its own, so the deployment's limits
+  above are the ones that count. Masking has not been tested on a very large Bulk job. The check after the run
   re-reads the first 2,000 written records of an object, and Suggest PII treatments reads
   200 records of an object to make its proposals.
 - **How many records — a scan.** Each list of an object (insert, changed, in target only,
