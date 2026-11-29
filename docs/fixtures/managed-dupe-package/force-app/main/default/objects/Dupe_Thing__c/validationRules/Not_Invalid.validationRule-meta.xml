@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ValidationRule xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Not_Invalid</fullName>
+    <active>true</active>
+    <description>SFTK fixture: a validation rule shipped inside a managed package. Refuses one record by name.</description>
+    <errorConditionFormula>Name = &quot;SFTK Managed Rule Refuse&quot;</errorConditionFormula>
+    <errorMessage>SFTK fixture (managed rule): the Dupe Thing named SFTK Managed Rule Refuse is refused.</errorMessage>
+</ValidationRule>

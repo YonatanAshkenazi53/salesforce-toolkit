@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Flow xmlns="http://soap.sforce.com/2006/04/metadata">
+    <apiVersion>62.0</apiVersion>
+    <customErrors>
+        <name>Refuse</name>
+        <label>Refuse</label>
+        <locationX>176</locationX>
+        <locationY>287</locationY>
+        <customErrorMessages>
+            <errorMessage>SFTK fixture (managed flow): this flow refuses the Dupe Thing named SFTK Managed Flow Refuse.</errorMessage>
+            <isFieldError>false</isFieldError>
+        </customErrorMessages>
+    </customErrors>
+    <description>SFTK fixture: a before-save flow shipped inside a managed package that refuses one record by name, so a dry run has a managed flow error to show.</description>
+    <interviewLabel>Dupe Thing Refuse {!$Flow.CurrentDateTime}</interviewLabel>
+    <label>Dupe Thing Refuse</label>
+    <processType>AutoLaunchedFlow</processType>
+    <start>
+        <locationX>50</locationX>
+        <locationY>0</locationY>
+        <connector>
+            <targetReference>Refuse</targetReference>
+        </connector>
+        <filterLogic>and</filterLogic>
+        <filters>
+            <field>Name</field>
+            <operator>EqualTo</operator>
+            <value>
+                <stringValue>SFTK Managed Flow Refuse</stringValue>
+            </value>
+        </filters>
+        <object>Dupe_Thing__c</object>
+        <recordTriggerType>Create</recordTriggerType>
+        <triggerType>RecordBeforeSave</triggerType>
+    </start>
+    <status>Active</status>
+</Flow>
