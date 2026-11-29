@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomObject xmlns="http://soap.sforce.com/2006/04/metadata">
+    <deploymentStatus>Deployed</deploymentStatus>
+    <description>SFTK fixture: the one object of a tiny managed package whose only job is to ship a managed duplicate rule.</description>
+    <label>Dupe Thing</label>
+    <pluralLabel>Dupe Things</pluralLabel>
+    <nameField>
+        <label>Dupe Thing Name</label>
+        <type>Text</type>
+    </nameField>
+    <sharingModel>ReadWrite</sharingModel>
+</CustomObject>
