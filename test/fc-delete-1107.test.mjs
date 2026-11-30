@@ -83,7 +83,7 @@ describe('the wiring', () => {
     expect(FC).toContain("const spec = (knownKind && typeof sftkMdDeleteSpec === 'function') ? (sftkMdDeleteSpec(type) || (type === 'LookupFilter' ? { what: 'lookup filter' } : null) || _extraDeleteSpec(type, id)) : null;");   // the 👀 mention kinds too (2026-11-08)
     expect(FC).toContain('data-way="delete" title="Delete this ${esc(spec.what)} from the org');
     expect(FC).toContain('if (!cfgT.fixable) return codeEdits + edits + del;');   // ✂/⇄ inside the blocker come first; code's ⇄ before them (2026-11-08)
-    expect(FC).toContain("const canDel = !fixable && typeof sftkMdDeleteSpec === 'function' && (!!sftkMdDeleteSpec(type) || type === 'LookupFilter' || !!_extraDeleteSpec(type, id));");   // the 👀 mention kinds the engine knows get 🗑 too (2026-11-08)
+    expect(FC).toContain("const canDel = !dep._pkg && !fixable && typeof sftkMdDeleteSpec === 'function' && (!!sftkMdDeleteSpec(type) || type === 'LookupFilter' || !!_extraDeleteSpec(type, id));");   // the 👀 mention kinds the engine knows get 🗑 too (2026-11-08)
     expect(FC).toContain("_fixWay = (way === 'keep' || way === 'off' || way === 'delete' || way === 'edit' || way === 'code') ? way : '';");
     expect(FC).toContain("if (_fixWay === 'delete') {");
   });

@@ -55,7 +55,7 @@ describe('a Process Builder process is shown, counted, never edited', () => {
     expect(FC).toContain('${c.pb ? `<div class="fc-pb-line">${_pbNoteHtml()}</div>` : \'\'}');
   });
   it('the delete gate counts it as a blocker by hand', () => {
-    expect(FC).toContain('.reduce((n, [,arr]) => n + arr.length, 0) - flowExtra - pbCards;');
+    expect(FC).toContain('.reduce((n, [,arr]) => n + arr.filter(d => !d._pkg).length, 0) - flowExtra - pbCards;');
     expect(FC).toContain("if (pbCards) _manualBlockers.push({ type: 'ProcessBuilder'");
   });
 });

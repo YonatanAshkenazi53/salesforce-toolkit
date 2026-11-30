@@ -713,6 +713,17 @@ function fcAskKindListed(line, groupLabels) {
     return [...small].every(w => big.has(w));
   });
 }
+// The fields a page layout shows, lower case (PURE). m = a Layout's Metadata (Tooling): the items of its sections
+// and the fields of its mini layout. 2026-11-30 (owner: "i just want to see a field that use package metadata"):
+// a PACKAGE's layouts and validation rules are readable by the org — only its Apex and flows are hidden — and the
+// dependency index never lists them, so the scan reads them itself.
+function fcLayoutFieldNames(m) {
+  const out = new Set();
+  for (const sec of ((m && m.layoutSections) || [])) for (const col of ((sec && sec.layoutColumns) || []))
+    for (const it of ((col && col.layoutItems) || [])) if (it && it.field) out.add(String(it.field).toLowerCase());
+  for (const x of ((m && m.miniLayout && m.miniLayout.fields) || [])) if (x) out.add(String(x).toLowerCase());
+  return [...out];
+}
 function fcFieldNamespace(api) {
   const m = /^([A-Za-z](?:[A-Za-z0-9]|_(?!_))*)__[A-Za-z0-9_]+?__c$/.exec(String(api || '').trim());
   return m ? m[1] : '';
@@ -2485,16 +2496,16 @@ const FieldCleaner = (() => {
     const hits = [];
     // fcDepKey: an Id is compared on its 15 characters, a name whole (QA 1.1 finding 16)
     const seen = new Set((existingDeps || []).map(d => fcDepKey(d.MetadataComponentType, d.MetadataComponentId)));
-    const add = (type, id, name) => {
+    const add = (type, id, name, extra) => {
       const key = fcDepKey(type, id);
       if (seen.has(key)) return;
       seen.add(key);
-      hits.push({
+      hits.push(Object.assign({
         MetadataComponentId: id, MetadataComponentName: name,
         MetadataComponentType: type,
         RefMetadataComponentId: null, RefMetadataComponentName: _selField.api,
         _supplemental: true
-      });
+      }, extra || {}));
       if (_scanProg) _scanProgFound(_scanProg.found + 1);
     };
     const msg = _scanMsg;
@@ -3085,6 +3096,31 @@ const FieldCleaner = (() => {
         'ValidationRuleInactive', r => `${r.ValidationName} (inactive)`, 'inactive validation rules');
     } catch (e) { miss('inactive validation rules', e); }
 
+    // What a PACKAGE put on this object and the org can read: its validation rules and its page layouts (read live
+    // 2026-11-30 on npc: the rule dlrs Not_42 and the layout dlrs "Lookup Parent Layout" both name dlrs__Total__c,
+    // and the dependency index returns neither). The rows are marked with the package and carry no fix button —
+    // a package's component is the package's to change. Its Apex and flows stay hidden by Salesforce.
+    if (L.flexiPages) try {   // in every scope, like the Lightning pages: a rule is a blocker, a layout a mention
+      msg('Scanning the package’s validation rules and layouts…');
+      const BATCH = 5;
+      const pk = async (sobject, rows, test, type, nameOf, what) => {
+        for (let i = 0; i < rows.length; i += BATCH) {
+          const slice = rows.slice(i, i + BATCH);
+          const rs = await Promise.allSettled(slice.map(r => bg({ type: 'SF_TOOLING_GET', orgUrl: _orgUrl, sid: _sid, sobject, id: r.Id, _suppressError: true })));
+          rs.forEach((r, j) => {
+            if (r.status !== 'fulfilled' || !r.value || r.value.error) { miss(`${what} (some could not be opened)`, r.status === 'fulfilled' ? (r.value && r.value.error) : r.reason); return; }
+            const ns = String(slice[j].NamespacePrefix || '');
+            if (test(r.value.Metadata || {})) add(type, slice[j].Id, nameOf(slice[j]), { _tag: `package ${ns}`, _pkg: ns });
+          });
+        }
+      };
+      const vr = (await sfQ(`SELECT Id, ValidationName, NamespacePrefix, Active FROM ValidationRule WHERE EntityDefinition.QualifiedApiName = '${obj}' AND NamespacePrefix != null`, true))?.records || [];
+      await pk('ValidationRule', vr, m => re.test(String(m.errorConditionFormula || '')) || sameField(m.errorDisplayField),
+        'ValidationRule', r => r.ValidationName + (r.Active === false ? ' (inactive)' : ''), 'the package’s validation rules');
+      const lay = (await sfQ(`SELECT Id, Name, NamespacePrefix FROM Layout WHERE EntityDefinition.QualifiedApiName = '${obj}' AND NamespacePrefix != null`, true))?.records || [];
+      await pk('Layout', lay, m => fcLayoutFieldNames(m).some(sameField), 'Layout', r => r.Name, 'the package’s page layouts');
+    } catch (e) { miss('the package’s validation rules and layouts', e); }
+
     // A scoping rule and a restriction rule are one kind to Salesforce (RestrictionRule) and one group here: each
     // row says which it is, and whether it is on (user 2026-11-10: "גם אני לא רואה ברשימה scoping rule" — the
     // rule was listed, as a bare name under "Scoping & Restriction Rules"). One query, only when the index has such rows.
@@ -3624,8 +3660,8 @@ const FieldCleaner = (() => {
       results.innerHTML = `
         <div class="fc-clean">
           ${pkgNs ? `<div class="fc-clean-icon">📦</div>
-          <div class="fc-clean-title">Nothing in this org’s own metadata uses the field</div>
-          <div class="fc-clean-sub"><code>${esc(_selField.api)}</code> belongs to the package <b>${esc(pkgNs)}</b>. A packaged field cannot be deleted here — it goes only with the package (or with a package upgrade). The package’s own code, flows and rules are not readable, so they were not scanned: this is not “unused”.</div>`
+          <div class="fc-clean-title">Nothing this org can read uses the field</div>
+          <div class="fc-clean-sub"><code>${esc(_selField.api)}</code> belongs to the package <b>${esc(pkgNs)}</b>. A packaged field cannot be deleted here — it goes only with the package (or with a package upgrade). The package’s validation rules and page layouts were read. Its Apex and flows are hidden by Salesforce and were not scanned, so this is not “unused”: ask the package’s vendor what its code does with the field.</div>`
           : `<div class="fc-clean-icon">${ev.icon}</div>
           <div class="fc-clean-title">${esc(ev.title)}</div>
           <div class="fc-clean-sub">${esc(ev.sub)}</div>
@@ -3673,16 +3709,16 @@ const FieldCleaner = (() => {
     const pbCards = _flowCards.filter(c => c.pb).length;
     const autoCount   = Object.entries(_groups)
       .filter(([t]) => (TYPE_CFG[t] || TYPE_CFG_DEFAULT).fixable)
-      .reduce((n, [,arr]) => n + arr.length, 0) - flowExtra - pbCards;
+      .reduce((n, [,arr]) => n + arr.filter(d => !d._pkg).length, 0) - flowExtra - pbCards;   // _pkg: a package's own row has no way here
     // 🗑 blockers the delete engine can remove as a whole (user 2026-11-07): counted apart from the true hand jobs
     const delCount = Object.entries(_groups)
       .filter(([t]) => { const c = TYPE_CFG[t] || TYPE_CFG_DEFAULT; return c.sev === 'blocker' && !c.fixable && typeof sftkMdDeleteSpec === 'function' && !!sftkMdDeleteSpec(t); })
-      .reduce((n, [,arr]) => n + arr.length, 0);
+      .reduce((n, [,arr]) => n + arr.filter(d => !d._pkg).length, 0);
     const manualCount = shownCount - autoCount - delCount;
     // the ⚡ row counts every item with a way right now: the fixable kinds, and the blockers with ✂ / ⇄ (code: ⇄ only)
     const everyCount = autoCount + Object.entries(_groups)
       .filter(([t]) => { const c = TYPE_CFG[t] || TYPE_CFG_DEFAULT; if (c.fixable || c.sev !== 'blocker') return false; const w = typeof sftkMdEditWays === 'function' ? sftkMdEditWays(t) : null; const cd = typeof sftkMdCodeWays === 'function' ? sftkMdCodeWays(t) : null; return (w && (w.remove || _replOn())) || (cd && _replOn()); })
-      .reduce((n, [, arr]) => n + arr.length, 0);
+      .reduce((n, [, arr]) => n + arr.filter(d => !d._pkg).length, 0);
 
     let html = `
       <div class="fc-status" id="fcStatus">
@@ -3765,7 +3801,8 @@ const FieldCleaner = (() => {
         const cfg = TYPE_CFG[t] || TYPE_CFG_DEFAULT;
         return cfg.sev === 'blocker' && !cfg.fixable;
       })
-      .map(([t, arr]) => ({ type: t, label: (TYPE_CFG[t] || { label: t }).label, count: arr.length }));
+      .map(([t, arr]) => ({ type: t, label: (TYPE_CFG[t] || { label: t }).label, count: arr.filter(d => !d._pkg).length }))
+      .filter(b => b.count > 0);   // a package's own rule is not a blocker to clear here: the field goes only with the package
     if (pbCards) _manualBlockers.push({ type: 'ProcessBuilder', label: `Process Builder process${pbCards === 1 ? '' : 'es'} (listed under Flows)`, count: pbCards });
     const blockerTotal = _manualBlockers.reduce((n, b) => n + b.count, 0);
     const silentManual = Object.entries(_groups)
@@ -5315,7 +5352,8 @@ const FieldCleaner = (() => {
       : '';
 
     // a blocker the delete engine knows gets its 🗑 button even when nothing else is fixable here
-    const canDel = !fixable && typeof sftkMdDeleteSpec === 'function' && (!!sftkMdDeleteSpec(type) || type === 'LookupFilter' || !!_extraDeleteSpec(type, id));
+    if (dep._pkg) fixable = false;   // a package's own rule or layout: listed, opened, never changed from here
+    const canDel = !dep._pkg && !fixable && typeof sftkMdDeleteSpec === 'function' && (!!sftkMdDeleteSpec(type) || type === 'LookupFilter' || !!_extraDeleteSpec(type, id));
     if (fixable || canDel) {
       return `
         <div class="fc-item" id="fcItem_${esc(id)}">
@@ -5818,7 +5856,7 @@ const FieldCleaner = (() => {
     if (pkgNs) {
       delBtn.disabled = true;
       const note = eid('fcDeleteNote');
-      if (note) note.textContent = `📦 ${_selField.api} belongs to the package ${pkgNs} — a packaged field cannot be deleted here. What is listed above is what THIS org built on it; the package’s own components are not readable.`;
+      if (note) note.textContent = `📦 ${_selField.api} belongs to the package ${pkgNs} — a packaged field cannot be deleted here. Listed above: what this org built on it, and the package’s own validation rules and page layouts (marked “package”, read-only here). The package’s Apex and flows are hidden by Salesforce — ask its vendor what they do with the field.`;
       return;
     }
     const blockerTotal = (_manualBlockers || []).reduce((n, b) => n + b.count, 0);
