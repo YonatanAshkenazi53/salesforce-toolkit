@@ -75,7 +75,7 @@ describe('the scan', () => {
 
 describe('the engine', () => {
   it('reports the pairs of every node, never in a dry run', () => {
-    expect(BG).toContain('if (!PROBE && idPairs.length < 50000) idPairs.push([recs[i + j].Id, result.id]);');
+    expect(BG).toContain('if (!PROBE && idPairs.length < 100000) idPairs.push([recs[i + j].Id, result.id]);');
     expect(BG).not.toContain('isRootNode');
   });
   it('stamps what a Deploy run creates only where the target has the field', () => {

@@ -1620,7 +1620,8 @@ async function runDiffScan(profile, node = null, scope = null) {
   // 50,000 since 2026-11-30 (owner: "I saw orgs with 100k records" / "we need as much as possible") — it was 5,000,
   // and a run writes only what a list holds, so 5,000 was the ceiling of a run. 50,000 is what a rollback can take
   // back (sftkUndoMaxRows). The page paints 300 rows at a time, so the length of a list costs storage, not paint.
-  const BUCKET_CAP = 50000;
+  // 100,000 since the same day (owner: "Can we try 100k records?"), with the dry run and the restore point.
+  const BUCKET_CAP = 100000;
   const LINK_CAP   = 2000;
   // What actually SHIPS is onlyInTarget capped at 5000, and orphans are
   // appended last — so that slice eats orphan rows first. Count the survivors,

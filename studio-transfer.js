@@ -406,7 +406,7 @@ async function renderTransfer() {
         <button class="ds-btn" id="dsTrPreviewBtn" title="Re-count the records in scope">👁 Refresh counts</button>
         <button class="ds-btn" id="dsTrRecPreviewBtn" title="A record-by-record table of what this run will DO — every in-scope record with its operation (Insert / Update / duplicate warning), read from the last 🔄 scan.">📋 Records preview</button>
         <label class="ds-transfer-option-label" style="display:flex;align-items:center;gap:5px;cursor:pointer"
-          title="Before anything is written, every object in this deployment is read from the target and kept on this PC as a restore point (the newest 10 runs). History then offers ↩ Roll back: delete what the run created, restore what it overwrote — after you review the exact counts. Objects above 50,000 rows (250,000 for insert-only runs) are skipped and the run log says so.">
+          title="Before anything is written, every object in this deployment is read from the target and kept on this PC as a restore point (the newest 10 runs). History then offers ↩ Roll back: delete what the run created, restore what it overwrote — after you review the exact counts. Objects above 100,000 rows (250,000 for insert-only runs) are skipped and the run log says so.">
           <input type="checkbox" id="dsTrUndoCapture" ${_settings.undoCapture === false ? '' : 'checked'}> 📸 restore point
         </label>
         <span id="dsTrValidHint" class="ds-tr-valid-hint"></span>

@@ -32,7 +32,7 @@
 // One run's captured evidence, capped. A before-image of a large object is
 // genuinely big, and silently keeping half of one would produce a rollback
 // that silently restores half an object — far worse than refusing.
-function sftkUndoMaxRows() { return 50000; }
+function sftkUndoMaxRows() { return 100000; }   // 50,000 until 2026-11-30 (owner: "Can we try 100k records?")
 function sftkUndoMaxRuns() { return 10; }
 
 // Which fields are worth capturing: what the run could actually overwrite.
@@ -60,7 +60,7 @@ function sftkUndoSnapshotSoql(objType, fields) {
 // Returns { rows, byId, count, truncated } — truncated is a REFUSAL, not a
 // silent cap: a partial image cannot support an honest rollback.
 function sftkUndoCapture(rows, maxRows) {
-  const cap = Number(maxRows) > 0 ? Number(maxRows) : 50000;
+  const cap = Number(maxRows) > 0 ? Number(maxRows) : 100000;
   const list = (rows || []).filter(r => r && r.Id);
   if (list.length > cap) {
     return { rows: [], byId: {}, count: list.length, truncated: true };

@@ -2754,6 +2754,9 @@ async function runReconcile(profile, objType, buckets, opts) {
     if (a === 'none') throw new Error(String((res && res.error) || 'No response'));
   };
   let unconfirmedN = 0;       // records of a real run whose write call gave no answer
+  // …of the ROOT object, for its History entry: without it the card read "Salesforce confirmed that this run wrote
+  // nothing" over 94,766 records that were in the target (live, 100,000 records, 2026-11-30)
+  let rootUnconfirmed = 0, rootWriteError = '';
   const probeStatuses = [];   // one engine verdict per call
   // ⛔ RUN GATE (user 2026-08-10: "the recommendation to sync parents first
   // is not strong enough") — the advisor's probe already knows when the
@@ -3032,7 +3035,7 @@ async function runReconcile(profile, objType, buckets, opts) {
       ${probeSkipped.length ? `<div class="ds-rec-plan"><div class="ds-rec-plan-hdr">Not part of a dry run — they stay selected for the real run:</div>${probeSkipped.map(l => `<div class="ds-rec-plan-line">${esc(l)}</div>`).join('')}</div>` : ''}
       <div class="ds-rec-plan ds-dryrun-how">
         <strong>How it works.</strong> The records go to Salesforce in one transaction together with a record that always fails, so every record is evaluated and the whole transaction is rolled back. Triggers and flows really run, and what they did is rolled back with it — the e-mails and queued jobs they started are cancelled too. One exception: a platform event set to “Publish Immediately” is sent for real during a dry run and cannot be taken back, so whatever listens to it still runs.
-        <br><strong>Limits.</strong> Every selected record is checked, up to 5,000 of each object (up to 50,000 when you choose every selected record): 200 of an object go in one transaction, so a large selection takes several, and a record of one transaction is not seen by the rules of another; updates are checked in a transaction of their own, after the inserts; lookups connected after insert (🔗) and 📎 files are not checked; row locks and limits at full volume can differ. <strong>Duplicates inside the run:</strong> a real run writes in batches, and a duplicate rule compares a record with the batches written before it. The dry run sends the records that passed once more, in calls that stand for those batches (this deployment’s batch size), so a record that duplicates another record of the same run is refused here too. Change the batch size and the answer can change with it.${pausesOn ? '<br><strong>⏸ Pauses are not applied</strong> in a dry run: rules and flows stay on, so a refusal here may not happen in the real run with the pause on.' : ''}
+        <br><strong>Limits.</strong> Every selected record is checked, up to 5,000 of each object (up to 100,000 when you choose every selected record): 200 of an object go in one transaction, so a large selection takes several, and a record of one transaction is not seen by the rules of another; updates are checked in a transaction of their own, after the inserts; lookups connected after insert (🔗) and 📎 files are not checked; row locks and limits at full volume can differ. <strong>Duplicates inside the run:</strong> a real run writes in batches, and a duplicate rule compares a record with the batches written before it. The dry run sends the records that passed once more, in calls that stand for those batches (this deployment’s batch size), so a record that duplicates another record of the same run is refused here too. Change the batch size and the answer can change with it.${pausesOn ? '<br><strong>⏸ Pauses are not applied</strong> in a dry run: rules and flows stay on, so a refusal here may not happen in the real run with the pause on.' : ''}
       </div>`;
     const tgtGate = (tgtGuarded && probeInserts) ? await sftkOrgWriteGate(profile.targetOrg, _orgs) : null;
     const ok = await sftkConfirmDestructive({
@@ -3557,11 +3560,12 @@ async function runReconcile(profile, objType, buckets, opts) {
       // Bulk" for a Deploy-page run although the job ran (CLI: jobs/ingest).
       if (s.viaBulk) counts.viaBulk = true;
       takePii(objType, s, true);
-      rootTargets.push(...(s.targetRecords || []));
-      rootFailedInserts.push(...(s.failedSourceIds || []));
+      // never a spread: 100,000 arguments overflow the stack (live in the engine, 2026-11-30)
+      for (const x of (s.targetRecords || [])) rootTargets.push(x);
+      for (const x of (s.failedSourceIds || [])) rootFailedInserts.push(x);
       if (PROBE) { const pl = probeNote(objType, s, treePushIds.length); log(pl.icon, `🧪 ${pl.text}`, pl.cls); }
       else { const unc = sftkRunUnconfirmedInfo(s);   // 2026-11-15: a thrown write call is not a green row
-        unconfirmedN += unc.n;
+        unconfirmedN += unc.n; rootUnconfirmed += unc.n; if (unc.n && s.writeError) rootWriteError = String(s.writeError);
         log((s.failed || unc.n || s.error) ? '⚠' : '✅', `${s.upsertUpdated ? `Upserted ${s.created || 0} ${objType} (${s.upsertCreated || 0} created, ${s.upsertUpdated} updated)` : `Inserted ${s.created || 0} ${objType}`}${s.failed ? `, ${s.failed} failed` : ''}${unc.note}`, (s.failed || unc.n || s.error) ? 'ds-prog-err' : ''); }
       const _seenRootObj = new Set();
       for (const a of childActs) {
@@ -3988,8 +3992,8 @@ async function runReconcile(profile, objType, buckets, opts) {
     if (!busyLine) try {
       const result = await reconcileOverwrite(profile, objType, ovwIds, buckets.drift, srcSess, tgtSess, _dupFields);
       counts.updated += (result.ok || 0); counts.updatedFailed += (result.failed || 0);
-      rootTargets.push(...(result.updatedRecords || []));
-      rootFailedUpdates.push(...(result.failedRecords || []));
+      for (const x of (result.updatedRecords || [])) rootTargets.push(x);
+      for (const x of (result.failedRecords || [])) rootFailedUpdates.push(x);
       log(result.failed ? '⚠' : '✅', `Updated ${result.ok}${result.failed ? `, ${result.failed} failed` : ''}`, result.failed ? 'ds-prog-err' : '');
       (result.errors || []).forEach(e => allErrors.push(`update: ${e}`));
       _recLogEngineLines(log, result.errors);
@@ -4171,6 +4175,7 @@ async function runReconcile(profile, objType, buckets, opts) {
         purged:   counts.purged,
         deleteMode: _recDeleteMode,
         ...(counts.viaBulk ? { viaBulk: true } : {}),
+        ...(rootUnconfirmed ? { unconfirmed: rootUnconfirmed, ...(rootWriteError ? { writeError: rootWriteError } : {}) } : {}),
         ...(rootTargets.length ? { targetRecords: rootTargets.slice(0, 200) } : {}),
         ...(rootPii || {}),
         ...(rootFailedInserts.length ? { failedSourceIds: sftkCapFailedIds(rootFailedInserts) } : {}),
@@ -4811,7 +4816,7 @@ function sftkRecSrcUpdatePiiGuard(invFm, fm, policy, objType) {
 const SFTK_PROBE_UPD_MAX = 5000;
 // 2026-11-30 (owner: "Can dry run support 100k records as well?"): the dry-run dialog offers "every selected record"
 // when an object has more than 5,000 selected — up to 50,000, what one run writes. Chosen per dry run, never kept.
-const SFTK_PROBE_ALL_MAX = 50000;
+const SFTK_PROBE_ALL_MAX = 100000;
 let _recProbeAll = false;
 function sftkProbeUpdMax() { return _recProbeAll ? SFTK_PROBE_ALL_MAX : SFTK_PROBE_UPD_MAX; }
 // How long a dry run takes, said before it starts: every SELECTED record is read from the source first (about 1

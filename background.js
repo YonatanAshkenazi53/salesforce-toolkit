@@ -1349,7 +1349,7 @@ function sftkProbeLimits(all) {
            // rolled-back transactions per dry run: 25 × 200 = up to 5,000 records of an object (owner 2026-11-27: "why
            // only 200 records?"). 250 × 200 = 50,000, what a run writes, when the owner of the run asks for every
            // selected record (profile.probeAll — owner 2026-11-30: "Can dry run support 100k records as well?").
-           maxWindows: all === true ? 250 : 25 };
+           maxWindows: all === true ? 500 : 25 };   // 500 x 200 = 100,000 (owner 2026-11-30: "Can we try 100k records?")
 }
 
 // A stable token for "the id this record WOULD get": keyed by the SOURCE id,
@@ -1913,7 +1913,7 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
           const r = await sfQueryAll(srcOrgUrl, srcSid,
             `SELECT ${fields.join(',')} FROM ${objType} WHERE Id IN (${lit}) ORDER BY Id`, false);
           if (r.incomplete) throw sftkIncompleteErr(objType, 'picked records', r.incomplete);
-          out.push(...(r.records || []));
+          for (const x of (r.records || [])) out.push(x);   // never a spread: 100,000 arguments overflow the stack (live, 2026-11-30)
         }
         return out;
       };
@@ -2135,7 +2135,7 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
             const sg = [];
             for (let ci = 0; ci < srcQ.length; ci += 200) {
               const q = await sfQueryAll(srcOrgUrl, srcSid, `SELECT Id, DeveloperName FROM Group WHERE Type = 'Queue' AND Id IN (${srcQ.slice(ci, ci + 200).map(id => `'${id.replace(/[^A-Za-z0-9]/g, '')}'`).join(',')})`, false);
-              sg.push(...((q && q.records) || []));
+              for (const x of ((q && q.records) || [])) sg.push(x);
             }
             qMap = sftkQueueOwnerMap(sg, (tq && tq.records) || []);
           } catch (e) {
@@ -2699,8 +2699,8 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
       const STEP     = useBulk ? payloads.length : (PROBE ? Math.max(1, payloads.length) : BATCH_SIZE);   // a dry run hands the whole object over as one list; sftkProbeWindows deals it into transactions
       if (useBulk) {
         diagnostics.push(payloads.length >= BULK_MIN
-          ? `${objType}: ${payloads.length} record(s) ≥ ${BULK_MIN} — using Bulk API 2.0 (one async job).`
-          : `${objType}: Bulk API 2.0 forced by engine settings — one async job for ${payloads.length} record(s).`);
+          ? `${objType}: ${payloads.length} record(s) ≥ ${BULK_MIN} — using Bulk API 2.0 (an async job for each 50 MB of records).`
+          : `${objType}: Bulk API 2.0 forced by engine settings — an async job for each 50 MB of the ${payloads.length} record(s).`);
         usedBulk = true;
       } else if (payloads.length >= BULK_MIN && !dupBypass) {
         diagnostics.push(`${objType}: kept on synchronous Collections by engine settings (${payloads.length} record(s) would normally go Bulk at ≥ ${BULK_MIN}) — slower, but per-record errors are immediate.`);
@@ -2836,7 +2836,7 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
             if (result.created === true) upsCreated++;
             else if (result.created === false) upsUpdated++;
             transferredSourceIds.push(recs[i + j].Id);
-            if (!PROBE && idPairs.length < 50000) idPairs.push([recs[i + j].Id, result.id]);
+            if (!PROBE && idPairs.length < 100000) idPairs.push([recs[i + j].Id, result.id]);
             if (!PROBE && targetRecords.length < 200) {
               targetRecords.push({ id: result.id, label: recLabel(i + j, result.id) });
             }
@@ -3099,7 +3099,7 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
       // M3c — srcId→tgtId pairs for the studio's match memory (every node).
       // Callers merge these then strip them before persisting to History.
       if (idPairs.length) {
-        summary[objType].idPairs = (summary[objType].idPairs || []).concat(idPairs).slice(0, 50000);
+        summary[objType].idPairs = (summary[objType].idPairs || []).concat(idPairs).slice(0, 100000);
       }
       if (stampF && ok && !PROBE) summary[objType].stampedWith = stampF;
       // Target record refs → History renders them as clickable links.
@@ -3148,7 +3148,7 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
                 const lits = vals.slice(vi, vi + 200).map(v => `'${esc(v)}'`).join(',');
                 const q = await sfQueryAll(tgtOrgUrl, tgtSid,
                   `SELECT Id, ${keyField} FROM ${objType} WHERE ${keyField} IN (${lits})`, false);
-                tgtRows.push(...(q.records || []));
+                for (const x of (q.records || [])) tgtRows.push(x);
               }
               // notInSync is handed in (2026-11-15): the records left out above
               // were still walked here and counted again as "no target match" /
@@ -6083,18 +6083,18 @@ async function sfBulkIngest(orgUrl, sid, opts) {
   const out = []; let done = 0, failed = 0, stopped = '';
   for (let p = 0; p < parts.length; p++) {
     const slice = rows.slice(parts[p][0], parts[p][1]);
-    if (stopped || _runCancelled) { out.push(...notSent(slice.length, stopped || 'the run was cancelled before this record’s Bulk upload was sent.')); continue; }
+    if (stopped || _runCancelled) { for (const x of notSent(slice.length, stopped || 'the run was cancelled before this record’s Bulk upload was sent.')) out.push(x); continue; }
     let lp = 0, lf = 0;
     try {
       const res = await sfBulkIngestOne(orgUrl, sid, { ...o, records: slice, onProgress: pr => {
         lp = pr.processed || 0; lf = pr.failed || 0;
         if (typeof o.onProgress === 'function') { try { o.onProgress({ state: pr.state, processed: done + lp, failed: failed + lf, total: rows.length, part: p + 1, parts: parts.length }); } catch (_) {} }
       } });
-      out.push(...res);
+      for (const x of res) out.push(x);   // never a spread: one job of 100,000 records overflowed the stack (live, 2026-11-30)
       done += slice.length; failed += res.filter(r => r && !r.success).length;
     } catch (e) {
       const msg = (e && e.message) || String(e);
-      out.push(...sftkUnconfirmedRows(slice.length, `Bulk upload ${p + 1} of ${parts.length} failed (${msg})`));
+      for (const x of sftkUnconfirmedRows(slice.length, `Bulk upload ${p + 1} of ${parts.length} failed (${msg})`)) out.push(x);
       stopped = `Bulk upload ${p + 1} of ${parts.length} of this object failed (${msg}), so the uploads after it were not sent. Fix what it names, then ↻ Retry failed.`;
     }
   }
@@ -6429,7 +6429,7 @@ async function sfCollectionsDelete(orgUrl, sid, ids) {
     const { ok, status, body } = await sfFetchWithProxy(orgUrl, sid, url, { method: 'DELETE' });
     if (!ok) throw new Error(sfErrorMsg(status, body, url));
     const parsed = JSON.parse(body);
-    if (Array.isArray(parsed)) results.push(...parsed);
+    if (Array.isArray(parsed)) for (const x of parsed) results.push(x);   // never a spread: a result file of 100,000 rows overflowed the stack (live, 2026-11-30)
   }
   return results;
 }
@@ -6519,7 +6519,7 @@ async function sfCollectionsUpdate(orgUrl, sid, records, dup) {
     });
     if (!ok) throw new Error(sfErrorMsg(status, body, url));
     const parsed = JSON.parse(body);
-    if (Array.isArray(parsed)) results.push(...parsed);
+    if (Array.isArray(parsed)) for (const x of parsed) results.push(x);   // never a spread: a result file of 100,000 rows overflowed the stack (live, 2026-11-30)
   }
   return results;
 }

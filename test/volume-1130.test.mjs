@@ -73,11 +73,11 @@ describe('several Bulk jobs for one object', () => {
   });
 });
 
-describe('a list of the scan holds 50,000 records', () => {
+describe('a list of the scan holds 100,000 records', () => {
   const info = new Function(`${['sftkBucketCapShipped', 'sftkScanBucketInfo'].map(n => slice(SC, n)).join('\n')}; return sftkScanBucketInfo;`)();
   const rows = n => Array.from({ length: n }, (_, i) => ({ sourceId: 'S' + i }));
   it('the cap, and the link list stays at 2,000', () => {
-    expect(SC).toContain('const BUCKET_CAP = 50000;');
+    expect(SC).toContain('const BUCKET_CAP = 100000;');
     expect(SC).toContain('const LINK_CAP   = 2000;');
   });
   it('a complete list of 5,000 or more carries the cap it was measured against, so it does not read as cut', () => {
@@ -209,8 +209,23 @@ describe('every record of a query travels to the page in parts', () => {
 });
 
 // 2026-11-30 (owner): "Can dry run support 100k records as well?" — a choice in the dry-run dialog, per dry run.
+describe('nothing of 100,000 records travels as arguments of one call', () => {
+  it('the engine and the Deploy page never spread a list of results into push()', () => {
+    // V8 refuses about 120,000 arguments: the result file of one Bulk job of 94,766 records ended a run of 100,000
+    // with "Maximum call stack size exceeded" (live, two scratch orgs, 2026-11-30)
+    expect(BG).not.toContain('results.push(...parsed)');
+    expect(BG).not.toContain('out.push(...res)');
+    expect(BG).not.toContain('tgtRows.push(...');
+    expect(RC).not.toContain('rootFailedInserts.push(...');
+    expect(RC).not.toContain('rootTargets.push(...');
+  });
+  it('a root object whose write got no answer says so in its History entry', () => {
+    expect(RC).toContain('...(rootUnconfirmed ? { unconfirmed: rootUnconfirmed, ...(rootWriteError ? { writeError: rootWriteError } : {}) } : {}),');
+  });
+});
+
 describe('a dry run of every selected record is a choice', () => {
-  const P = new Function(`const SFTK_PROBE_UPD_MAX = 5000, SFTK_PROBE_ALL_MAX = 50000; ${slice(RC, 'sftkProbeEta')} ${slice(RC, 'sftkProbeScopeHtml')}; return { sftkProbeEta, sftkProbeScopeHtml };`)();
+  const P = new Function(`const SFTK_PROBE_UPD_MAX = 5000, SFTK_PROBE_ALL_MAX = 100000; ${slice(RC, 'sftkProbeEta')} ${slice(RC, 'sftkProbeScopeHtml')}; return { sftkProbeEta, sftkProbeScopeHtml };`)();
   const limits = new Function(`${slice(BG, 'sftkProbeLimits')}; return sftkProbeLimits;`)();
   it('the time is said from what was measured: reading every selected record, then checking', () => {
     expect(P.sftkProbeEta(5000, 50000)).toBe('about 1 minute');      // measured: 70 seconds
@@ -229,11 +244,12 @@ describe('a dry run of every selected record is a choice', () => {
     expect(h).toContain('The first 5,000 of each object</strong> — about 1 minute. The rest is counted as not checked.');
     expect(h).toContain('Every selected record</strong> — about 4 minutes for 50,000 records of an object with no automation.');
     expect(h).toContain('an org with automation takes longer; ⏹ Stop ends it and keeps what was checked.');
-    expect(P.sftkProbeScopeHtml(120000)).toContain('Every selected record, up to 50,000 of each object</strong>');
+    expect(P.sftkProbeScopeHtml(120000)).toContain('Every selected record, up to 100,000 of each object</strong>');
+    expect(P.sftkProbeEta(100000, 100000)).toBe('about 8 minutes');   // measured: 489 seconds
   });
-  it('the engine sends 250 rolled-back transactions of 200 when asked, 25 otherwise', () => {
+  it('the engine sends 500 rolled-back transactions of 200 when asked, 25 otherwise', () => {
     expect(limits().maxWindows).toBe(25);
-    expect(limits(true).maxWindows).toBe(250);
+    expect(limits(true).maxWindows).toBe(500);
     expect(limits(true).sample).toBe(200);
     expect(BG).toContain('const PL = PROBE ? sftkProbeLimits(profile.probeAll === true) : null;');
   });
