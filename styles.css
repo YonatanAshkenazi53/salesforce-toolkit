@@ -7692,3 +7692,17 @@ body.sftk-dark .fc-plan-way.on[data-kind="delete"] { background: #4a1b1f; color:
 
 /* Flows: an org workflow rule's tick box (2026-11-28) */
 .flow-wfrule-cb { width: 16px; height: 16px; margin: 0; flex: none; cursor: pointer; }
+
+/* 2026-11-30: Package flows tab — the heading of each package's rows */
+.flow-pkg-head {
+  display: flex; align-items: center; gap: 8px;
+  margin: 12px 0 4px; padding: 4px 2px;
+  font-size: 12px; font-weight: 700; color: var(--subtext);
+  border-bottom: 1px solid var(--border);
+}
+.flow-pkg-head:first-child { margin-top: 2px; }
+.flow-pkg-name { color: var(--text); }
+.flow-pkg-n {
+  font-weight: 600; font-variant-numeric: tabular-nums;
+  padding: 0 7px; border-radius: 999px; border: 1px solid var(--border); background: var(--bg);
+}

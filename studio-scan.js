@@ -1199,7 +1199,14 @@ async function runDiffScan(profile, node = null, scope = null) {
           // capped to keep stored scans small.
           examples: [..._dupKeys].slice(0, 5).map(k => ({ key: k,
             src: (sMap.get(k) || []).slice(0, 5),
-            tgt: (tMap.get(k) || []).slice(0, 5) })) };
+            tgt: (tMap.get(k) || []).slice(0, 5) })),
+          // 2026-11-30 (owner: the card offers the merge, the tab it opens is empty): every duplicated name
+          // WITH its copies on each side, so the Needs a decision tab lists the names the card counts — also
+          // the ones whose copies are all paired already (by the identity field or by the pairs of earlier
+          // runs), which no bucket shows as a group. Capped: 100 names, 12 copies a side.
+          groups: [..._dupKeys].slice(0, 100).map(k => ({ key: k,
+            src: (sMap.get(k) || []).slice(0, 12), nSrc: (sMap.get(k) || []).length,
+            tgt: (tMap.get(k) || []).slice(0, 12), nTgt: (tMap.get(k) || []).length })) };
       }
     } catch (_) { _dupKeys = new Set(); _keyCollisions = null; }
   }

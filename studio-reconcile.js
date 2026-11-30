@@ -5689,7 +5689,7 @@ function sftkRecDupsHtml(scan, p, objLabel, childPath) {
         <ol>
           <li><b>The same record, entered more than once? Merge the copies.</b> ${child
             ? (childPath
-              ? `<button class="ds-btn ds-btn-xs" data-dep-tab-go="amb" data-dep-tab-obj="${esc(childPath)}" title="Opens the ⚠ Needs a decision tab of ${esc(objLabel)}">🔀 Show them with their merge</button> A name that only one org holds more than once is listed there with its merge.`
+              ? `<button class="ds-btn ds-btn-xs" data-dep-tab-go="amb" data-dep-tab-obj="${esc(childPath)}" title="Opens the ⚠ Needs a decision tab of ${esc(objLabel)}">🔀 Show them with their merge</button> Every name above is listed there, with what the scan did with each copy and its merge.`
               : 'Merge them in Salesforce (the links above open each copy), then 🔄 Refresh state.')
             : `<button class="ds-btn ds-btn-xs" data-dep-tab-go="amb" title="Opens the ⚠ Needs a decision tab of the Deploy page">🔀 Show them with their merge</button> You choose the record that stays and the values it keeps.${nAmb && oneSided ? ' Names both orgs hold come first, as questions; names only one org holds are listed under them.' : ''}`}</li>
           <li><b>Different records with the same name? Add a field to the matching rule</b>, so they can be told apart — Name and Email, Name and billing city. ${saved ? `<button class="ds-btn ds-btn-xs" data-dsaction="editProfile" data-arg="${esc(p.id)}" title="Opens this deployment in the builder — Pick Records, the matching rule">✏ Change the matching rule</button>` : '<span class="ds-lkp-hint">Save this pair as a deployment to change its matching rule.</span>'}</li>

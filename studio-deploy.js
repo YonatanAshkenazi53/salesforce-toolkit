@@ -57,6 +57,19 @@ function sftkDeployScanFor(scan, o) {
 }
 
 // Today's Transfer vocabulary, colours and order (user 2026-09-18).
+// PURE. How the pairs of a list were found: by the pairs kept from earlier runs (viaMemory), by the identity field
+// (viaStamp), or by the matching rule (neither). want = the filter asked for; it holds only while the list has such
+// a pair, so a tab without any is never shown empty by a filter chosen on another tab. → { mem, stamp, key, how }
+function sftkDepHowCounts(rows, want) {
+  let mem = 0, stamp = 0, key = 0;
+  for (const x of (rows || [])) { if (x && x.viaMemory) mem++; else if (x && x.viaStamp) stamp++; else key++; }
+  const how = (want === 'mem' && mem) || (want === 'stamp' && stamp) || (want === 'key' && key && (mem || stamp)) ? want : '';
+  return { mem, stamp, key, how };
+}
+function sftkDepHowIs(x, how) {
+  return how === 'mem' ? !!(x && x.viaMemory) : how === 'stamp' ? !!(x && x.viaStamp) : how === 'key' ? !(x && (x.viaMemory || x.viaStamp)) : true;
+}
+
 const SFTK_DEPLOY_TABS = [
   { k: 'ins',  bucket: 'missingInTarget', label: '🔴 Insert',         noun: 'to insert',      childOnly: false },
   { k: 'chg',  bucket: 'changed',         label: '🟡 Changed',        noun: 'changed',        childOnly: false },
@@ -248,6 +261,9 @@ function sftkDeployNodeFacts(n, parentObj, row) {
 let _depObjPath = '';      // which object the records panel shows ('' = root)
 let _depTab     = 'ins';
 let _depFilter  = '';
+// 2026-11-30 (owner: "can we do another tab … for the remembered?"): the paired lists (Changed, Synced, Link
+// differs) narrowed to how the pair was found: '' all · 'mem' the pairs kept from earlier runs · 'stamp' the identity field
+let _depHow = '';
 let _depForProfile = null;
 let _depAutoScanFor = null;   // the deployment whose objects were read on open (once per opening)
 let _depLastRunLog = null;   // { pid, html } — the last run's log, kept across the post-run repaint
@@ -958,7 +974,7 @@ async function _depPaintTree(p, scan) {
         <div class="ds-dtree-name">${esc(n.obj)} <span class="ds-dtree-role"${n.depth ? ` title="Each ${esc(n.obj)} belongs to one ${esc(parent ? parent.obj : '')} through its ${esc(n.field || '?')} field"` : ''}>${esc(f.role)}</span></div>
         ${counts}
         ${keyFields ? `<div class="ds-dtree-line">matched by <b>${esc(keyFields.join(' + '))}</b> <button class="ds-btn ds-btn-xs ds-dtree-match" data-tree-match="${esc(n.pathKey)}" title="Change how ${esc(n.obj)} records are recognised across the two orgs — the Matching kit: single field, composite, external ID, 🧪 Test this key, 💡 Suggestions">✏ matching</button></div>` : ''}
-        ${s && (s.stampMatched || s.memoryMatched) ? `<div class="ds-dtree-line ds-dtree-idn" title="Recognised before any field is compared: 🪪 by the source record's Id held in the identity field of the target record, 🧠 by the pairs this deployment remembers from its own runs and scans. A rename, a duplicate name or data blending does not break either.">${[s.stampMatched ? `🪪 ${num(s.stampMatched)} by the identity field` : '', s.memoryMatched ? `🧠 ${num(s.memoryMatched)} remembered` : ''].filter(Boolean).join(' · ')}</div>` : ''}
+        ${s && (s.stampMatched || s.memoryMatched) ? `<div class="ds-dtree-line ds-dtree-idn" title="Recognised before any field is compared: 🪪 by the source record's Id held in the identity field of the target record, 🧠 by the pairs this deployment keeps from its own earlier runs and scans (which source record became which target record). A rename, a duplicate name or data blending does not break either. It says nothing about which records get data blending.">${[s.stampMatched ? `🪪 ${num(s.stampMatched)} by the identity field` : '', s.memoryMatched ? `🧠 ${num(s.memoryMatched)} matched from earlier runs` : ''].filter(Boolean).join(' · ')}</div>` : ''}
         ${idLine(idOf(n.pathKey))}
         ${needs.length ? `<div class="ds-dtree-needs" title="Objects outside this deployment that these records look up — see Start with parents first">looks up, outside this deployment: ${needs.map(g => `<span class="ds-dtree-need${g.srcCount === 0 ? ' ds-dtree-need-off' : g.empty ? ' ds-dtree-need-bad' : ''}" title="${g.srcCount === 0 ? 'no record here uses it' : g.empty ? `${esc(tgtOrgL)} has none yet` : 'used by these records'}">${esc(g.refObj)}</span>`).join(' ')}</div>` : ''}
       </div>${n.children.length ? `<ul>${n.children.map(ch => nodeHtml(ch, n)).join('')}</ul>` : ''}</li>`;
@@ -1794,6 +1810,72 @@ function _depOneSidedHtml(p, groups, total) {
     </div>`;
 }
 
+// PURE. Names a scan counted as held more than once (scan.dupKeys.groups) that the list above does not show: fewer
+// than two of the copies are unpaired, so no bucket holds them as a group (owner 2026-11-30: the card said "7 names
+// used by more than one record" and offered the merge; the tab it opened was empty — every copy was already paired
+// through the pairs of earlier runs). known = the groups of sftkDepOneSidedDups, left out here.
+// → [{ name, side, ids, total, paired, unpaired, other }] — ids: the copies on that side (the scan keeps 12);
+// total: how many the org holds; other: copies this scan's lists do not hold (a list cut at the cap, or a copy the
+// scan kept out of matching).
+function sftkDepPairedDups(scan, keyOf, known) {
+  const groups = scan && scan.dupKeys && Array.isArray(scan.dupKeys.groups) ? scan.dupKeys.groups : [];
+  if (!groups.length) return [];
+  const have = new Set((known || []).map(g => g.side + '|' + g.name));
+  const pairedS = new Set(), pairedT = new Set(), unS = new Set(), unT = new Set();
+  for (const b of ['changed', 'identical', 'linkMismatch']) for (const x of ((scan && scan[b]) || [])) {
+    if (x && x.sourceId) pairedS.add(x.sourceId);
+    if (x && x.targetId) pairedT.add(x.targetId);
+  }
+  for (const x of ((scan && scan.missingInTarget) || [])) if (x && x.sourceId) unS.add(x.sourceId);
+  for (const x of ((scan && scan.onlyInTarget) || [])) if (x && x.targetId) unT.add(x.targetId);
+  const out = [];
+  for (const g of groups) {
+    const name = keyOf({ matchKey: g.key });
+    for (const side of ['src', 'tgt']) {
+      const ids = [...new Set((side === 'src' ? g.src : g.tgt) || [])].filter(Boolean);
+      if (ids.length < 2 || have.has(side + '|' + name)) continue;
+      const pairedSet = side === 'src' ? pairedS : pairedT, unSet = side === 'src' ? unS : unT;
+      const paired = ids.filter(id => pairedSet.has(id)).length;
+      const unpaired = ids.filter(id => !pairedSet.has(id) && unSet.has(id)).length;
+      out.push({ name, side, ids, total: Math.max(ids.length, Number(side === 'src' ? g.nSrc : g.nTgt) || 0), paired, unpaired, other: ids.length - paired - unpaired });
+    }
+  }
+  return out;
+}
+// The same groups, drawn: what the scan did with each copy, the copies as links, and the merge.
+function _depPairedDupsHtml(p, groups, total) {
+  if (!groups.length) return '';
+  const role = (org, side) => `<span class="ds-role ds-role-${side}">${side === 'src' ? 'source' : 'target'}</span> ${esc(orgLabel(org))}`;
+  const srcL = role(p.sourceOrg, 'src'), tgtL = role(p.targetOrg, 'tgt');
+  const url = (org, id) => `${esc(String(org || '').replace(/\/$/, ''))}/lightning/r/${esc(id)}/view`;
+  const mergeTitle = 'Merge these records into one: you choose which one stays and which values it keeps; the others are merged into it and deleted.';
+  const row = g => {
+    const here = g.side === 'src' ? srcL : tgtL, there = g.side === 'src' ? tgtL : srcL, org = g.side === 'src' ? p.sourceOrg : p.targetOrg;
+    const n = g.ids.length, parts = [];
+    if (g.paired) parts.push(`${g.paired.toLocaleString('en-US')} already paired with ${g.paired === 1 ? 'its' : 'their'} own record in ${there}`);
+    if (g.unpaired) parts.push(g.side === 'src'
+      ? `${g.unpaired.toLocaleString('en-US')} with no pair — a run creates ${g.unpaired === 1 ? 'it' : 'them'} in ${there}`
+      : `${g.unpaired.toLocaleString('en-US')} with no pair — a run leaves ${g.unpaired === 1 ? 'it as it is' : 'them as they are'}`);
+    if (g.other) parts.push(`${g.other.toLocaleString('en-US')} not in the lists of this scan`);
+    return `<div class="ds-amb-group ds-amb-one">
+        <div class="ds-amb-one-head"><span class="ds-amb-one-name">“${esc(g.name)}”</span> <span><b>${g.total.toLocaleString('en-US')} copies in ${here}</b>: ${parts.join(' · ')}.</span></div>
+        <div class="ds-amb-one-copies">${g.ids.map((id, i) => `<a class="ds-dep-open" href="${url(org, id)}" target="_blank" rel="noopener" title="${esc(id)}">copy ${i + 1} ↗</a>`).join('')}${g.total > n ? `<span class="ds-dep-muted">and ${(g.total - n).toLocaleString('en-US')} more</span>` : ''}
+          <span class="ds-dep-sp"></span><button class="ds-btn ds-btn-xs ds-amb-merge" data-dep-dup-merge="${g.side}" data-dep-dup-key="${esc(g.name)}" title="${mergeTitle}">🔀 Merge the ${n} copies in ${here}</button></div>
+      </div>`;
+  };
+  return `<div class="ds-amb-onesided ds-amb-paireddups">
+      <div class="ds-dep-note ds-dep-amb-intro">
+        <div class="ds-amb-intro-head"><b>${total.toLocaleString('en-US')} name${total === 1 ? '' : 's'} that one org holds more than once, with nothing to decide.</b> The scan already knows which copy is which — by the identity field or by the pairs kept from earlier runs — so each copy is deployed as its own record.</div>
+        <ul class="ds-amb-intro-ways">
+          <li>🔀 <b>Copies of the same record?</b> Merge them here; both orgs are read again afterwards.</li>
+          <li>✏ <b>Different records that share a name?</b> Leave them. Data blending can give two records the same name; that is not a duplicate.</li>
+        </ul>
+      </div>
+      ${groups.map(row).join('')}
+      ${total > groups.length ? `<div class="ds-dep-note">Showing ${groups.length.toLocaleString('en-US')} of ${total.toLocaleString('en-US')} names — narrow with the filter above.</div>` : ''}
+    </div>`;
+}
+
 // PURE. The merge walk's plan (user 2026-10-27: "an option of merge all that can merge a lot of
 // pairs one by one"): every name on the tab whose side holds more than one copy, source side
 // first, in the order shown. [{ name, side, ids }]
@@ -2137,8 +2219,11 @@ function _depPaintList(p, scan, cur, s, tabDef, opts) {
   const info = sftkScanBucketInfo(s, tabDef.bucket);
   const key = r => (typeof sftkMatchKeyLabel === 'function') ? sftkMatchKeyLabel(r.matchKey) : String(r.matchKey ?? '');
   const q = _depFilter.trim().toLowerCase();
-  const rows = q ? all.filter(r => key(r).toLowerCase().includes(q) || String(r.parentKeySrc || '').toLowerCase().includes(q)) : all;
-  const wkey = `${cur.pathKey}|${tabDef.k}|${q}`;
+  const paired = ['chg', 'same', 'link'].includes(tabDef.k);
+  const howN = paired ? sftkDepHowCounts(all, _depHow) : { mem: 0, stamp: 0, key: 0, how: '' };
+  const allH = howN.how ? all.filter(r => sftkDepHowIs(r, howN.how)) : all;
+  const rows = q ? allH.filter(r => key(r).toLowerCase().includes(q) || String(r.parentKeySrc || '').toLowerCase().includes(q)) : allH;
+  const wkey = `${cur.pathKey}|${tabDef.k}|${q}|${howN.how}`;
   { const ak = `${p.id}|${p.targetOrg}|${(s && s.runAt) || ''}`; if (ak !== _depAmbPickKey) { _depAmbPickKey = ak; _depAmbPick = new Map(); } }
   // An answer already remembered (match memory — it survives a reload; the
   // scan on screen is older than it, so the record is still listed here).
@@ -2151,6 +2236,11 @@ function _depPaintList(p, scan, cur, s, tabDef, opts) {
   const oneSidedAll = tabDef.k === 'amb' ? sftkDepOneSidedDups(s, key).filter(g => !q || g.name.toLowerCase().includes(q)) : [];
   if (oneSidedAll.length && ['changed', 'identical'].some(b => sftkScanBucketInfo(s, b).capped)) oneSidedAll.forEach(g => { g.pairsCut = true; });
   const oneSided = oneSidedAll.slice(0, 50);
+  // 2026-11-30: the names the card counts whose copies are (nearly) all paired — no bucket shows them as a group
+  const pairedDupsAll = tabDef.k === 'amb' ? sftkDepPairedDups(s, key, oneSidedAll).filter(g => !q || g.name.toLowerCase().includes(q)) : [];
+  const pairedDups = pairedDupsAll.slice(0, 50);
+  // a scan made before the copies were kept: the card counts names this tab cannot list
+  const dupStale = tabDef.k === 'amb' && !all.length && !oneSidedAll.length && !!(s.dupKeys && s.dupKeys.rows) && !Array.isArray(s.dupKeys.groups);
   if (wkey !== _depWindowKey) { _depWindowKey = wkey; _depWindow = SFTK_DEPLOY_WINDOW; }
   const shown = rows.slice(0, _depWindow);
   const recUrl = (org, id) => `${esc(String(org || '').replace(/\/$/, ''))}/lightning/r/${esc(id)}/view`;
@@ -2176,6 +2266,7 @@ function _depPaintList(p, scan, cur, s, tabDef, opts) {
     const near = r.nearMiss ? `<span class="ds-rec-pnote ds-rec-pnote-missing" title="A record on the other side has the same key except for ${esc(r.nearMiss.reason || 'spacing/case')} — acting on it as-is would duplicate or delete the wrong thing.">≈ near match</span>` : '';
     const links = `${r.sourceId ? `<a href="${recUrl(p.sourceOrg, r.sourceId)}" target="_blank" rel="noopener">src ↗</a>` : ''}${r.sourceId && r.targetId ? ' · ' : ''}${r.targetId ? `<a href="${recUrl(p.targetOrg, r.targetId)}" target="_blank" rel="noopener">tgt ↗</a>` : ''}`;
     let ctl = '', extra = '', tail = '';
+    const howTag = r.viaMemory ? '<span class="ds-rec-pnote ds-dep-how" title="Paired by the pairs this deployment kept from its earlier runs and scans: this target record was written from, or matched to, this source record before. The names do not have to be equal.">🧠 from earlier runs</span>' : r.viaStamp ? '<span class="ds-rec-pnote ds-dep-how" title="Paired by the identity field: the target record holds this source record\'s Id.">🪪 identity field</span>' : '';
     if (tabDef.k === 'ins') {
       const st = isRoot ? 'ok' : sftkRecChildRowState(r, cur.depth, pMissing, pExists);
       const blocked = st === 'deepblock' || st === 'untracked';
@@ -2221,7 +2312,7 @@ function _depPaintList(p, scan, cur, s, tabDef, opts) {
       // live and shows every compared field side by side (user 2026-09-21).
       tail = `<button class="ds-dep-link" data-dep-fields="${esc(r.sourceId)}|${esc(r.targetId)}" title="Reads this record live from both orgs and shows every compared field side by side — what is equal, and anything that changed since the scan">▸ compare</button>`;
     }
-    return `<div class="ds-dep-row${tabDef.k === 'amb' ? ' ds-dep-row-amb' : ''}">${ctl || '<span></span>'}<span class="ds-dep-key" title="${k}">${k}</span><span class="ds-dep-mid">${near}${extra}</span><span class="ds-dep-tail">${tail} <span class="ds-dep-open">${links}</span></span></div>`;
+    return `<div class="ds-dep-row${tabDef.k === 'amb' ? ' ds-dep-row-amb' : ''}">${ctl || '<span></span>'}<span class="ds-dep-key" title="${k}">${k}</span><span class="ds-dep-mid">${near}${howTag}${extra}</span><span class="ds-dep-tail">${tail} <span class="ds-dep-open">${links}</span></span></div>`;
   };
 
   const nAll = rows.length.toLocaleString('en-US');
@@ -2235,17 +2326,24 @@ function _depPaintList(p, scan, cur, s, tabDef, opts) {
   host.innerHTML = `
     <div class="ds-dep-tools">
       <input type="search" id="dsDepFilter" class="ds-dep-filter" placeholder="🔍 filter by name${isRoot ? '' : ' or parent'}…" value="${esc(_depFilter)}" aria-label="Filter records">
-      <span>${tabDef.k === 'amb' && !all.length && oneSidedAll.length ? `No ${esc(cur.obj)} waits for a decision · ${oneSidedAll.length.toLocaleString('en-US')} name${oneSidedAll.length === 1 ? '' : 's'} with copies to merge, below` : `${esc(sftkDeployCountLabel(info.shown, info.total, info.capped, info.totalIsFloor))} ${esc(cur.obj)} ${esc(tabDef.noun)}`}${info.capped ? ` — the first ${Number(info.shown || 0).toLocaleString('en-US')} are listed here` : ''}</span>
+      <span>${tabDef.k === 'amb' && !all.length && !oneSidedAll.length && pairedDupsAll.length ? `No ${esc(cur.obj)} waits for a decision · ${pairedDupsAll.length.toLocaleString('en-US')} name${pairedDupsAll.length === 1 ? '' : 's'} held more than once, below` : tabDef.k === 'amb' && !all.length && oneSidedAll.length ? `No ${esc(cur.obj)} waits for a decision · ${oneSidedAll.length.toLocaleString('en-US')} name${oneSidedAll.length === 1 ? '' : 's'} with copies to merge, below` : `${esc(sftkDeployCountLabel(info.shown, info.total, info.capped, info.totalIsFloor))} ${esc(cur.obj)} ${esc(tabDef.noun)}`}${info.capped ? ` — the first ${Number(info.shown || 0).toLocaleString('en-US')} are listed here` : ''}</span>
       <span class="ds-dep-sp"></span>${bulk}${ambRoot && rows.length ? `<button class="ds-btn ds-btn-xs ds-btn-primary" id="dsDepAmbApply" disabled>📌 Apply</button>` : ''}
     </div>
+    ${paired && (howN.mem || howN.stamp) ? `<div class="ds-dep-howbar" role="group" aria-label="How the pairs were found">
+      <span class="ds-dep-howlbl">Paired by</span>
+      ${[['', 'all', all.length], ['key', 'the matching rule', howN.key], ['mem', '🧠 earlier runs', howN.mem], ['stamp', '🪪 the identity field', howN.stamp]].filter(c => c[0] === '' || c[2]).map(c => `<button class="ds-dep-howchip${howN.how === c[0] ? ' on' : ''}" data-dep-how="${c[0]}" aria-pressed="${howN.how === c[0]}">${c[1]} <b>${c[2].toLocaleString('en-US')}</b></button>`).join('')}
+      <span class="ds-dep-howhelp">Every record on this list is paired with a record in the target. ${tabDef.k === 'same' ? 'Synced: every compared field holds the same value in both orgs.' : tabDef.k === 'chg' ? 'Changed: at least one compared field holds a different value — also when the difference is a value that data blending wrote.' : 'Link differs: the pair hangs under a different parent in each org.'} How a pair was found does not decide which list it is on.</span>
+    </div>` : ''}
     ${info.capped ? `<div class="ds-dep-note">⚠ This list is truncated — ${tabDef.k === 'same'
       ? `${info.shown.toLocaleString('en-US')} of the synced records are listed; the rest exist and are in sync, they were just not loaded into this result.`
       : `only the ${info.shown.toLocaleString('en-US')} listed record(s) exist in this result, so “all listed” means those, not every record. Run what is listed, 🔄 Refresh state, and repeat — or narrow the deployment.`}</div>` : ''}
     ${!isRoot && s.personContacts ? `<div class="ds-dep-note">${esc(sftkPaContactsLine(s.personContacts, orgLabel(p.sourceOrg), orgLabel(p.targetOrg)))}</div>` : ''}
     ${!isRoot ? (s.warnings || []).map(w => `<div class="ds-dep-note">⚠ ${esc(String(w).replace(/^[⚠\s]+/, ''))}</div>`).join('') : ''}
     ${tabDef.k === 'amb' && rows.length ? _depAmbIntro(p, isRoot, s) : ''}
-    <div class="ds-dep-list">${shown.length ? (ambRoot ? _depAmbGroupsHtml(p, shown, s, ambPick, key, ambMem) : shown.map(rowHtml).join('')) : (oneSided.length ? '' : `<div class="ds-dep-empty">${q ? 'No record matches that filter.' : `Nothing ${esc(tabDef.noun)}.`}</div>`)}</div>
+    <div class="ds-dep-list">${shown.length ? (ambRoot ? _depAmbGroupsHtml(p, shown, s, ambPick, key, ambMem) : shown.map(rowHtml).join('')) : (pairedDups.length || dupStale ? '' : (oneSided.length ? '' : `<div class="ds-dep-empty">${q ? 'No record matches that filter.' : `Nothing ${esc(tabDef.noun)}.`}</div>`))}</div>
     ${_depOneSidedHtml(p, oneSided, oneSidedAll.length)}
+    ${_depPairedDupsHtml(p, pairedDups, pairedDupsAll.length)}
+    ${dupStale ? `<div class="ds-dep-note">⚠ The names used by more than one record are not listed here: this scan was made before their copies were kept with it. <b>🔄 Refresh state</b> reads both orgs again and lists them, each with its merge.</div>` : ''}
     ${rows.length > shown.length ? `<div class="ds-dep-note ds-dep-more">Showing ${shown.length.toLocaleString('en-US')} of ${rows.length.toLocaleString('en-US')}
       <button class="ds-btn ds-btn-xs" data-dep-more="step">Show ${Math.min(SFTK_DEPLOY_WINDOW, rows.length - shown.length).toLocaleString('en-US')} more</button>
       <button class="ds-btn ds-btn-xs" data-dep-more="all">Show all ${rows.length.toLocaleString('en-US')}</button></div>` : ''}`;
@@ -2260,6 +2358,7 @@ function _depPaintList(p, scan, cur, s, tabDef, opts) {
 
   // ── wiring: every control writes into the classic Sets ──
   const repaint = () => { _depPaintList(p, scan, cur, s, tabDef, opts); _depSummary(p, p.tree?.objectType || p.tree?.childSObject || '?', null); };
+  host.querySelectorAll('[data-dep-how]').forEach(b => b.addEventListener('click', () => { _depHow = b.dataset.depHow || ''; repaint(); }));
   const fEl = eid('dsDepFilter');
   fEl?.addEventListener('input', () => { _depFilter = fEl.value; const pos = fEl.selectionStart; repaint(); const n = eid('dsDepFilter'); if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch (_) {} } });
   const selectable = r => isRoot || (() => { const st = sftkRecChildRowState(r, cur.depth, pMissing, pExists); return st !== 'deepblock' && st !== 'untracked'; })();
@@ -2331,7 +2430,7 @@ function _depPaintList(p, scan, cur, s, tabDef, opts) {
   });
   // 🔀 the copies of one name, on the side that holds more than one, merged into one record
   host.querySelectorAll('[data-dep-dup-merge]').forEach(b => b.addEventListener('click', () => {
-    const g = oneSidedAll.find(x => x.side === b.dataset.depDupMerge && x.name === b.dataset.depDupKey);
+    const g = [...oneSidedAll, ...pairedDupsAll].find(x => x.side === b.dataset.depDupMerge && x.name === b.dataset.depDupKey);
     if (g) _depMergeCopies(p, g.side, g.name, g.ids, isRoot ? {} : { obj: cur.obj });   // its own picker and confirmation; both orgs are read again after it
   }));
   host.querySelectorAll('[data-dep-amb-merge]').forEach(b => b.addEventListener('click', async () => {

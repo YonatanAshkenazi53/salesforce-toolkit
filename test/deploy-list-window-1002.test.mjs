@@ -9,7 +9,7 @@ const DV = readFileSync(new URL('../studio-deploy.js', import.meta.url), 'utf8')
 describe('records list window', () => {
   it('the window is per list (object × tab × filter) and resets when the list changes', () => {
     expect(DV).toContain("let _depWindow = SFTK_DEPLOY_WINDOW, _depWindowKey = '';");
-    expect(DV).toContain('const wkey = `${cur.pathKey}|${tabDef.k}|${q}`;');
+    expect(DV).toContain('const wkey = `${cur.pathKey}|${tabDef.k}|${q}|${howN.how}`;');
     expect(DV).toContain('if (wkey !== _depWindowKey) { _depWindowKey = wkey; _depWindow = SFTK_DEPLOY_WINDOW; }');
     expect(DV).toContain('const shown = rows.slice(0, _depWindow);');
   });

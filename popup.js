@@ -1571,16 +1571,30 @@ function renderFlowList() {
   // 🔒 package flows, each in its place by name. Their contents are hidden: a what-uses search cannot answer for them.
   for (const f of (_flowUses || !OWN_PKG ? [] : sftkManagedFlowsShown(mgAll, search, _flowTypeFilter, trigMap))) {
     visibleCount++;
-    items.push({ label: f.label, pkg: 1, el: buildManagedFlowRow(f) });
+    items.push({ label: f.label, pkg: 1, ns: f.ns || '', el: buildManagedFlowRow(f) });
   }
   // 📜 workflow rules, each in its place by name; like the package flows, a what-uses search cannot answer for them
   for (const f of (_flowUses ? [] : sftkWfRulesShown(_wfRules, search, _flowTypeFilter).filter(x => wfPkg(x) === OWN_PKG))) {
     visibleCount++;
-    items.push({ label: f.name, pkg: wfPkg(f) ? 1 : 0, el: buildWorkflowRuleRow(f) });
+    items.push({ label: f.name, pkg: wfPkg(f) ? 1 : 0, ns: f.ns || '', el: buildWorkflowRuleRow(f) });
   }
   // the org's own rows first, by name; what a package installed after them, by name (owner 2026-11-28: "can we see package after the regular flows?")
   items.sort((a, b) => ((a.pkg || 0) - (b.pkg || 0)) || String(a.label).localeCompare(String(b.label)));
-  for (const it of items) list.appendChild(it.el);
+  // 2026-11-30 (owner, on the Package flows tab: "can we group them by package and by abc ?"): under Package flows
+  // the rows stand under their package — packages by name, the rows of each by name — with a heading that counts them
+  if (OWN_PKG) {
+    for (const g of sftkFlowPkgGroups(items)) {
+      const head = document.createElement('div');
+      head.className = 'flow-pkg-head';
+      head.setAttribute('role', 'heading'); head.setAttribute('aria-level', '3');
+      const name = document.createElement('span'); name.className = 'flow-pkg-name'; name.textContent = g.ns ? `📦 ${g.ns}` : '📦 package with no namespace';
+      const n = document.createElement('span'); n.className = 'flow-pkg-n'; n.textContent = g.items.length.toLocaleString('en-US');
+      head.title = g.ns ? `Installed by the package with the namespace ${g.ns}` : 'Installed by a package that has no namespace';
+      head.append(name, n);
+      list.appendChild(head);
+      for (const it of g.items) list.appendChild(it.el);
+    }
+  } else for (const it of items) list.appendChild(it.el);
 
   list.style.display = visibleCount > 0 ? '' : 'none';
   emptyState.style.display = visibleCount === 0 && sortedLabels.length > 0 ? '' : 'none';
@@ -1889,6 +1903,16 @@ function sftkManagedFlowsShown(rows, search, filter, trigMap) {
 function sftkFlowProcessWord(processType) {
   return ['Workflow', 'CustomEvent', 'InvocableProcess'].includes(String(processType || '')) ? 'process builder' : '';
 }
+// PURE. The rows of the Package flows tab under their package: packages by namespace (a b c), the rows of each by
+// name; rows of a package with no namespace last. → [{ ns, items }]
+function sftkFlowPkgGroups(items) {
+  const by = new Map();
+  for (const it of (items || [])) { const ns = String((it && it.ns) || ''); if (!by.has(ns)) by.set(ns, []); by.get(ns).push(it); }
+  const cmp = (a, b) => String(a).localeCompare(String(b), 'en', { sensitivity: 'base' });
+  return [...by.keys()].sort((a, b) => (a === '') - (b === '') || cmp(a, b))
+    .map(ns => ({ ns, items: by.get(ns).slice().sort((a, b) => cmp(a.label, b.label)) }));
+}
+
 function buildManagedFlowRow(f) {
   const row = document.createElement('div');
   row.className = 'flow-managed-row';
