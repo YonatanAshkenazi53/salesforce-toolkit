@@ -580,7 +580,25 @@ async function storageLoad() {
 
   // A leftover active-run marker means a previous run was interrupted
   // (studio tab closed / worker killed mid-run) — say so instead of silence.
-  if (d.sftk_run_interrupted && d.sftk_run_interrupted.line) {
+  // The run ledger: a deployment that never reached its end has its entry in History (↩ Roll back, ▶ Continue).
+  // Asked of the worker first: a run still writing — another tab's, or one finishing its batch in flight after its
+  // page closed — is not an interrupted run; it is looked at again every 5 seconds, for 10 minutes.
+  const _ledgerOpen = () => _history.some(h => h && h.running === true);
+  const _ledgerClose = async (tries) => {
+    if (!_ledgerOpen()) return;
+    const st = await _sendBgOne({ type: 'SFTK_RUN_ACTIVE' });
+    if (st && st.active === true) { if (tries > 0) setTimeout(() => _ledgerClose(tries - 1), 5000); return; }
+    let line = '';
+    try { const x = (await chrome.storage.local.get('sftk_run_interrupted')).sftk_run_interrupted; line = (x && x.line) || ''; chrome.storage.local.remove(['sftk_run_interrupted', 'sftk_active_run']).catch(() => {}); } catch (_) { /* no line */ }
+    const closed = sftkRunLedgerClose(_history, new Date().toISOString(), line.replace(/ — ▶ Continue from History\.$/, ''));
+    if (!closed.length) return;
+    await storageSaveHistory();
+    if (_currentView === 'history' && typeof renderHistory === 'function') renderHistory();
+    showToast(`${window.sftkGlyph('⏹ ', '')}A deployment did not reach its end (${closed[0].profileName || 'a deployment'}, started ${timeAgo(closed[0].startedAt)}). What it wrote is in the target. It is in History: ↩ Roll back takes back what it wrote, ▶ Continue deploys what is left.`, 'warning', 15000);
+  };
+  if (_ledgerOpen()) {
+    setTimeout(() => _ledgerClose(120), 1200);
+  } else if (d.sftk_run_interrupted && d.sftk_run_interrupted.line) {
     // The engine stopped a deployment because its page closed (it carries on
     // only to the end of the batch in flight — nothing half-written). The page
     // that closed could not write History, so this is the one place it is said.
@@ -617,6 +635,28 @@ async function storageSaveSequences() {
 
 async function storageSaveWorkingPair() {
   await chrome.storage.local.set({ ds_working_pair: _workingPair });
+}
+
+// THE RUN LEDGER, closing side (see sftkRunLedgerEntry in studio-reconcile.js). An entry still marked running while
+// no run is writing belongs to a run that never reached its end: the page, the browser or the computer stopped.
+// It becomes an entry that says so and keeps its restore point and what was ticked. `closedLine` is the engine's
+// own stop line when it outlived its page and stopped after the batch in flight. Returns the entries it closed.
+// PURE.
+function sftkRunLedgerClose(history, nowIso, closedLine) {
+  const closed = [];
+  for (const h of (history || [])) {
+    if (!h || h.running !== true) continue;
+    delete h.running;
+    h.status = 'partial';
+    h.stopped = closedLine ? 'closed' : 'interrupted';
+    h.countsLost = true;
+    h.completedAt = nowIso;
+    h.errors = [...(h.errors || []), closedLine
+      ? `ℹ The page of this run was closed while it was writing. The engine finished the batch in flight and stopped: ${closedLine}`
+      : 'ℹ This run did not reach its end: the browser, the extension or the computer stopped while it was writing. How many records it wrote was not saved. A Bulk upload Salesforce had already received is finished there without the browser (live, 2026-11-30: the whole 50,000 arrived): give it a few minutes before ↩ Roll back or ▶ Continue, so both see everything the run wrote.'];
+    closed.push(h);
+  }
+  return closed;
 }
 
 // Counts-only mode (S5): strip per-record ids/labels before anything hits

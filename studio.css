@@ -732,6 +732,7 @@ html, body {
 .ds-run-status-success { color: var(--success); }
 .ds-run-status-partial { color: var(--warning); }
 .ds-run-status-failed  { color: var(--danger); }
+.ds-run-status-running { color: var(--text-muted, inherit); }
 .ds-run-status-badge {
   display: inline-flex;
   align-items: center;

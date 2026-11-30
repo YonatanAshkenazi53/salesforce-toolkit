@@ -2493,6 +2493,31 @@ function sftkRecRunSelected(treePushIds, childActs) {
   }
   return out;
 }
+// THE RUN LEDGER (owner 2026-11-30: "if it will crash, can we continue from where it failed?" / "or roll it back?").
+// A run's History entry used to be written when the run ENDED, so a run whose page, browser or computer died in the
+// middle left nothing: no entry, no ↩ Roll back, although its restore point was already on this PC. The entry is now
+// written BEFORE the first write, marked running, with the restore point and what was ticked; the end of the run
+// replaces it. An entry still marked running when no run is writing is an interrupted run (sftkRunLedgerClose in
+// studio-core.js): ↩ Roll back compares the target with the restore point, ▶ Continue scans and ticks the rest.
+// PURE.
+function sftkRunLedgerEntry(o) {
+  const p = (o && o.profile) || {};
+  return {
+    id: o.id, kind: 'reconcile', running: true, status: 'running',
+    profileId: p.id, profileName: p.name,
+    sourceOrg: p.sourceOrg, targetOrg: p.targetOrg, srcOrgUrl: p.sourceOrg, tgtOrgUrl: p.targetOrg,
+    startedAt: o.startedAt,
+    selected: o.selected || {},
+    undo: { ...(o.undo || {}) },
+    summary: {}, errors: [],
+  };
+}
+// PURE. Takes the running entry of this run out of the list (the final entry replaces it, or the run never started).
+function sftkRunLedgerDrop(history, runId) {
+  const i = (history || []).findIndex(h => h && h.id === runId && h.running === true);
+  if (i >= 0) history.splice(i, 1);
+  return i >= 0;
+}
 // PURE. History's `selected` (what ▶ Continue re-ticks, per tree path) plus the inserts a stopped run never
 // started: more: { pathKey: [ids] }. Ids are added once.
 function sftkRecMergeSelected(selected, more) {
@@ -3253,6 +3278,11 @@ async function runReconcile(profile, objType, buckets, opts) {
   // History view can show what was actually inserted/updated/deleted, not
   // just "errors". Hard-delete tracks the bin-purge count separately.
   const startedAt = new Date().toISOString();
+  // the run ledger: this run is in History from here, before its first write (sftkRunLedgerEntry)
+  if (!PROBE) {
+    _history.push(sftkRunLedgerEntry({ id: runId, profile, startedAt, undo: undoStub, selected: sftkRecRunSelected([...onePass.ins['']], childActs) }));
+    try { await storageSaveHistory(); } catch (_) { /* the run goes on; its entry is written at the end as before */ }
+  }
   const counts = { inserted: 0, updated: 0, deleted: 0, purged: 0, pulled: 0, updatedSource: 0,
                    insertedFailed: 0, updatedFailed: 0, deletedFailed: 0, pulledFailed: 0, updatedSourceFailed: 0 };
   // Per-child-object counters — merged into the History summary alongside
@@ -4035,6 +4065,7 @@ async function runReconcile(profile, objType, buckets, opts) {
       closeRunView();
       await sftkRunRefusedBusy({ busy: true, error: busyLine }, { log, toast: showToast,
         dropRestorePoint: () => (PROBE ? null : sftkUndoStoreDelete(runId)) });
+      if (sftkRunLedgerDrop(_history, runId)) { try { await storageSaveHistory(); } catch (_) { /* nothing to keep */ } }   // the run never started: no entry
       window._sftkRunFieldChanges = [];
       window._sftkRunActive = false;
       eid('dsRunPauseBar')?.remove();
@@ -4111,6 +4142,7 @@ async function runReconcile(profile, objType, buckets, opts) {
   const runEnd = PROBE ? {} : await sftkUndoRunEnd(tgtSess.orgUrl, tgtSess.sid, undoStub.objects);
   const runEndByOrg = { [tgtSess.orgUrl]: runEnd };
   if (!PROBE && undoLegs.length > 1) runEndByOrg[srcSess.orgUrl] = await sftkUndoRunEnd(srcSess.orgUrl, srcSess.sid, [objType]);
+  sftkRunLedgerDrop(_history, runId);   // the entry written before the first write gives way to the full one
   _history.push({
     id:           runId,
     kind:         PROBE ? 'dryrun' : 'reconcile',

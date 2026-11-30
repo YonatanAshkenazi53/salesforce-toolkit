@@ -4184,6 +4184,7 @@ async function handleMessage(message) {
 const MESSAGE_CONTRACTS = {
   GET_SF_SESSION:              { required: [] },
   GET_ALL_SF_SESSIONS:         { required: [] },
+  SFTK_RUN_ACTIVE:             { required: [] },
   SF_QUERY:                    { required: ['orgUrl', 'sid', 'query'] },
   SF_QUERY_ALL:                { required: ['orgUrl', 'sid', 'query'] },
   SF_QUERY_ALL_PART:           { required: ['orgUrl', 'sid', 'query'] },
@@ -4285,6 +4286,10 @@ async function dispatchMessage(message) {
       return sfRestGetText(orgUrl, sid, message.path);
     case 'GET_ALL_SF_SESSIONS':
       return getAllSfSessions();
+    case 'SFTK_RUN_ACTIVE':
+      // is a Data Studio run writing right now? A page asks before it calls a History entry that is still marked
+      // "running" interrupted (the run ledger, studio-core.js): the run may be another tab's, or still ending.
+      return { active: _runActive === true };
     case 'SF_COLLECTIONS_CREATE':
       // 2026-11-15 (second review): a page-side create states its own duplicate-rule choice too, exactly like
       // SF_COLLECTIONS_UPDATE below (absent = respect). It read the worker's run flag, so while ANOTHER tab's

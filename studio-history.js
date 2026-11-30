@@ -415,6 +415,7 @@ function _histActionsHtml(groups) {
 // The action groups of a deployment / rollback entry — the Deployment history card and the 🧾 History feed
 // draw the same buttons (user 2026-10-28: "where is all the undo operations?" — on the feed too).
 function _histRunGroups(run) {
+  if (run && run.running === true) return [];   // still writing: nothing to continue, undo or report yet (the run ledger)
   let totalFailed = 0;
   for (const s of Object.values(run.summary || {})) totalFailed += (s.failedSourceIds || []).map(f => typeof f === 'string' ? f : f.id).filter(Boolean).length;
   const profExists = !!(run.profileId && _profiles.some(p => p.id === run.profileId));
@@ -479,6 +480,9 @@ function _histSentence(run) {
       : `every one of the ${p.probed.toLocaleString('en-US')} record${p.probed === 1 ? '' : 's'} would be written`;
     return `Dry run into ${tgt}: ${did}. Nothing was written.`;
   }
+  // the run ledger: a run still writing, and a run that never reached its end (its counts were not saved)
+  if (run.running === true) return `Deployment into ${tgt}: in progress.`;
+  if (run.countsLost) return `Deployment into ${tgt}: ${run.stopped === 'closed' ? 'stopped when its page was closed' : 'interrupted — the browser, the extension or the computer stopped while it was writing'}. How many records it wrote was not saved; they are in ${tgt}. Salesforce finishes a Bulk upload it had already received, so give it a few minutes; then ↩ Roll back takes back what the run wrote, ▶ Continue deploys what is left.`;
   const isRb = run.kind === 'rollback';
   const parts = [];
   if (isRb) {
@@ -612,7 +616,7 @@ function renderHistory() {
         <div class="ds-history-card">
           <div class="ds-history-card-header">
             <span class="ds-run-status-badge ds-run-status-${run.status}">
-              ${run.status === 'success' ? '✅' : run.status === 'partial' ? '⚠' : '❌'} ${run.status}
+              ${run.running === true ? '⏳ in progress' : `${run.status === 'success' ? '✅' : run.status === 'partial' ? '⚠' : '❌'} ${run.countsLost ? 'interrupted' : run.status}`}
             </span>
             <span class="ds-history-profile-name">${esc(run.profileName || 'Unknown profile')}</span>
             ${run.sequenceName && !isRollback ? `<span class="ds-chip" title="This run was one step of the sequence “${esc(run.sequenceName)}”. ↩ Roll back sequence undoes EVERY step of that sequence run, not only this one (live 2026-09-23).">🔗 step of “${esc(run.sequenceName)}”</span>` : ''}
