@@ -109,6 +109,16 @@ function sftkDbgCacheAdmit(usedChars, len, perLogMax, budget) {
   return l <= perLogMax && u + l <= budget;
 }
 
+// 2026-11-30: why a text is not a debug log this tool can read, with what to do — '' when it is one.
+// A Salesforce log has event lines "HH:MM:SS.t (elapsed)|EVENT|…"; without one there is nothing to analyse.
+function sftkDbgLocalRefusal(text, maxChars) {
+  const s = String(text == null ? '' : text);
+  if (!s.trim()) return 'Choose a file or paste the text of a log first.';
+  if (maxChars > 0 && s.length > maxChars) return 'This text is ' + (s.length / 1048576).toFixed(1) + ' MB. A Salesforce debug log is at most 20 MB — paste one log, not several.';
+  if (!/^\d\d:\d\d:\d\d\.\d+ \(\d+\)\|[A-Z_]+/m.test(s)) return 'This does not look like a Salesforce debug log: no line of the form 10:00:00.0 (1234567)|EVENT was found. Download the log from Setup, Debug Logs (or with Raw .log here) and open that file.';
+  return '';
+}
+
 // Release QA 2026-11-14: is this DebugLevel one the Toolkit created? Every
 // built-in and custom profile is named SFTK_… (see PROFILES / custom
 // profiles). Start Trace on a user who already had a trace flag used to
@@ -566,6 +576,8 @@ const ApexDebugger = (() => {
   let _selLogId    = null;  // log whose detail is open
   let _checked     = new Set(); // log Ids selected for bulk ops
   let _bodyCache   = {};    // logId → parsed result
+  let _exec        = null;  // the mounted Execution views of the log on screen (apex-log-exec.js), or null
+  let _localSeq    = 0;     // local logs opened this session (a file or pasted text) — ids local-1, local-2, …
   let _newIds      = new Set(); // Ids that arrived since last render
   // D1: peak governor-limit % per already-analysed log → badges its list row.
   const _logPeak   = {};        // logId → peak limit percent (0–100)
@@ -800,6 +812,8 @@ const ApexDebugger = (() => {
             title="Search every log body for this keyword">Search</button>
           <button id="adbgRefreshBtn" class="btn btn-secondary btn-sm adbg-btn-icon" data-adbg-icon="refresh"
             title="Refresh log list" aria-label="Refresh log list"></button>
+          <button id="adbgLocalBtn" class="btn btn-secondary btn-sm" data-adbg-icon="doc"
+            title="Analyse a debug log you already have — a .log file, or text you paste. It is read on this computer; the org is not asked for anything.">Open a log…</button>
           <button id="adbgCompareBtn" class="btn btn-secondary btn-sm" data-adbg-icon="compare" style="display:none"
             title="Compare the two checked logs side by side — before vs after your fix">Compare 2</button>
           <span class="adbg-bar-sep" aria-hidden="true"></span>
@@ -887,6 +901,7 @@ const ApexDebugger = (() => {
 
     // ── Log bar ──
     document.getElementById('adbgRefreshBtn').addEventListener('click', _loadLogs);
+    document.getElementById('adbgLocalBtn')?.addEventListener('click', _openLocalDialog);
     document.getElementById('adbgSelAll').addEventListener('change', e => {
       _checked.clear();
       if (e.target.checked) _logs.forEach(l => _checked.add(l.Id));
@@ -1778,6 +1793,60 @@ const ApexDebugger = (() => {
     _updateCount();
   }
 
+  // ── A local log: a .log file or pasted text ───────────────
+  // (owner 2026-11-30.) Read on this computer: nothing is asked of the org and nothing is written to it. It is
+  // parsed and shown like a log of the list; it is not ON the list, which holds the org's logs.
+  const LOCAL_MAX = 26 * 1024 * 1024;   // Salesforce cuts a log at 20 MB; a little above, for line endings
+  function _openLocalDialog() {
+    if (typeof showModal !== 'function') return;
+    showModal(`
+      <div class="modal-header">
+        <span class="modal-icon adbg-i adbg-i-lg" data-i="doc" aria-hidden="true"></span>
+        <h2>Open a debug log</h2>
+      </div>
+      <div class="modal-body adbg-local">
+        <p>A log you downloaded from Salesforce, or one a colleague sent. It is read on this computer: the org is not asked for anything, and nothing is uploaded.</p>
+        <label class="adbg-local-lbl" for="adbgLocalFile">A .log or .txt file</label>
+        <input type="file" id="adbgLocalFile" accept=".log,.txt,text/plain">
+        <label class="adbg-local-lbl" for="adbgLocalText">or paste the text of the log</label>
+        <textarea id="adbgLocalText" class="adbg-local-text" rows="7" spellcheck="false"
+          placeholder="64.0 APEX_CODE,FINEST;…&#10;10:00:00.0 (1234567)|EXECUTION_STARTED&#10;…"></textarea>
+        <div class="adbg-local-msg" id="adbgLocalMsg" role="status"></div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" id="modalCancel">Cancel</button>
+        <button class="btn btn-primary" id="adbgLocalGo">Analyse</button>
+      </div>
+    `);
+    const msg = t => { const m = document.getElementById('adbgLocalMsg'); if (m) m.textContent = t; };
+    document.getElementById('modalCancel')?.addEventListener('click', () => closeModal());
+    document.getElementById('adbgLocalGo')?.addEventListener('click', async () => {
+      const file = document.getElementById('adbgLocalFile')?.files?.[0];
+      let text = document.getElementById('adbgLocalText')?.value || '', name = 'Pasted log';
+      if (file) {
+        if (file.size > LOCAL_MAX) { msg('This file is ' + (file.size / 1048576).toFixed(1) + ' MB. A Salesforce debug log is at most 20 MB — choose the log file itself, not an archive of several.'); return; }
+        try { text = await file.text(); name = file.name; }
+        catch (e) { msg('The file could not be read: ' + (e && e.message || e) + '. Open it in a text editor and paste its text here.'); return; }
+      }
+      const why = sftkDbgLocalRefusal(text, LOCAL_MAX);
+      if (why) { msg(why); return; }
+      closeModal();
+      _openLocal(text, name);
+    });
+  }
+  function _openLocal(text, name) {
+    const id = 'local-' + (++_localSeq);
+    const parsed = _parseLog(text);
+    parsed.id   = id;
+    parsed.raw  = text;
+    parsed.meta = { Operation: name, LogLength: text.length, local: true };
+    _bodyCache[id] = parsed;
+    _openLogSeq++;            // a log of the list still loading must not paint over this one
+    _selLogId = id;
+    _renderLogList();
+    _renderDetail(parsed);
+  }
+
   // ── Open log → parse + render detail ─────────────────────
   async function _openLog(id) {
     // QA 2026-07-27: request token. Two quick clicks race their body fetches
@@ -2207,6 +2276,7 @@ const ApexDebugger = (() => {
             ${timeStr   ? `<span class="adbg-det-hdr-bar-meta">${timeStr}</span>` : ''}
             ${kb !== '—'? `<span class="adbg-det-hdr-bar-meta">${kb}</span>` : ''}
             ${dur       ? `<span class="adbg-det-hdr-bar-meta">${dur}</span>` : ''}
+            ${log.local ? '<span class="adbg-pill-local" title="Opened from this computer — it is not one of the org\'s logs, and the list on the left does not hold it">local file</span>' : ''}
             ${log.Status && log.Status !== 'Success'
                 ? `<span class="adbg-pill-fail">${_esc(log.Status)}</span>` : ''}
           </div>
@@ -2322,7 +2392,8 @@ const ApexDebugger = (() => {
               <strong>Recursion / Loop Detected</strong>
               <div class="adbg-loop-items">
                 ${p.recursions.map(r => `
-                  <div class="adbg-loop-item">
+                  <div class="adbg-loop-item adbg-loop-jump" role="button" tabindex="0" data-loop-type="${r.type}" data-loop-name="${_esc(r.name)}"
+                       title="Shows where it started again, in the call tree">
                     ${_ICON(r.type === 'flow' ? 'flow' : 'bolt')}
                     <strong>${_esc(r.name)}</strong>
                     — ran <strong>${r.count}×</strong>
@@ -2447,6 +2518,16 @@ const ApexDebugger = (() => {
           </div><!-- /adbg-analysis-body -->
         </details>
 
+        <!-- Execution — the call tree and the flame graph (apex-log-tree.js, apex-log-exec.js). Built when this
+             is opened for the first time, never before: a log that is only read pays nothing for it. -->
+        <details class="adbg-analysis adbg-exec" id="adbgExec">
+          <summary class="adbg-analysis-sum">
+            <span class="adbg-analysis-title"><span class="adbg-i" data-i="clock" aria-hidden="true"></span>Execution</span>
+            <span class="adbg-exec-hint">call tree and flame graph — what ran inside what, and for how long</span>
+          </summary>
+          <div class="adbg-exec-body" id="adbgExecBody"></div>
+        </details>
+
         <!-- Log content — fills the whole remaining right side. Collapsible
              via the title bar so the user can minimize it (and expand the
              analysis) when they want. -->
@@ -2504,6 +2585,39 @@ const ApexDebugger = (() => {
     document.getElementById('adbgCopyReportBtn')?.addEventListener('click', e => _copyReport(p, e.currentTarget));
     document.getElementById('adbgDlReportBtn')?.addEventListener('click', () => _downloadReport(p));
     document.getElementById('adbgNewTabBtn')?.addEventListener('click', e => _openLogInNewTab(p, e.currentTarget));
+
+    // ── Execution: the tree is built and the views mounted the first time the section opens ──
+    if (_exec) { try { _exec.destroy(); } catch (_) {} _exec = null; }
+    const execEl = document.getElementById('adbgExec');
+    const execOpen = () => {
+      const body = document.getElementById('adbgExecBody');
+      if (!body || _exec) return _exec;
+      if (!p.tree) {
+        p.tree = sftkLogTreeMeasure(sftkLogTreeBuild(p.raw || ''));
+        p.treeLoops = sftkLogTreeRecursion(p.tree);   // marks the units the Recursion / Loop detection lists
+      }
+      _exec = sftkExecMount(body, p.tree, { gotoLine: n => {
+        document.getElementById('adbgLogsec')?.classList.remove('adbg-logsec-collapsed');
+        _logViewGoto(n);
+      } });
+      return _exec;
+    };
+    execEl?.addEventListener('toggle', () => { if (execEl.open) execOpen(); });
+    // a line of the Recursion banner → where it started again, in the call tree
+    const loopJump = row => {
+      if (!execEl) return;
+      execEl.open = true;
+      const ex = execOpen();
+      if (!ex) return;
+      ex.showTab('tree');
+      const nd = sftkLogTreeFindLoop(p.tree, row.dataset.loopType, row.dataset.loopName);
+      if (nd) ex.showPath(sftkLogTreePathTo(nd));
+      execEl.scrollIntoView({ block: 'start' });
+    };
+    document.getElementById('adbgDetail')?.querySelectorAll('.adbg-loop-jump').forEach(row => {
+      row.addEventListener('click', () => loopJump(row));
+      row.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); loopJump(row); } });
+    });
 
     // If a cross-log search is active, pre-fill the in-log search box and run
     // it so the user can immediately step through the matches in this log.
@@ -3052,6 +3166,12 @@ const ApexDebugger = (() => {
     };
 
     const flowStack = []; // stack of currently-executing flow names
+    // 2026-11-30, read off live FINEST logs: FLOW_START_INTERVIEW_BEGIN / _END bracket only the START of an
+    // interview — what it saves runs after that END, and the whole batch (the cascade its save fires included) sits
+    // between FLOW_START_INTERVIEWS_BEGIN / _END. flowStack alone is therefore empty by the time a flow's own save
+    // fires it again, and the re-entry was never seen. The batches still open are the flows still running.
+    // (The execution tree — apex-log-tree.js — reads the same lines the same way.)
+    const flowBatches = []; // [{ names: Set }] open FLOW_START_INTERVIEWS batches, outermost first
     const dmlStack  = []; // stack of active DML contexts {op, type}
     let   inLimits  = false; // inside a LIMIT_USAGE_FOR_NS summary block
     // D2: the query shape currently between BEGIN/END (to attach its row count).
@@ -3085,6 +3205,7 @@ const ApexDebugger = (() => {
       // the truncation markers carry no '|' at all.
       if (sftkLogNestingReset(line)) {
         flowStack.length = 0;
+        flowBatches.length = 0;
         dmlStack.length  = 0;
         unitStack.length = 0;   // D3 durations: orphaned opens must not pair
         pendingSoql = null;     // a BEGIN whose END was truncated away
@@ -3218,7 +3339,11 @@ const ApexDebugger = (() => {
           // data: [lineNum]|FlowApiName|InterviewId|...
           const parts = data.split('|');
           const name  = parts[1] || 'Unknown Flow';
-          const depth = flowStack.filter(n => n === name).length;
+          // already running: an interview of it not yet started through, or a batch of it OUTSIDE the one this
+          // interview belongs to (the innermost batch is its own — 200 interviews of one batch are not a re-entry)
+          const depth = flowStack.filter(n => n === name).length +
+            flowBatches.slice(0, -1).filter(b => b.names.has(name)).length;
+          if (flowBatches.length) flowBatches[flowBatches.length - 1].names.add(name);
           if (!result.flows[name]) result.flows[name] = {
             count: 0, maxDepth: 0, faulted: false, recursed: false,
             recordTriggered: false, parents: [], triggeringObjects: []
@@ -3248,6 +3373,13 @@ const ApexDebugger = (() => {
           flowStack.push(name);
           break;
         }
+
+        case 'FLOW_START_INTERVIEWS_BEGIN':
+          flowBatches.push({ names: new Set() });
+          break;
+        case 'FLOW_START_INTERVIEWS_END':
+          flowBatches.pop();
+          break;
 
         case 'FLOW_START_INTERVIEW_END': {
           const name = data.split('|')[1] || '';
@@ -3682,7 +3814,11 @@ const ApexDebugger = (() => {
 
   // ── Download raw log ──────────────────────────────────────
   async function _downloadRaw(id) {
-    const res = await _bg({ type: 'SF_REST_GET_TEXT', path: `${TAPI}/sobjects/ApexLog/${id}/Body` });
+    const cached = _bodyCache[id];
+    // a local log has no copy in the org; and a log already read is saved as it was read
+    const res = (cached && typeof cached.raw === 'string' && (cached.meta && cached.meta.local))
+      ? { text: cached.raw }
+      : await _bg({ type: 'SF_REST_GET_TEXT', path: `${TAPI}/sobjects/ApexLog/${id}/Body` });
     if (res.error) { _showErrorModal('Download failed', res.error); return; }
     const blob = new Blob([res.text], { type: 'text/plain' });
     const url  = URL.createObjectURL(blob);
@@ -3802,7 +3938,7 @@ const ApexDebugger = (() => {
 
   // ── Export ────────────────────────────────────────────────
   // Test-only surface (harness/unit tests). Harmless in production — just refs.
-  const _test = { parseLog: _parseLog, matchesCat: _logMatchesCat, noiseMask: _logNoiseMask, renderDetail: _renderDetail,
+  const _test = { openLocal: _openLocal, exec: () => _exec, parseLog: _parseLog, matchesCat: _logMatchesCat, noiseMask: _logNoiseMask, renderDetail: _renderDetail,
     setLogs: (l) => { _logs = l; }, peak: _logPeak,
     // Release QA 2026-11-14: the trace / delete paths, for the regression tests.
     stopTrace: _stopTrace, deleteLogs: _deleteApexLogsVerified,

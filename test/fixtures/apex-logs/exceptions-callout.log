@@ -1,0 +1,48 @@
+62.0 APEX_CODE,FINEST;APEX_PROFILING,FINE;CALLOUT,INFO;DATA_ACCESS,INFO;DB,FINEST;NBA,INFO;SYSTEM,DEBUG;VALIDATION,INFO;VISUALFORCE,NONE;WAVE,INFO;WORKFLOW,FINER
+07:46:18.9 (9810610)|EXECUTION_STARTED
+07:46:18.9 (9816790)|CODE_UNIT_STARTED|[EXTERNAL]|execute_anonymous_apex
+07:46:18.9 (13423849)|METHOD_ENTRY|[9]||Svc.work()
+07:46:18.9 (13499840)|METHOD_ENTRY|[4]||Svc.step(Integer)
+07:46:18.9 (13836912)|SOQL_EXECUTE_BEGIN|[5]|Aggregations:0|SELECT Id FROM Account LIMIT 1
+07:46:18.9 (26690366)|SOQL_EXECUTE_END|[5]|Rows:1
+07:46:18.9 (26974578)|METHOD_EXIT|[4]||Svc.step(Integer)
+07:46:18.9 (27000818)|METHOD_ENTRY|[4]||Svc.step(Integer)
+07:46:18.9 (27327661)|SOQL_EXECUTE_BEGIN|[5]|Aggregations:0|SELECT Id FROM Account LIMIT 1
+07:46:18.9 (29888111)|SOQL_EXECUTE_END|[5]|Rows:1
+07:46:18.9 (30023232)|METHOD_EXIT|[4]||Svc.step(Integer)
+07:46:18.9 (30043882)|METHOD_ENTRY|[4]||Svc.step(Integer)
+07:46:18.9 (30244924)|SOQL_EXECUTE_BEGIN|[5]|Aggregations:0|SELECT Id FROM Account LIMIT 1
+07:46:18.9 (32316081)|SOQL_EXECUTE_END|[5]|Rows:1
+07:46:18.9 (32402271)|METHOD_EXIT|[4]||Svc.step(Integer)
+07:46:18.9 (32519092)|METHOD_ENTRY|[4]||Svc.step(Integer)
+07:46:18.9 (32654213)|SOQL_EXECUTE_BEGIN|[5]|Aggregations:0|SELECT Id FROM Account LIMIT 1
+07:46:18.9 (34425118)|SOQL_EXECUTE_END|[5]|Rows:1
+07:46:18.9 (34499868)|METHOD_EXIT|[4]||Svc.step(Integer)
+07:46:18.9 (34515348)|METHOD_EXIT|[9]||Svc.work()
+07:46:18.9 (34591059)|METHOD_ENTRY|[10]||Svc.boom()
+07:46:18.9 (34715290)|EXCEPTION_THROWN|[6]|System.MathException: Divide by 0
+07:46:18.9 (34987762)|USER_DEBUG|[6]|DEBUG|caught Divide by 0
+07:46:18.9 (34992932)|METHOD_EXIT|[10]||Svc.boom()
+07:46:18.9 (35181744)|CALLOUT_REQUEST|[12]|System.HttpRequest[Endpoint=https://example.invalid/x, Method=GET]
+07:46:18.9 (39010194)|EXCEPTION_THROWN|[12]|System.CalloutException: Unauthorized endpoint, please check Setup->Security->Remote site settings. endpoint = https://example.invalid/x
+07:46:18.9 (39164946)|USER_DEBUG|[12]|DEBUG|callout refused: Unauthorized endpoint, please check Setup->Security->Remote site settings. endpoint = https://example.invalid/x
+07:46:18.9 (39320377)|DML_BEGIN|[14]|Op:Insert|Type:Account|Rows:1
+07:46:18.9 (51014032)|CODE_UNIT_STARTED|[EXTERNAL]|Flow:Account
+07:46:18.9 (51034423)|CODE_UNIT_FINISHED|Flow:Account
+07:46:18.9 (56775869)|CODE_UNIT_STARTED|[EXTERNAL]|DuplicateDetector
+07:46:18.9 (93537925)|CODE_UNIT_FINISHED|DuplicateDetector
+07:46:18.9 (96169786)|DML_END|[14]
+07:46:18.9 (97225825)|EXCEPTION_THROWN|[14]|System.DmlException: Insert failed. First exception on row 0; first error: REQUIRED_FIELD_MISSING, Required fields are missing: [Name]: [Name]
+07:46:18.9 (98503505)|USER_DEBUG|[14]|DEBUG|insert refused
+07:46:18.9 (98552075)|EXCEPTION_THROWN|[15]|System.MathException: Divide by 0
+07:46:18.9 (98647346)|FATAL_ERROR|System.MathException: Divide by 0
+07:46:18.98 (98674746)|CUMULATIVE_LIMIT_USAGE
+07:46:18.98 (98674746)|LIMIT_USAGE_FOR_NS|(default)|
+  Number of SOQL queries: 4 out of 100
+  Number of query rows: 4 out of 50000
+  Number of DML statements: 1 out of 150
+  Number of DML rows: 1 out of 10000
+  Maximum CPU time: 0 out of 10000
+07:46:18.98 (98674746)|CUMULATIVE_LIMIT_USAGE_END
+07:46:18.9 (98821958)|CODE_UNIT_FINISHED|execute_anonymous_apex
+07:46:18.9 (98827018)|EXECUTION_FINISHED

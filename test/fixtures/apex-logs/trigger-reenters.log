@@ -1,0 +1,141 @@
+62.0 APEX_CODE,FINEST;APEX_PROFILING,FINE;CALLOUT,INFO;DATA_ACCESS,INFO;DB,FINEST;NBA,INFO;SYSTEM,DEBUG;VALIDATION,INFO;VISUALFORCE,NONE;WAVE,INFO;WORKFLOW,FINER
+07:29:57.10 (10508677)|EXECUTION_STARTED
+07:29:57.10 (10533367)|CODE_UNIT_STARTED|[EXTERNAL]|execute_anonymous_apex
+07:29:57.10 (11619461)|DML_BEGIN|[9]|Op:Insert|Type:Account|Rows:1
+07:29:57.10 (20435121)|CODE_UNIT_STARTED|[EXTERNAL]|Flow:Account
+07:29:57.10 (20454842)|CODE_UNIT_FINISHED|Flow:Account
+07:29:57.10 (25525809)|CODE_UNIT_STARTED|[EXTERNAL]|DuplicateDetector
+07:29:57.10 (62379318)|CODE_UNIT_FINISHED|DuplicateDetector
+07:29:57.10 (99626159)|CODE_UNIT_STARTED|[EXTERNAL]|Flow:Account
+07:29:57.10 (100019690)|CODE_UNIT_FINISHED|Flow:Account
+07:29:57.10 (100067951)|CODE_UNIT_STARTED|[EXTERNAL]|Flow:Account
+07:29:57.10 (100082161)|CODE_UNIT_FINISHED|Flow:Account
+07:29:57.10 (110011715)|DML_END|[9]
+07:29:57.10 (112947686)|METHOD_ENTRY|[10]||Helper.run(Id)
+07:29:57.10 (113242337)|METHOD_ENTRY|[4]||Helper.load(Id)
+07:29:57.10 (113833539)|SOQL_EXECUTE_BEGIN|[5]|Aggregations:0|SELECT Id, SFTK_Dbg_Count__c FROM Account WHERE Id = :tmpVar1
+07:29:57.10 (118448015)|SOQL_EXECUTE_END|[5]|Rows:1
+07:29:57.10 (118546895)|METHOD_EXIT|[4]||Helper.load(Id)
+07:29:57.10 (118641926)|METHOD_ENTRY|[4]||Helper.bump(List<Account>)
+07:29:57.10 (119194598)|DML_BEGIN|[6]|Op:Update|Type:Account|Rows:1
+07:29:57.10 (128704549)|CODE_UNIT_STARTED|[EXTERNAL]|Flow:Account
+07:29:57.10 (128724170)|CODE_UNIT_FINISHED|Flow:Account
+07:29:57.10 (128975350)|CODE_UNIT_STARTED|[EXTERNAL]|DuplicateDetector
+07:29:57.10 (129127591)|CODE_UNIT_FINISHED|DuplicateDetector
+07:29:57.10 (148056707)|CODE_UNIT_STARTED|[EXTERNAL]|01qh90000014iDB|SFTK_Dbg_Loop on Account trigger event AfterUpdate|__sfdc_trigger/SFTK_Dbg_Loop
+07:29:57.10 (149660653)|USER_DEBUG|[14]|DEBUG|SFTK_Dbg_Loop: counting up on 1 account(s) — this trigger will fire again
+07:29:57.10 (149703453)|DML_BEGIN|[15]|Op:Update|Type:Account|Rows:1
+07:29:57.10 (156024375)|CODE_UNIT_STARTED|[EXTERNAL]|DuplicateDetector
+07:29:57.10 (156144256)|CODE_UNIT_FINISHED|DuplicateDetector
+07:29:57.10 (170640926)|CODE_UNIT_STARTED|[EXTERNAL]|01qh90000014iDB|SFTK_Dbg_Loop on Account trigger event AfterUpdate|__sfdc_trigger/SFTK_Dbg_Loop
+07:29:57.10 (171930841)|USER_DEBUG|[14]|DEBUG|SFTK_Dbg_Loop: counting up on 1 account(s) — this trigger will fire again
+07:29:57.10 (171968751)|DML_BEGIN|[15]|Op:Update|Type:Account|Rows:1
+07:29:57.10 (178701145)|CODE_UNIT_STARTED|[EXTERNAL]|DuplicateDetector
+07:29:57.10 (178830185)|CODE_UNIT_FINISHED|DuplicateDetector
+07:29:57.10 (193026635)|CODE_UNIT_STARTED|[EXTERNAL]|01qh90000014iDB|SFTK_Dbg_Loop on Account trigger event AfterUpdate|__sfdc_trigger/SFTK_Dbg_Loop
+07:29:57.10 (194155159)|USER_DEBUG|[14]|DEBUG|SFTK_Dbg_Loop: counting up on 1 account(s) — this trigger will fire again
+07:29:57.10 (194188019)|DML_BEGIN|[15]|Op:Update|Type:Account|Rows:1
+07:29:57.10 (200705552)|CODE_UNIT_STARTED|[EXTERNAL]|DuplicateDetector
+07:29:57.10 (200836592)|CODE_UNIT_FINISHED|DuplicateDetector
+07:29:57.10 (214462510)|CODE_UNIT_STARTED|[EXTERNAL]|01qh90000014iDB|SFTK_Dbg_Loop on Account trigger event AfterUpdate|__sfdc_trigger/SFTK_Dbg_Loop
+07:29:57.10 (215577404)|USER_DEBUG|[14]|DEBUG|SFTK_Dbg_Loop: counting up on 1 account(s) — this trigger will fire again
+07:29:57.10 (215612814)|DML_BEGIN|[15]|Op:Update|Type:Account|Rows:1
+07:29:57.10 (221898216)|CODE_UNIT_STARTED|[EXTERNAL]|DuplicateDetector
+07:29:57.10 (222015686)|CODE_UNIT_FINISHED|DuplicateDetector
+07:29:57.10 (232723354)|CODE_UNIT_STARTED|[EXTERNAL]|01qh90000014iDB|SFTK_Dbg_Loop on Account trigger event AfterUpdate|__sfdc_trigger/SFTK_Dbg_Loop
+07:29:57.10 (233967158)|USER_DEBUG|[14]|DEBUG|SFTK_Dbg_Loop: counting up on 1 account(s) — this trigger will fire again
+07:29:57.10 (234000558)|DML_BEGIN|[15]|Op:Update|Type:Account|Rows:1
+07:29:57.10 (239324987)|CODE_UNIT_STARTED|[EXTERNAL]|DuplicateDetector
+07:29:57.10 (239473168)|CODE_UNIT_FINISHED|DuplicateDetector
+07:29:57.10 (250534066)|CODE_UNIT_STARTED|[EXTERNAL]|01qh90000014iDB|SFTK_Dbg_Loop on Account trigger event AfterUpdate|__sfdc_trigger/SFTK_Dbg_Loop
+07:29:57.251 (251491650)|CUMULATIVE_LIMIT_USAGE
+07:29:57.251 (251491650)|LIMIT_USAGE_FOR_NS|(default)|
+  Number of SOQL queries: 1 out of 100
+  Number of query rows: 1 out of 50000
+  Number of DML statements: 7 out of 150
+  Number of DML rows: 7 out of 10000
+  Maximum CPU time: 0 out of 10000
+07:29:57.251 (251491650)|CUMULATIVE_LIMIT_USAGE_END
+07:29:57.10 (251806891)|CODE_UNIT_FINISHED|SFTK_Dbg_Loop on Account trigger event AfterUpdate|__sfdc_trigger/SFTK_Dbg_Loop
+07:29:57.10 (253167486)|DML_END|[15]
+07:29:57.253 (253546977)|CUMULATIVE_LIMIT_USAGE
+07:29:57.253 (253546977)|LIMIT_USAGE_FOR_NS|(default)|
+  Number of SOQL queries: 1 out of 100
+  Number of query rows: 1 out of 50000
+  Number of DML statements: 7 out of 150
+  Number of DML rows: 7 out of 10000
+  Maximum CPU time: 0 out of 10000
+07:29:57.253 (253546977)|CUMULATIVE_LIMIT_USAGE_END
+07:29:57.10 (253703397)|CODE_UNIT_FINISHED|SFTK_Dbg_Loop on Account trigger event AfterUpdate|__sfdc_trigger/SFTK_Dbg_Loop
+07:29:57.10 (254617251)|DML_END|[15]
+07:29:57.254 (254915722)|CUMULATIVE_LIMIT_USAGE
+07:29:57.254 (254915722)|LIMIT_USAGE_FOR_NS|(default)|
+  Number of SOQL queries: 1 out of 100
+  Number of query rows: 1 out of 50000
+  Number of DML statements: 7 out of 150
+  Number of DML rows: 7 out of 10000
+  Maximum CPU time: 0 out of 10000
+07:29:57.254 (254915722)|CUMULATIVE_LIMIT_USAGE_END
+07:29:57.10 (255044552)|CODE_UNIT_FINISHED|SFTK_Dbg_Loop on Account trigger event AfterUpdate|__sfdc_trigger/SFTK_Dbg_Loop
+07:29:57.10 (255846895)|DML_END|[15]
+07:29:57.256 (256157186)|CUMULATIVE_LIMIT_USAGE
+07:29:57.256 (256157186)|LIMIT_USAGE_FOR_NS|(default)|
+  Number of SOQL queries: 1 out of 100
+  Number of query rows: 1 out of 50000
+  Number of DML statements: 7 out of 150
+  Number of DML rows: 7 out of 10000
+  Maximum CPU time: 0 out of 10000
+07:29:57.256 (256157186)|CUMULATIVE_LIMIT_USAGE_END
+07:29:57.10 (256295947)|CODE_UNIT_FINISHED|SFTK_Dbg_Loop on Account trigger event AfterUpdate|__sfdc_trigger/SFTK_Dbg_Loop
+07:29:57.10 (257076589)|DML_END|[15]
+07:29:57.257 (257353350)|CUMULATIVE_LIMIT_USAGE
+07:29:57.257 (257353350)|LIMIT_USAGE_FOR_NS|(default)|
+  Number of SOQL queries: 1 out of 100
+  Number of query rows: 1 out of 50000
+  Number of DML statements: 7 out of 150
+  Number of DML rows: 7 out of 10000
+  Maximum CPU time: 0 out of 10000
+07:29:57.257 (257353350)|CUMULATIVE_LIMIT_USAGE_END
+07:29:57.10 (257469821)|CODE_UNIT_FINISHED|SFTK_Dbg_Loop on Account trigger event AfterUpdate|__sfdc_trigger/SFTK_Dbg_Loop
+07:29:57.10 (258148533)|DML_END|[15]
+07:29:57.258 (258399234)|CUMULATIVE_LIMIT_USAGE
+07:29:57.258 (258399234)|LIMIT_USAGE_FOR_NS|(default)|
+  Number of SOQL queries: 1 out of 100
+  Number of query rows: 1 out of 50000
+  Number of DML statements: 7 out of 150
+  Number of DML rows: 7 out of 10000
+  Maximum CPU time: 0 out of 10000
+07:29:57.258 (258399234)|CUMULATIVE_LIMIT_USAGE_END
+07:29:57.10 (258501984)|CODE_UNIT_FINISHED|SFTK_Dbg_Loop on Account trigger event AfterUpdate|__sfdc_trigger/SFTK_Dbg_Loop
+07:29:57.10 (259668988)|CODE_UNIT_STARTED|[EXTERNAL]|Flow:Account
+07:29:57.10 (259808489)|CODE_UNIT_FINISHED|Flow:Account
+07:29:57.10 (259829119)|CODE_UNIT_STARTED|[EXTERNAL]|Flow:Account
+07:29:57.10 (259837399)|CODE_UNIT_FINISHED|Flow:Account
+07:29:57.10 (260509351)|DML_END|[6]
+07:29:57.10 (261321994)|SOQL_EXECUTE_BEGIN|[6]|Aggregations:0|SELECT COUNT() FROM Contact WHERE AccountId = :tmpVar1
+07:29:57.10 (267361125)|SOQL_EXECUTE_END|[6]|Rows:0
+07:29:57.10 (267648996)|SOQL_EXECUTE_BEGIN|[6]|Aggregations:0|SELECT COUNT() FROM Contact WHERE AccountId = :tmpVar1
+07:29:57.10 (269761554)|SOQL_EXECUTE_END|[6]|Rows:0
+07:29:57.10 (269969444)|SOQL_EXECUTE_BEGIN|[6]|Aggregations:0|SELECT COUNT() FROM Contact WHERE AccountId = :tmpVar1
+07:29:57.10 (271928091)|SOQL_EXECUTE_END|[6]|Rows:0
+07:29:57.10 (271968331)|METHOD_EXIT|[4]||Helper.bump(List<Account>)
+07:29:57.10 (271973222)|METHOD_EXIT|[10]||Helper.run(Id)
+07:29:57.10 (272035052)|USER_DEBUG|[11]|DEBUG|done
+07:29:57.10 (272085872)|DML_BEGIN|[12]|Op:Delete|Type:Account|Rows:1
+07:29:57.10 (276991039)|CODE_UNIT_STARTED|[EXTERNAL]|Flow:Account
+07:29:57.10 (277010459)|CODE_UNIT_FINISHED|Flow:Account
+07:29:57.10 (606029998)|DML_END|[12]
+07:29:57.10 (639798716)|CODE_UNIT_STARTED|[EXTERNAL]|DuplicateDetector
+07:29:57.10 (651854018)|CODE_UNIT_FINISHED|DuplicateDetector
+07:29:57.10 (651930739)|CODE_UNIT_STARTED|[EXTERNAL]|DuplicateDetector
+07:29:57.10 (660175117)|CODE_UNIT_FINISHED|DuplicateDetector
+07:29:57.661 (661528792)|CUMULATIVE_LIMIT_USAGE
+07:29:57.661 (661528792)|LIMIT_USAGE_FOR_NS|(default)|
+  Number of SOQL queries: 4 out of 100
+  Number of query rows: 4 out of 50000
+  Number of DML statements: 8 out of 150
+  Number of DML rows: 8 out of 10000
+  Maximum CPU time: 0 out of 10000
+07:29:57.661 (661528792)|CUMULATIVE_LIMIT_USAGE_END
+07:29:57.10 (661647053)|CODE_UNIT_FINISHED|execute_anonymous_apex
+07:29:57.10 (661654423)|EXECUTION_FINISHED
