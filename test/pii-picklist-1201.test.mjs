@@ -53,6 +53,6 @@ describe('the builder offers it', () => {
     for (const x of o) expect(x.title).toMatch(/\S.{30,} Example: \S/);
   });
   it('the note says what a restricted target list can do', () => {
-    expect(pii.sftkPiiPatternListV2().find(p => p.id === 'picklist-pick').caveat).toMatch(/restricted .* can refuse it/);
+    expect(pii.sftkPiiPatternListV2().find(p => p.id === 'picklist-pick').caveat).toMatch(/restricted, a run chooses only among the values the target accepts/);
   });
 });

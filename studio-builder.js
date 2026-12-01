@@ -2521,7 +2521,7 @@ function bldPiiTreatmentOptions(fieldType) {
   const by = {
     email:    ['email-person', 'email'],
     phone:    ['phone-keep', 'il-mobile', 'il-phone'],
-    string:   ['person-name', 'first-name', 'last-name', 'company', 'street', 'city', 'postal', 'phone-keep', 'email-person', 'il-id', 'us-ssn', 'credit-card', 'card-last4', 'iban', 'digits', 'scrub'],
+    string:   ['person-name', 'first-name', 'last-name', 'company', 'street', 'city', 'postal', 'postal-area', 'phone-keep', 'email-person', 'il-id', 'us-ssn', 'credit-card', 'card-last4', 'iban', 'digits', 'scrub'],
     textarea: ['scrub', 'street'],
     date:     ['date-shift'],
     datetime: ['date-shift'],
@@ -2758,7 +2758,7 @@ async function bldOpenPiiSuggestModal(opts) {
         // one row = tick · the field and why it is here · what it is written as; the examples under it. The object
         // is the section's header, not repeated per row (user 2026-11-10: the window "צריך להשתפר מבחינת ui")
         return `<div class="ds-pii-sug-row${existing ? ' ds-pii-sug-covered' : ''}" data-pii-obj="${esc(sec.obj)}">
-          <label class="ds-pii-sug-pick"><input type="checkbox" data-pii-key="${esc(key)}" data-pii-sure="${s.sure ? '1' : ''}" ${existing ? '' : (s.sure ? 'checked' : '')} title="${existing ? 'Already covered — tick to change its treatment' : 'Tick to apply the treatment on the right'}"></label>
+          <label class="ds-pii-sug-pick"><input type="checkbox" data-pii-key="${esc(key)}" data-pii-sure="${s.sure ? '1' : ''}" data-pii-free="${s.freeText ? '1' : ''}" ${existing ? '' : (s.sure ? 'checked' : '')} title="${existing ? 'Already covered — tick to change its treatment' : 'Tick to apply the treatment on the right'}"></label>
           <span class="ds-pii-sug-field" title="${esc(key)} · ${esc(ftype || '?')}"><strong>${esc(s.field)}</strong>
             <span class="ds-pii-sug-reason">${esc(s.reason)}${existing ? ` · <em>now: ${esc(bldPiiRuleWords(existing))}</em>` : ''}</span></span>
           <select class="ds-select ds-select-sm ds-pii-sug-treat" data-pii-treat="${esc(key)}" title="${esc((options.find(o => o.value === current) || {}).title || 'What this field is written as')}">
@@ -2782,7 +2782,7 @@ async function bldOpenPiiSuggestModal(opts) {
         </details>
       </div>
       ${anySamples ? '' : '<div class="ds-pii-sug-warn">⚠ No records could be read from the source org — the suggestions come from field types, names and labels only, and there are no examples.</div>'}
-      <div class="ds-pii-sug-bar"><span id="dsPiiSugCount" class="ds-pii-sug-barn"></span><span class="ds-dep-sp"></span><button class="ds-btn ds-btn-xs" id="dsPiiSugSure" title="Tick exactly the fields with a strong signal — the way the window opened">✓ Suggested</button><button class="ds-btn ds-btn-xs" id="dsPiiSugAll">All</button><button class="ds-btn ds-btn-xs" id="dsPiiSugNone">None</button></div>
+      <div class="ds-pii-sug-bar"><span id="dsPiiSugCount" class="ds-pii-sug-barn"></span><span class="ds-dep-sp"></span><button class="ds-btn ds-btn-xs" id="dsPiiSugSure" title="Tick exactly the fields with a strong signal — the way the window opened">✓ Suggested</button>${sections.some(sec => (sec.sugg || []).some(s => s.freeText)) ? '<button class="ds-btn ds-btn-xs" id="dsPiiSugStrict" title="A name or an address written in a sentence is found by no detector. This ticks every long text field and sets it to be written empty. To keep the text of one field, set it back to “Free text: replace what looks like PII”, or untick it.">Long text: write empty</button>' : ''}<button class="ds-btn ds-btn-xs" id="dsPiiSugAll">All</button><button class="ds-btn ds-btn-xs" id="dsPiiSugNone">None</button></div>
       ${secHtml || '<div class="ds-picker-empty">No objects in the tree.</div>'}
     </div>
     <div class="ds-modal-footer">
@@ -2803,6 +2803,19 @@ async function bldOpenPiiSuggestModal(opts) {
   document.querySelector('#dsModalBox .ds-pii-sug-body')?.addEventListener('change', e => { if (e.target?.matches?.('[data-pii-key]')) piiCount(); });
   eid('dsPiiSugAll')?.addEventListener('click', () => piiSet(piiBoxes(), true));
   eid('dsPiiSugNone')?.addEventListener('click', () => piiSet(piiBoxes(), false));
+  // 2026-12-01 — the strict choice for free text: every long text field ticked and written empty
+  eid('dsPiiSugStrict')?.addEventListener('click', () => {
+    let n = 0;
+    for (const cb of piiBoxes()) {
+      if (cb.dataset.piiFree !== '1') continue;
+      const sel = document.querySelector(`#dsModalBox [data-pii-treat="${CSS.escape(cb.dataset.piiKey)}"]`);
+      if (!sel || ![...sel.options].some(o => o.value === 'null')) continue;
+      cb.checked = true; n++;
+      if (sel.value !== 'null') { sel.value = 'null'; sel.dispatchEvent(new Event('change')); }
+    }
+    piiCount();
+    showToast(n ? `${n} long text field${n === 1 ? '' : 's'} set to be written empty — change a field back to keep its text, then Apply.` : 'No long text field in this list.', 'info', 5000);
+  });
   eid('dsPiiSugSure')?.addEventListener('click', () => piiSet(piiBoxes(), cb => cb.dataset.piiSure === '1' && !cb.closest('.ds-pii-sug-covered')));
   document.querySelectorAll('#dsModalBox [data-pii-objall], #dsModalBox [data-pii-objnone]').forEach(b => b.addEventListener('click', () => {
     const obj = b.dataset.piiObjall || b.dataset.piiObjnone;

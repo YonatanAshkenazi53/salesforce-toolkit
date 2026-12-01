@@ -205,7 +205,10 @@ function sftkPiiSuggest(objectApi, fields, complianceByField, samplesByField) {
     if (comp && compRx.test(String(comp))) {
       reasons.push('ComplianceGroup: ' + String(comp)); sure = true;
     }
-    if (f.type === 'textarea' && typeof f.length === 'number' && f.length >= 1000) {
+    // 2026-12-01: every long text field (over 255 characters), not only those of 1,000 and more — a name or an
+    // address written in prose is found by no detector, so each one is offered and marked for the strict choice
+    const freeText = f.type === 'textarea' && typeof f.length === 'number' && f.length > 255;
+    if (freeText) {
       reasons.push('free text — cannot be inspected, consider masking or null');
     }
     if (!reasons.length) continue;
@@ -222,10 +225,11 @@ function sftkPiiSuggest(objectApi, fields, complianceByField, samplesByField) {
       : (f.type === 'string' && (/(^|_)city(__c)?$/i.test(f.name) || /[a-z]City(__c)?$/.test(f.name))) ? 'city'   // a word of its own: BillingCity, City__c, Home_City__c — not Velocity__c
       : (f.type === 'string' && /(postal_?code|zip_?code|zip)(__c)?$/i.test(f.name)) ? 'postal'
       : ((f.type === 'date' || f.type === 'datetime') && /birth|dob/i.test(f.name + ' ' + (f.label || ''))) ? 'date-shift'
-      : (f.type === 'textarea' && typeof f.length === 'number' && f.length >= 1000) ? 'scrub'
+      : freeText ? 'scrub'
       : null;
     const pattern = fromValues || fromRole;
     out.push({ field: f.name, reason: reasons.join('; '), sure,
+      ...(freeText ? { freeText: true } : {}),
       ...(pattern ? { pattern } : {}),
       treatment: pattern ? { strategy: 'pattern', pattern } : { strategy: 'hash' } });
   }
@@ -300,6 +304,8 @@ function sftkPiiNameLists() {
       'Sophia', 'Daniel', 'Mia', 'Michael', 'Laura', 'Thomas', 'Julia',
       'Peter', 'Nina', 'Marco', 'Elena', 'Ahmed', 'Layla', 'Omar', 'Fatima',
       'Chen', 'Priya', 'Raj', 'Sofia', 'Diego', 'Ines', 'Lucas', 'Clara', 'Hugo'],
+    // m / f / u (either) for each first name, in the list's own order: a title blended beside the name agrees with it
+    firstG: 'ffffffuu' + 'uuuuuuum' + 'mmmmmmmm' + 'mmmmffff' + 'fmfmfmfm' + 'fmfmfmf' + 'mfmfmfmf' + 'ufmfmfmfm',
     last: ['Levi', 'Cohen', 'Mizrahi', 'Peretz', 'Biton', 'Avraham', 'Friedman',
       'Katz', 'Shapira', 'Barak', 'Golan', 'Sharon', 'Adler', 'Gross',
       'Weiss', 'Klein', 'Smith', 'Johnson', 'Brown', 'Garcia', 'Martinez',
@@ -462,6 +468,7 @@ function sftkPiiNameListsHe() {
     first: ['דנה', 'יעל', 'נועה', 'תמר', 'מאיה', 'שירה', 'עדי', 'ליאור', 'עומר', 'רוני', 'עמית', 'גל',
       'יובל', 'עדן', 'טל', 'נדב', 'איתי', 'איתן', 'גיא', 'עידו', 'אלון', 'רון', 'ארז', 'אורן',
       'אבי', 'יוסי', 'משה', 'דוד', 'שרה', 'רבקה', 'אסתר', 'מיכל', 'הדר', 'ניר', 'אורי', 'שני'],
+    firstG: 'ffffffuuuuuu' + 'uuummmmmmmmm' + 'mmmmffffummf',
     last: ['לוי', 'כהן', 'מזרחי', 'פרץ', 'ביטון', 'אברהם', 'פרידמן', 'כץ', 'שפירא', 'ברק', 'גולן',
       'שרון', 'אדלר', 'גרוס', 'וייס', 'קליין', 'חדד', 'אוחיון', 'דהן', 'אזולאי', 'גבאי', 'מלכה',
       'סבג', 'עמר', 'אלבז', 'בן דוד', 'יוסף', 'נחום', 'שלום', 'רוזן'],
@@ -495,7 +502,9 @@ function sftkPiiPersona(hex, hebrew) {
   // the Latin pair always exists: e-mails are ASCII even for a Hebrew name
   const firstLatin = pick(L.first, 0), lastLatin = pick(L.last, 8);
   const company = pick(L.company, 16);
-  return { first, last, firstLatin, lastLatin, company,
+  const gOf = (arr, g) => String(g || '')[Number(n % BigInt(arr.length))] || 'u';
+  const gender = hebrew ? gOf(H.first, H.firstG) : gOf(L.first, L.firstG);
+  return { first, last, firstLatin, lastLatin, company, gender,
     domain: company.toLowerCase().replace(/[^a-z0-9]+/g, '') + '.invalid' };
 }
 
@@ -643,11 +652,13 @@ function sftkPiiPatternListV2() {
     { id: 'street', label: 'Street address', sample: '42 Maple Ave',
       caveat: 'A fabricated street and number; keep city, state and postal code as they are — they identify an area, not a person.' },
     { id: 'city', label: 'City', sample: 'Austin → Lakewood',
-      caveat: 'Another city name from a fixed list. The same city always becomes the same one, so records that shared a city still share one. It is not matched to the state or the postal code.' },
+      caveat: 'Another city name from a fixed list. The same city always becomes the same one, so records that shared a city still share one. It is not matched to the state or the postal code — to keep an address in agreement, leave the city and the state as they are and use "Postal code, same area".' },
     { id: 'postal', label: 'Postal code, same shape', sample: '78767 → 40213 · SW1A 1AA → KD4R 7TC',
       caveat: 'Every digit becomes another digit and every letter another letter; spaces and dashes stay where they are, so the length and the format survive. The result is not checked against a real postal area.' },
+    { id: 'postal-area', label: 'Postal code, same area', sample: '78767 → 78742 · SW1A 1AA → SW1A 4KD',
+      caveat: 'The opening part, which names the area, stays: everything before the space or dash, or the first three characters. The rest changes. Use it when the city and the state are kept, so the three still agree. The result is not checked against a real postal code.' },
     { id: 'picklist-pick', label: 'Another value of the list', sample: 'Mr. → Dr.',
-      caveat: 'For a picklist such as Salutation: one of the field\'s own active values, never the original. The same value always becomes the same one, so records that shared a value still share one. A list with a single value has nothing to choose from — the field is then written empty. The value comes from the source org\'s list: a target whose list is restricted and shorter can refuse it.' },
+      caveat: 'For a picklist such as Salutation: one of the field\'s own active values. The same value always becomes the same one, and it is never the original — except a title beside a blended first name, which follows the new name (Mr. for a man\'s name, Ms. or Mrs. for a woman\'s) and can coincide. A list with a single value has nothing to choose from — the field is then written empty. Where the target\'s list is restricted, a run chooses only among the values the target accepts.' },
     { id: 'date-shift', label: 'Date moved 1–180 days', sample: '1984-03-21 → 1984-07-02',
       caveat: 'For birthdays and other personal dates: the age bracket survives, the exact day does not. Deterministic per value.' },
     { id: 'scrub', label: 'Free text: replace what looks like PII', sample: 'call 052-8461930 → call 053-2917403',
@@ -702,12 +713,37 @@ function sftkPiiPatternFormatV2(hex, patternId, fieldDesc, srcValue, persona, do
       return String.fromCharCode(base + ((ch.charCodeAt(0) - base + 1 + v) % 26));
     });
     if (!/[0-9A-Za-z]/.test(src)) out = digits(5, 0);
+  } else if (patternId === 'postal-area') {
+    // the opening part names the area and stays (everything before the first space or dash, else the first three
+    // characters); the rest changes — the code still agrees with a city and a state that are kept as they are
+    const src = String(srcValue == null ? '' : srcValue), d = digits(30, 0);
+    const sep = src.search(/[ -]/);
+    let keep = sep > 0 ? sep : 3, k = 0, seen = 0;
+    if (sep <= 0 && src.replace(/[^0-9A-Za-z]/g, '').length <= keep) keep = 0;   // nothing would be left to change
+    const turn = (ch, v) => {
+      if (ch >= '0' && ch <= '9') return String(v);
+      const base = ch <= 'Z' ? 65 : 97;
+      return String.fromCharCode(base + ((ch.charCodeAt(0) - base + 1 + v) % 26));
+    };
+    out = src.replace(/[0-9A-Za-z]/g, (ch, at) => ((sep > 0 ? at < keep : seen++ < keep) ? ch : turn(ch, Number(d[k++ % 30]))));
+    // every changed digit can land on itself — the code must never be the one it replaces
+    if (out === src) out = src.replace(/([0-9])([^0-9]*)$/, (m, dg, rest) => String((Number(dg) + 1) % 10) + rest);
+    if (!/[0-9A-Za-z]/.test(src)) out = digits(5, 0);
   } else if (patternId === 'picklist-pick') {
     // 2026-12-01 (owner, on Salutation offering only "write empty"): another ACTIVE value of the field's own list
     const src = String(srcValue == null ? '' : srcValue);
-    const others = ((fieldDesc && fieldDesc.picklistValues) || [])
-      .filter(v => v && v.active !== false && v.value != null && v.value !== '').map(v => String(v.value)).filter(v => v !== src);
+    const vals = ((fieldDesc && fieldDesc.picklistValues) || [])
+      .filter(v => v && v.active !== false && v.value != null && v.value !== '').map(v => String(v.value));
+    const others = vals.filter(v => v !== src);
     out = others.length ? pick(others, 0) : null;
+    // a list of titles beside a blended first name: the title follows the NEW name (the persona), so a man's name
+    // is not written with "Mrs." — it can then coincide with the original, which names nobody
+    const title = v => (/^(mr|mister|sir|מר)\.?$/i.test(v.trim()) ? 'm' : /^(ms|mrs|miss|madam|mme|גב׳|גב'|גברת)\.?$/i.test(v.trim()) ? 'f' : '');
+    const g = persona && persona.gender;
+    if (g && vals.some(v => title(v))) {
+      const fit = g === 'u' ? others.filter(v => !title(v)) : vals.filter(v => title(v) === g);
+      if (fit.length) out = pick(fit, 0);
+    }
   } else if (patternId === 'date-shift') {
     out = sftkPiiDateShift(srcValue, hex);
   } else if (patternId === 'person-name' || patternId === 'first-name' || patternId === 'last-name') {
@@ -718,7 +754,13 @@ function sftkPiiPatternFormatV2(hex, patternId, fieldDesc, srcValue, persona, do
     if (String(out).trim().toLowerCase() === String(srcValue == null ? '' : srcValue).trim().toLowerCase()) {
       const L = hebrew ? sftkPiiNameListsHe() : sftkPiiNameLists();
       const next = (arr, cur) => arr[(Math.max(0, arr.indexOf(cur)) + 1) % arr.length];
-      out = patternId === 'first-name' ? next(L.first, p.first) : patternId === 'last-name' ? next(L.last, p.last) : `${next(L.first, p.first)} ${p.last}`;
+      // the next FIRST name of the same kind (m / f / either), so a title blended beside it still agrees
+      const nextFirst = cur => {
+        const i = Math.max(0, L.first.indexOf(cur)), g = String(L.firstG || '');
+        for (let k = 1; k < L.first.length; k++) { const j = (i + k) % L.first.length; if (!g || g[j] === g[i]) return L.first[j]; }
+        return next(L.first, cur);
+      };
+      out = patternId === 'first-name' ? nextFirst(p.first) : patternId === 'last-name' ? next(L.last, p.last) : `${nextFirst(p.first)} ${p.last}`;
     }
   } else {
     return sftkPiiPatternFormat(hex, patternId, fieldDesc, srcValue);
@@ -748,6 +790,36 @@ async function sftkPiiScrubText(text, salt, fieldDesc) {
   const max = (fieldDesc && typeof fieldDesc.length === 'number' && fieldDesc.length > 0) ? fieldDesc.length : null;
   if (max !== null && out.length > max) out = out.slice(0, max);
   return { text: out, replaced };
+}
+
+// PURE — the lines of the blending report of one object: one per covered
+// field, in plain words. `total` is the number of records read.
+function sftkPiiReportLines(byField, total) {
+  const n = x => Number(x || 0).toLocaleString('en-US');
+  return Object.keys(byField || {}).sort().map(fn => {
+    const b = byField[fn] || {};
+    const parts = [b.blended ? `${n(b.blended)} blended` : '', b.emptied ? `${n(b.emptied)} written empty` : '', b.fixed ? `${n(b.fixed)} set to the fixed value` : '',
+      b.blank ? `${n(b.blank)} empty in the source` : '', b.unchanged ? `${n(b.unchanged)} left as written (nothing found in the text)` : ''].filter(Boolean);
+    return `${fn}: ${parts.join(', ') || 'no record'}${total ? ` of ${n(total)}` : ''}`;
+  });
+}
+
+// The describe a covered field is blended against, fitted to the TARGET field
+// it lands in: the shorter of the two lengths, and — where the target's
+// picklist is restricted — only the values the target accepts. Blending
+// against the source's describe alone wrote values the target refused (a
+// title its list does not hold, a value one character too long). Returns the
+// source describe itself when nothing has to change.
+function sftkPiiDescForTarget(srcDesc, tgtDesc) {
+  if (!srcDesc || !tgtDesc) return srcDesc;
+  let out = srcDesc;
+  const sl = Number(srcDesc.length) || 0, tl = Number(tgtDesc.length) || 0;
+  if (sl > 0 && tl > 0 && tl < sl) out = Object.assign({}, out, { length: tl });
+  if (tgtDesc.restrictedPicklist && Array.isArray(srcDesc.picklistValues) && Array.isArray(tgtDesc.picklistValues)) {
+    const ok = new Set(tgtDesc.picklistValues.filter(v => v && v.active !== false).map(v => String(v.value)));
+    out = Object.assign({}, out, { picklistValues: srcDesc.picklistValues.filter(v => v && ok.has(String(v.value))) });
+  }
+  return out;
 }
 
 // After a write: do the values in the target still look like PII? Counts
@@ -801,6 +873,8 @@ if (typeof globalThis !== 'undefined') {
   globalThis.sftkPiiFindSpans       = sftkPiiFindSpans;
   globalThis.sftkPiiScrubText       = sftkPiiScrubText;
   globalThis.sftkPiiAudit           = sftkPiiAudit;
+  globalThis.sftkPiiDescForTarget   = sftkPiiDescForTarget;
+  globalThis.sftkPiiReportLines     = sftkPiiReportLines;
   globalThis.sftkPiiIbanValid       = sftkPiiIbanValid;
   globalThis.sftkPiiPhoneKeepShape  = sftkPiiPhoneKeepShape;
   globalThis.sftkPiiDateShift       = sftkPiiDateShift;

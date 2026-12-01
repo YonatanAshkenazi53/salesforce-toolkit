@@ -3323,7 +3323,7 @@ async function runReconcile(profile, objType, buckets, opts) {
   };
   const takePii = (obj, sum, isRoot) => {
     if (!sum || (!sum.masked && !sum.piiAudit)) return;
-    const pii = { ...(sum.masked ? { masked: sum.masked } : {}), ...(sum.piiAudit ? { piiAudit: sum.piiAudit } : {}) };
+    const pii = { ...(sum.masked ? { masked: sum.masked } : {}), ...(sum.maskedByField ? { maskedByField: sum.maskedByField, maskedOf: sum.maskedOf } : {}), ...(sum.piiAudit ? { piiAudit: sum.piiAudit } : {}) };
     if (isRoot) rootPii = pii; else childPii[obj] = pii;
   };
 

@@ -88,9 +88,9 @@ const { sftkDryRunAgainst, sftkPiiPolicyCovers, sftkPiiRuleFor, sftkPiiDryPlan,
         sftkPiiDryPlanLine, sftkPiiMaskSampleRows } =
   extractFunctions('studio-transfer.js',
     ['sftkDryRunAgainst', 'sftkPiiPolicyCovers', 'sftkPiiRuleFor', 'sftkPiiDryPlan',
-     'sftkPiiDryPlanLine', 'sftkPiiMaskSampleRows', 'sftkChildCountWhere'],
+     'sftkPiiDryPlanLine', 'sftkPiiMaskSampleRows', 'sftkChildCountWhere', 'sftkPiiFitPlanToTarget'],
     { 'studio-core.js': ['soqlStrLit'],
-      'sftk-pii.js': ['sftkPiiHashHex', 'sftkPiiMaskable', 'sftkPiiFormat', 'sftkPiiMaskValue'] });
+      'sftk-pii.js': ['sftkPiiHashHex', 'sftkPiiMaskable', 'sftkPiiFormat', 'sftkPiiMaskValue', 'sftkPiiDescForTarget'] });
 
 const SRC = { orgUrl: 'https://acme.my.salesforce.com', sid: 'SID_SRC' };
 const TGT = { orgUrl: 'https://acme--seed.sandbox.my.salesforce.com', sid: 'SID_TGT' };
@@ -221,15 +221,16 @@ describe('masked-not-raw value checks', () => {
     expect(r.issues).toBe(0);
   });
 
-  it('hashed, the value formats to the SOURCE length (255) and exceeds the target — STRING_TOO_LONG, with masked-aware advice', async () => {
+  // 2026-12-01: the plan is fitted to the TARGET field (sftkPiiDescForTarget), as the run now fits it — the code
+  // is made to the target's 10 characters, so the STRING_TOO_LONG this test used to pin no longer happens
+  it('hashed, the value is made to the TARGET length (10), not the source length (255) — nothing is too long', async () => {
     const lines = [];
     makeSendBg(lengthOpts());
     const r = await sftkDryRunAgainst({ objectType: 'Account' }, SRC, TGT,
       (i, m) => lines.push(m), null,
       { 'Account.Nickname__c': { strategy: 'hash' } }, SALT, null);
-    expect(r.issues).toBe(1);
-    const msg = lines.find(m => /STRING_TOO_LONG/.test(m));
-    expect(msg).toMatch(/These are the MASKED values the PII policy writes/);
+    expect(r.issues).toBe(0);
+    expect(lines.find(m => /STRING_TOO_LONG/.test(m))).toBeUndefined();
   });
 });
 

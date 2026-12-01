@@ -669,7 +669,7 @@ function renderHistory() {
                 // 🎭 the PII policy's work on this run, and whether the audit found anything readable
                 if (s.masked) {
                   const n = (s.masked.hashed || 0) + (s.masked.nulled || 0) + (s.masked.fixed || 0);
-                  parts.push(`<span class="ds-rec-tag" title="Values the PII policy fabricated or masked at write time — never the real value (${s.masked.hashed || 0} fabricated or pseudonymized, ${s.masked.nulled || 0} written empty, ${s.masked.fixed || 0} fixed).">🎭 ${n.toLocaleString('en-US')} treated</span>`);
+                  parts.push(`<span class="ds-rec-tag" title="Values the PII policy fabricated or masked at write time — never the real value (${s.masked.hashed || 0} fabricated or pseudonymized, ${s.masked.nulled || 0} written empty, ${s.masked.fixed || 0} fixed).${s.maskedByField && typeof sftkPiiReportLines === 'function' ? esc('\nPer field, of the records read:\n' + sftkPiiReportLines(s.maskedByField, s.maskedOf).join('\n')) : ''}">🎭 ${n.toLocaleString('en-US')} treated</span>`);
                 }
                 if (s.piiAudit) {
                   const hits = Object.values(s.piiAudit.hits || {}).reduce((t, h) => t + (h.n || 0), 0);

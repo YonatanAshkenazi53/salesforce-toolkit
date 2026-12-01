@@ -1079,6 +1079,36 @@ function sftkPiiDryPlan(policy, objectApi, srcFields) {
     : null;
 }
 
+// PURE — the plan of one object fitted to its TARGET fields, as the run fits it (background.js: the describe of each
+// covered field becomes sftkPiiDescForTarget of it), and what the target would refuse of the blended values:
+// a UNIQUE target field under a rule that repeats a value. Mutates plan.fields[..].desc; returns
+// [{ level: 'err' | 'warn', text }] — each line says what to do about it.
+function sftkPiiFitPlanToTarget(plan, fieldMappings, tgtFields) {
+  const notes = [];
+  if (!plan || !plan.fields) return notes;
+  const byName = new Map((tgtFields || []).filter(f => f && f.name).map(f => [f.name, f]));
+  const SHORT = { 'first-name': 'first names', 'last-name': 'last names', 'person-name': 'names', company: 'company names', street: 'streets', city: 'cities', 'picklist-pick': 'the values of the list' };
+  for (const fn of Object.keys(plan.fields)) {
+    const pf = plan.fields[fn];
+    const mapped = fieldMappings ? fieldMappings[fn] : undefined;
+    if (mapped === null) continue;                         // not written at all
+    const td = byName.get(mapped || fn);
+    if (!td) continue;
+    const rule = pf.rule || {};
+    pf.desc = sftkPiiDescForTarget(pf.desc, td);
+    if (rule.strategy === 'pattern' && rule.pattern === 'picklist-pick' && td.restrictedPicklist && (pf.desc.picklistValues || []).filter(v => v && v.active !== false).length < 2) {
+      notes.push({ level: 'warn', text: `${td.name}: the target's list is restricted and holds fewer than two of the source's values, so data blending has no other value to choose — the field is written empty. Add the values to the target's list, or give the field a fixed value.` });
+    }
+    if (!td.unique) continue;
+    if (rule.strategy === 'fixed') {
+      notes.push({ level: 'err', text: `${td.name}: the target field is unique and data blending writes the same fixed value on every record — from the second record on the run fails with DUPLICATE_VALUE. Give the field the pseudonym treatment ("a code made from the value") instead: it differs per value.` });
+    } else if (rule.strategy === 'pattern' && SHORT[rule.pattern]) {
+      notes.push({ level: 'warn', text: `${td.name}: the target field is unique and its blended value comes from a short list (${SHORT[rule.pattern]}), so two records can get the same one and the second is refused with DUPLICATE_VALUE. Give the field the pseudonym treatment ("a code made from the value") instead: it differs per value.` });
+    }
+  }
+  return notes;
+}
+
 // PURE — the per-object disclosure line ("masked", never the banned
 // stronger claim — deterministic hashing is pseudonymization). "fixed" only
 // appears when a fixed rule is present, so the common two-count line reads
@@ -1298,6 +1328,13 @@ async function sftkDryRunAgainst(profileTree, srcSess, tgtSess, log, ownerMappin
         logRow('⚠️', `${obj}: PII masking is configured here but the source describe failed (${srcDescPii.error}) — masked values could NOT be validated on this object.`, 'ds-prog-warn');
       } else {
         piiPlan = sftkPiiDryPlan(piiPolicy, obj, srcDescPii.fields);
+        // 2026-12-01 — the plan is fitted to the target as the run fits it, and a unique target field is checked
+        if (piiPlan && !tgtDesc.error) {
+          for (const nt of sftkPiiFitPlanToTarget(piiPlan, node.fieldMappings, tgtDesc.fields)) {
+            if (nt.level === 'err') { issues++; logRow('❌', `${obj}.${nt.text}`, 'ds-prog-err'); }
+            else logRow('⚠️', `${obj}.${nt.text}`, 'ds-prog-warn');
+          }
+        }
         if (piiPlan && piiPlan.total > 0) logRow('🎭', sftkPiiDryPlanLine(obj, piiPlan));
         // Mirror the engine's compound-Name diagnostic: a rule on a field
         // the payload never sends must not read as coverage.
