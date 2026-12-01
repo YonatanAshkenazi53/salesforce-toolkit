@@ -188,6 +188,11 @@ describe('a Bulk result row is found again when Salesforce echoes a number in ex
     expect(K.sftkBulkKeyNorm('1.5E-3')).toBe(K.sftkBulkKeyNorm('0.0015'));
     expect(K.sftkBulkKeyNorm('E9')).toBe('E9');
   });
+  // the same live run: 20 of 2,000 pseudonym numbers happened to carry a valid Israeli ID check digit and the audit
+  // called them findings in a field "the policy does not cover" — a pseudonym is the policy's own value, as a pattern is
+  it('the audit after the write counts a pseudonym field as the policy\'s own, like a pattern field', () => {
+    expect(readFileSync(new URL('../background.js', import.meta.url), 'utf8')).toContain("(piiRules[fn].rule.strategy === 'pattern' || piiRules[fn].rule.strategy === 'hash')).map(fn => (node.fieldMappings");
+  });
   it('every uploaded row gets its own answer', () => {
     const up = [{ Name: 'A', Amount__c: '5532472888' }, { Name: 'B', Amount__c: '75000' }];
     const out = K.sftkCorrelateBulkResults(up, ['Name', 'Amount__c'], [{ sf__Id: 'a001', Name: 'A', Amount__c: '5.532472888E9' }, { sf__Id: 'a002', Name: 'B', Amount__c: '75000.0' }], []);

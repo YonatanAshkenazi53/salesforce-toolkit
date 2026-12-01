@@ -3148,7 +3148,7 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
               for (const rec of ((q && q.records) || [])) for (const c of cols) (byField[c] = byField[c] || []).push(rec[c]);
             }
             // fields the policy fabricates or scrubs look like what they are (a phone in the same shape) — expected, reported apart
-            const fabricated = Object.keys(piiRules).filter(fn => piiRules[fn].rule && piiRules[fn].rule.strategy === 'pattern').map(fn => (node.fieldMappings && node.fieldMappings[fn]) || fn);
+            const fabricated = Object.keys(piiRules).filter(fn => piiRules[fn].rule && (piiRules[fn].rule.strategy === 'pattern' || piiRules[fn].rule.strategy === 'hash')).map(fn => (node.fieldMappings && node.fieldMappings[fn]) || fn);
             const audit = sftkPiiAudit(byField, fabricated);
             summary[objType] = summary[objType] || {};
             const line = o => Object.entries(o).map(([k, h]) => `${h.n} × ${k} in ${h.fields.join(', ')}`);
