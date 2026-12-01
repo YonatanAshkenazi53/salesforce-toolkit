@@ -191,7 +191,13 @@ describe('the Record Type row and the columns the org refuses', () => {
     expect(VE).toContain('<tbody>${rtRow()}${ownerRow()}${fields.map(row).join(\'\')');
     expect(VE).toContain('data-ve-row="RecordTypeId"');
     expect(VE).toContain("for (const id of ids) { if (v) sftkValOvSet(node, p.targetOrg, id, 'RecordTypeId', v); else sftkValOvClear(node, p.targetOrg, id, 'RecordTypeId'); }");
-    expect(VE).toContain("the same type in ${tgtL}: ${same.name}");
+    // 2026-12-01 (owner: "should show this on default"): the box reads the type by its own name, as a pick does,
+    // and the matched type is not listed a second time under it
+    expect(VE).toContain("srcDev ? (same ? `${same.name} (${same.developerName})` : ");
+    expect(VE).toContain("tgtRts.filter(r => !(same && !many && r.recordTypeId === same.recordTypeId && cur !== r.recordTypeId))");
+    // …and the final owner's name stands IN the owner box (owner: "auto selected in the target field and not show it under")
+    expect(VE).toContain("value=\"${esc(curName || (cur !== '__mixed__' ? fin : ''))}\"");
+    expect(VE).toContain("const ownWillHtml = (fin, dfl) => `<span class=\"ds-ve-own-will\">${esc(dfl)}</span>`;");
     expect(VE).toContain("has no record type named ${srcDev} — written with its default type");
   });
   it('the engine writes a picked RecordTypeId as-is: the insert path copies every typed value, the update path applies them after the name remap', () => {

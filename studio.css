@@ -7086,6 +7086,8 @@ a.ds-dep-open:hover { text-decoration: underline; }
 
 /* the record window: the final owner as a name, and a parent that comes along (2026-11-27) */
 .ds-ve-own-final { display: block; font-size: 13px; margin-bottom: 2px; }
+/* the default owner, standing in the box: reads as a value, set apart from the user's own pick */
+.ds-ve-own-in.ds-ve-own-dfl { font-weight: 600; }
 .ds-ve-land-ok { color: var(--c-ok-fg, #15803d); }
 :root.ds-dark .ds-ve-land-ok { color: #4ade80; }
 

@@ -272,11 +272,14 @@ async function sftkOpenValueEditor(p, obj, node, srcIds, tgtId, label, mode, onS
     const srcDev = srcRt ? srcRt.DeveloperName : '';
     const same = srcDev ? tgtRts.find(r => r.developerName === srcDev) : null;
     const dflText = many ? 'each record’s own type, by API name'
-      : srcDev ? (same ? `the same type in ${tgtL}: ${same.name}` : `⚠ ${tgtL} has no record type named ${srcDev} — written with its default type`)
+      : srcDev ? (same ? `${same.name} (${same.developerName})` : `⚠ ${tgtL} has no record type named ${srcDev} — written with its default type`)
       : `${tgtL}’s default type`;
-    const opts = tgtRts.map(r => `<option value="${esc(r.recordTypeId)}" ${cur === r.recordTypeId ? 'selected' : ''}>${esc(r.name)} (${esc(r.developerName)})${r.master ? ' — Master' : ''}</option>`).join('');
+    // 2026-12-01 (owner, on the box reading "the same type in <org>: SFTK Live A": "should show this on default" —
+    // the type by its own name, as a pick reads). The matched type is the default line itself, so it is not listed
+    // a second time unless it is the user's own pick.
+    const opts = tgtRts.filter(r => !(same && !many && r.recordTypeId === same.recordTypeId && cur !== r.recordTypeId)).map(r => `<option value="${esc(r.recordTypeId)}" ${cur === r.recordTypeId ? 'selected' : ''}>${esc(r.name)} (${esc(r.developerName)})${r.master ? ' — Master' : ''}</option>`).join('');
     return `<tr class="ds-ve-row ds-ve-rt${cur && cur !== '__mixed__' ? ' ds-ve-row-on' : ''}" data-ve-row="RecordTypeId" data-ve-search="record type recordtypeid"><th scope="row">Record Type<div class="ds-dep-muted">RecordTypeId · the type of the same API name, unless you pick one</div></th>${many ? '' : `<td class="ds-ve-src">${val(srcRt ? `${srcRt.Name} (${srcRt.DeveloperName})` : (srcRec && !srcRec.RecordTypeId ? 'Master' : null))}</td>`}${many || !tgtId ? '' : `<td class="ds-ve-tgt">${val(tgtRec && tgtRec.RecordType ? `${tgtRec.RecordType.Name} (${tgtRec.RecordType.DeveloperName})` : null)}</td>`}<td class="ds-ve-cell"><div class="ds-ve-edit">
-        <select class="ds-select ds-select-sm ds-ve-rt-sel" data-ve-rt="1" aria-label="The record type this record is written with in ${esc(tgtL)}">${cur === '__mixed__' ? '<option value="__mixed__" selected>different picks per record</option>' : ''}<option value=""${cur ? '' : ' selected'}>${esc(dflText)}</option>${opts}</select>
+        <select class="ds-select ds-select-sm ds-ve-rt-sel" data-ve-rt="1" aria-label="The record type this record is written with in ${esc(tgtL)}">${cur === '__mixed__' ? '<option value="__mixed__" selected>different picks per record</option>' : ''}<option value=""${cur ? '' : ' selected'}${same && !many ? ` title="The type of ${esc(tgtL)} with the same API name as the source record's — nothing is saved for it"` : ''}>${esc(dflText)}</option>${opts}</select>
         <button class="ds-btn ds-btn-xs ds-ve-clear" data-ve-rt-clear="1" title="Back to the type of the same API name"${cur ? '' : ' style="visibility:hidden"'}>✕</button>
       </div></td></tr>`;
   };
@@ -313,7 +316,9 @@ async function sftkOpenValueEditor(p, obj, node, srcIds, tgtId, label, mode, onS
       if (!host.isConnected) return;
     }
   }
-  const ownWillHtml = (fin, dfl) => `<span class="ds-ve-own-will">${fin ? `<b class="ds-ve-own-final">👤 ${esc(fin)}</b>` : ''}${esc(dfl)}</span>`;
+  // 2026-12-01 (owner: "i want the user to be auto selected in the target field and not show it under"): the final
+  // owner's name is the value of the box itself (ds-ve-own-dfl — a default, not a pick); under it only the sentence.
+  const ownWillHtml = (fin, dfl) => `<span class="ds-ve-own-will">${esc(dfl)}</span>`;
   const ownerRow = () => {
     if (!hasOwner) return '';
     const picks = ids.map(id => ovOf(id).OwnerId);
@@ -331,7 +336,7 @@ async function sftkOpenValueEditor(p, obj, node, srcIds, tgtId, label, mode, onS
     const curName = cur && cur !== '__mixed__' ? nameOf(cur) : '';
     return `<tr class="ds-ve-row ds-ve-owner${cur && cur !== '__mixed__' ? ' ds-ve-row-on' : ''}" data-ve-row="OwnerId" data-ve-search="owner ownerid user queue"><th scope="row">Owner<div class="ds-dep-muted">OwnerId · a user${ownerCanQueue ? ' or a queue' : ''} in ${esc(tgtL)}</div></th>${many ? '' : `<td class="ds-ve-src">${src ? val(ownerText(src)) : val(null)}</td>`}${many || !tgtId ? '' : `<td class="ds-ve-tgt">${tgtOwn ? val(ownerText(tgtOwn)) : val(null)}</td>`}<td class="ds-ve-cell">
       <div class="ds-ve-lkp ds-ve-own" data-ve-own="1" data-ve-own-dfl="${esc(dfl)}" data-ve-own-final="${esc(fin)}">
-        <input type="search" class="ds-input ds-input-sm ds-ve-own-in${curName ? ' ds-ve-lkp-in-on' : ''}" value="${esc(curName)}" placeholder="🔍 pick a user${ownerCanQueue ? ' or a queue' : ''} in ${esc(tgtL)}…" aria-label="Pick the owner this record is written with in ${esc(tgtL)}"><div class="ds-lkpo-results ds-ve-own-res" style="display:none"></div>
+        <input type="search" class="ds-input ds-input-sm ds-ve-own-in${curName ? ' ds-ve-lkp-in-on' : (cur !== '__mixed__' && fin ? ' ds-ve-own-dfl' : '')}" value="${esc(curName || (cur !== '__mixed__' ? fin : ''))}" placeholder="🔍 pick a user${ownerCanQueue ? ' or a queue' : ''} in ${esc(tgtL)}…" aria-label="Pick the owner this record is written with in ${esc(tgtL)}"><div class="ds-lkpo-results ds-ve-own-res" style="display:none"></div>
         <div class="ds-ve-lkp-cur">${cur === '__mixed__' ? '<span class="ds-dep-muted">different picks per record</span>' : cur ? `<span class="ds-ve-lkp-pick">✓ owner: <b>${esc(curName)}</b> <span class="ds-dep-muted">${esc(cur)}</span></span> <button class="ds-btn ds-btn-xs" data-ve-own-clear="1" title="Forget this pick — the owner is matched by name again">✕ back to matching</button>` : ownWillHtml(fin, dfl)}</div>
       </div></td></tr>`;
   };
@@ -472,7 +477,8 @@ async function sftkOpenValueEditor(p, obj, node, srcIds, tgtId, label, mode, onS
       box.querySelector('.ds-ve-lkp-cur').innerHTML = id
         ? `<span class="ds-ve-lkp-pick">✓ owner: <b>${esc(name)}</b> <span class="ds-dep-muted">${esc(id)}</span></span> <button class="ds-btn ds-btn-xs" data-ve-own-clear="1" title="Forget this pick — the owner is matched by name again">✕ back to matching</button>`
         : ownWillHtml(box.dataset.veOwnFinal || '', box.dataset.veOwnDfl || '');
-      inp.value = id ? name : ''; inp.classList.toggle('ds-ve-lkp-in-on', !!id);
+      inp.value = id ? name : (box.dataset.veOwnFinal || ''); inp.classList.toggle('ds-ve-lkp-in-on', !!id);
+      inp.classList.toggle('ds-ve-own-dfl', !id && !!box.dataset.veOwnFinal);
       if (tr) tr.classList.toggle('ds-ve-row-on', !!id);
       box.querySelector('[data-ve-own-clear]')?.addEventListener('click', async () => {
         for (const id2 of ids) sftkValOvClear(node, p.targetOrg, id2, 'OwnerId');
@@ -492,7 +498,7 @@ async function sftkOpenValueEditor(p, obj, node, srcIds, tgtId, label, mode, onS
     }));
     const run = async () => {
       if (!tgtSess || !tgtSess.sid) { res.style.display = ''; res.innerHTML = `<div class="ds-drift-compare-err">⚠ Open ${esc(tgtL)} in a Chrome tab to pick from it.</div>`; return; }
-      const term = inp.value.trim();
+      const term = inp.classList.contains('ds-ve-own-dfl') || inp.classList.contains('ds-ve-lkp-in-on') ? '' : inp.value.trim();   // the name standing in the box is not a search term
       const like = term ? ` AND Name LIKE '%${(typeof sftkLkpSoqlLike === 'function') ? sftkLkpSoqlLike(term) : soql(term).replace(/[%_]/g, c => '\\' + c)}%'` : '';
       res.style.display = ''; res.innerHTML = '<div class="ds-drift-compare-loading">Searching users and queues…</div>';
       const [u, g] = await Promise.all([
@@ -507,9 +513,19 @@ async function sftkOpenValueEditor(p, obj, node, srcIds, tgtId, label, mode, onS
         + ((u && u.error) || (g && g.error) ? `<div class="ds-drift-compare-err">⚠ ${esc((u && u.error) || (g && g.error))}</div>` : '');
       wire();
     };
-    inp.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(run, 300); });
-    inp.addEventListener('focus', () => { if (res.style.display === 'none') run(); });
-    document.addEventListener('click', e => { if (!box.contains(e.target)) res.style.display = 'none'; }, true);
+    let shown = inp.value;   // the name the box holds when nothing is being typed: the pick, or the default owner
+    inp.addEventListener('input', () => { inp.classList.remove('ds-ve-own-dfl', 'ds-ve-lkp-in-on'); clearTimeout(timer); timer = setTimeout(run, 300); });
+    inp.addEventListener('focus', () => { shown = inp.classList.contains('ds-ve-own-dfl') || inp.classList.contains('ds-ve-lkp-in-on') ? inp.value : shown; inp.select(); if (res.style.display === 'none') run(); });
+    // a search left without a pick: the box goes back to the name it stood on
+    document.addEventListener('click', e => {
+      if (box.contains(e.target)) return;
+      res.style.display = 'none';
+      if (!inp.classList.contains('ds-ve-own-dfl') && !inp.classList.contains('ds-ve-lkp-in-on')) {
+        const picked = !!box.querySelector('.ds-ve-lkp-pick');
+        inp.value = picked ? shown : (box.dataset.veOwnFinal || '');
+        inp.classList.toggle('ds-ve-lkp-in-on', picked); inp.classList.toggle('ds-ve-own-dfl', !picked && !!box.dataset.veOwnFinal);
+      }
+    }, true);
     box.querySelector('[data-ve-own-clear]')?.addEventListener('click', async () => {
       for (const id2 of ids) sftkValOvClear(node, p.targetOrg, id2, 'OwnerId');
       await saveNode(); setCur(null); rtStatus();
