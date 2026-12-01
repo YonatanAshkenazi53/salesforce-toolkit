@@ -2525,6 +2525,7 @@ function bldPiiTreatmentOptions(fieldType) {
     textarea: ['scrub', 'street'],
     date:     ['date-shift'],
     datetime: ['date-shift'],
+    picklist: ['picklist-pick'],   // 2026-12-01: Salutation and its like — another value of the field's own list
     url:      [],
   };
   const ids = by[t] || (sftkPiiMaskable({ type: t }) ? [] : []);

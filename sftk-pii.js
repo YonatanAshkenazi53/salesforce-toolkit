@@ -646,6 +646,8 @@ function sftkPiiPatternListV2() {
       caveat: 'Another city name from a fixed list. The same city always becomes the same one, so records that shared a city still share one. It is not matched to the state or the postal code.' },
     { id: 'postal', label: 'Postal code, same shape', sample: '78767 → 40213 · SW1A 1AA → KD4R 7TC',
       caveat: 'Every digit becomes another digit and every letter another letter; spaces and dashes stay where they are, so the length and the format survive. The result is not checked against a real postal area.' },
+    { id: 'picklist-pick', label: 'Another value of the list', sample: 'Mr. → Dr.',
+      caveat: 'For a picklist such as Salutation: one of the field\'s own active values, never the original. The same value always becomes the same one, so records that shared a value still share one. A list with a single value has nothing to choose from — the field is then written empty. The value comes from the source org\'s list: a target whose list is restricted and shorter can refuse it.' },
     { id: 'date-shift', label: 'Date moved 1–180 days', sample: '1984-03-21 → 1984-07-02',
       caveat: 'For birthdays and other personal dates: the age bracket survives, the exact day does not. Deterministic per value.' },
     { id: 'scrub', label: 'Free text: replace what looks like PII', sample: 'call 052-8461930 → call 053-2917403',
@@ -700,6 +702,12 @@ function sftkPiiPatternFormatV2(hex, patternId, fieldDesc, srcValue, persona, do
       return String.fromCharCode(base + ((ch.charCodeAt(0) - base + 1 + v) % 26));
     });
     if (!/[0-9A-Za-z]/.test(src)) out = digits(5, 0);
+  } else if (patternId === 'picklist-pick') {
+    // 2026-12-01 (owner, on Salutation offering only "write empty"): another ACTIVE value of the field's own list
+    const src = String(srcValue == null ? '' : srcValue);
+    const others = ((fieldDesc && fieldDesc.picklistValues) || [])
+      .filter(v => v && v.active !== false && v.value != null && v.value !== '').map(v => String(v.value)).filter(v => v !== src);
+    out = others.length ? pick(others, 0) : null;
   } else if (patternId === 'date-shift') {
     out = sftkPiiDateShift(srcValue, hex);
   } else if (patternId === 'person-name' || patternId === 'first-name' || patternId === 'last-name') {
