@@ -80,3 +80,13 @@ Field Cleaner then lists 34 kinds for the field (33 by the scan, the report by t
 that cannot exist for this field: lead-conversion mapping, assignment / auto-response / escalation rules and
 entitlement processes (Lead / Case only), a dependent picklist and a service-channel priority (picklist fields), an
 email alert's recipient (Email fields).
+
+## total-app — things to remove from a PACKAGE field (2026-12-01)
+
+`node build-total.mjs` writes `total-app/`: 29 org-built components on the package field
+`dlrs__LookupParent__c.dlrs__Total__c` — 6 validation rules, 4 formula fields, 6 list views, 3 field sets, 3 compact
+layouts, 3 page layouts, 4 flows (two active, two drafts), all named `SFTK_Tot_*`. With the package's own rule
+`Not_42` and layout `Lookup Parent Layout` (read-only rows) Field Cleaner lists 31 places.
+
+Deploy: `sf project deploy start -o npc --source-dir total-app --test-level NoTestRun`. Redeploy after a removal
+test to put the references back.

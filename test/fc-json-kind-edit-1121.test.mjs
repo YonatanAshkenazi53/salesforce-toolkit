@@ -38,7 +38,7 @@ describe('the two files of the deploy', () => {
 
 describe('the 🔍 of a layout or a Lightning page', () => {
   it('has ✎ Edit XML next to ✂ Remove, only for the kinds of the spec', () => {
-    expect(FC).toContain("${sftkMdJsonKindEditSpec(type) ? `<button class=\"btn btn-secondary btn-sm fc-xml-edit-btn\"");
+    expect(FC).toContain(": sftkMdJsonKindEditSpec(type) ? `<button class=\"btn btn-secondary btn-sm fc-xml-edit-btn\"");   // 2026-12-01: a package's row gets "read-only" in its place
     expect(FC).toContain('await _jsonKindEditorOpen(type, componentId, componentName, fieldId, res.FullName || res.fullName, panel, inspBtn);');
   });
   it('the editor is the one every kind has: the XML read through the Metadata API, its files from sftkMdEditFiles', () => {

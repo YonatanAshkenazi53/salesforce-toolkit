@@ -135,3 +135,15 @@ describe('Package flows stand under their package', () => {
     expect(PJ).toContain('} else for (const it of items) list.appendChild(it.el);');
   });
 });
+
+// 2026-12-01 (owner, on "Show them with their merge": "leads no where") — the records panel lives inside the plan
+// section; with that section folded the button had nothing to show. Reproduced headless on npc → npc2.
+import { readFileSync as rf1201 } from 'node:fs';
+describe('a button that leads to the records panel opens the section that holds it', () => {
+  const SD = rf1201(new URL('../studio-deploy.js', import.meta.url), 'utf8');
+  it('the jump and the tree both open the fold before they paint', () => {
+    expect(SD).toContain("_depTab = b.dataset.depTabGo; _depFilter = '';\n    _depOpenRecordsFold();");
+    expect(SD.split('_depOpenRecordsFold();').length - 1).toBe(2);
+    expect(SD).toContain('function sftkDepFoldsShowingRecords(folds) { return { ...(folds || {}), plan: true }; }');
+  });
+});

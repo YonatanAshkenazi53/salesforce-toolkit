@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Flow xmlns="http://soap.sforce.com/2006/04/metadata">
+    <apiVersion>64.0</apiVersion>
+    <description>Admin Toolkit fixture: record-triggered flow on a PACKAGE object that reads the package field dlrs__Total__c in a decision and an assignment. Changes nothing. Safe to delete.</description>
+    <interviewLabel>SFTK Tot Flow B {!$Flow.CurrentDateTime}</interviewLabel>
+    <label>SFTK Tot Flow B</label>
+    <processMetadataValues><name>BuilderType</name><value><stringValue>LightningFlowBuilder</stringValue></value></processMetadataValues>
+    <processMetadataValues><name>CanvasMode</name><value><stringValue>AUTO_LAYOUT_CANVAS</stringValue></value></processMetadataValues>
+    <processMetadataValues><name>OriginBuilderType</name><value><stringValue>LightningFlowBuilder</stringValue></value></processMetadataValues>
+    <processType>AutoLaunchedFlow</processType>
+    <start><locationX>50</locationX><locationY>0</locationY><connector><targetReference>Is_Big</targetReference></connector><object>dlrs__LookupParent__c</object><recordTriggerType>CreateAndUpdate</recordTriggerType><triggerType>RecordAfterSave</triggerType></start>
+    <decisions>
+        <name>Is_Big</name><label>Is Big</label><locationX>176</locationX><locationY>134</locationY>
+        <defaultConnectorLabel>Small</defaultConnectorLabel>
+        <rules>
+            <name>Big</name><conditionLogic>and</conditionLogic>
+            <conditions><leftValueReference>$Record.dlrs__Total__c</leftValueReference><operator>GreaterThan</operator><rightValue><numberValue>200.0</numberValue></rightValue></conditions>
+            <connector><targetReference>Keep_Total</targetReference></connector>
+            <label>Big</label>
+        </rules>
+    </decisions>
+    <assignments>
+        <name>Keep_Total</name><label>Keep Total</label><locationX>50</locationX><locationY>278</locationY>
+        <assignmentItems><assignToReference>Kept</assignToReference><operator>Assign</operator><value><elementReference>$Record.dlrs__Total__c</elementReference></value></assignmentItems>
+    </assignments>
+    <status>Active</status>
+    <variables><name>Kept</name><dataType>Number</dataType><isCollection>false</isCollection><isInput>false</isInput><isOutput>false</isOutput><scale>2</scale></variables>
+</Flow>

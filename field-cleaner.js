@@ -1620,6 +1620,13 @@ const FieldCleaner = (() => {
     }
     return _descCache.get(k);
   }
+  // The package a listed row belongs to ('' for the org's own). A package's rule or layout is shown, never changed
+  // from here (owner 2026-12-01, on ✎ Edit XML in the panel of the package rule Not_42: "because its a package
+  // validation rule, all we can do it turn it on and off, no?") — the 🔍 panel of such a row is read-only.
+  function _pkgOfRow(componentId) {
+    const d = ((_lastScan && _lastScan.deps) || []).find(x => x && x._pkg && String(x.MetadataComponentId) === String(componentId));
+    return d ? String(d._pkg) : '';
+  }
   function _replOn() { return !!(_selField && _replField && _replCompat && _replCompat.ok); }
   function _replReadOnly() { const d = _replField && _replField.desc; return !!(d && (d.calculated || d.updateable === false)); }
   // Which way the fix that is RUNNING goes: true = move the reference to the
@@ -9663,14 +9670,17 @@ const FieldCleaner = (() => {
       return `<div class="fc-xml-prev"><div class="fc-xml-prev-hd">${label} would change: ${esc(ed.how.join('; '))}</div>${_xmlDiffHtml(xml, ed.xml)}</div>`;
     };
     // a duplicate rule too (user 2026-11-08: "למה אין החלפה פה — ועריכה של xml — צריך להיות בכולם")
-    const previews = (ways.remove ? prev(null, '✂ Remove') : `<div class="fc-xml-hint">✂ Remove is not offered for a ${esc(spec.what)}: ${esc(sftkMdEditField(type, xml, obj, field, null).refused || 'it cannot lose the field and keep working')}</div>`)
+    const pkgRow = _pkgOfRow(componentId);
+    const previews = pkgRow
+      ? `<div class="fc-xml-hint">📦 This ${esc(spec.what)} belongs to the package <b>${esc(pkgRow)}</b>, so it is shown read-only. Salesforce lets an org switch a package’s validation rule on or off and change nothing else in it — do that in Setup (↗ Setup on the row). What the rule checks can only change with the package: ask its vendor.</div>`
+      : ((ways.remove ? prev(null, '✂ Remove') : `<div class="fc-xml-hint">✂ Remove is not offered for a ${esc(spec.what)}: ${esc(sftkMdEditField(type, xml, obj, field, null).refused || 'it cannot lose the field and keep working')}</div>`)
         + (_replOn() ? prev(_replField.api, `⇄ Replace with ${esc(_replField.api)}`) : '<div class="fc-xml-hint">⇄ Replace: pick a replacement field above to see what it would change.</div>')
-        + (type === 'DuplicateRule' ? '<div class="fc-xml-hint">👥 A duplicate rule guards the org’s data: an edit here is your own click, with the diff first and a restore point — nothing switches a rule off or edits one behind a deployment.</div>' : '');
+        + (type === 'DuplicateRule' ? '<div class="fc-xml-hint">👥 A duplicate rule guards the org’s data: an edit here is your own click, with the diff first and a restore point — nothing switches a rule off or edits one behind a deployment.</div>' : ''));
     panel.innerHTML = `
       <div class="fc-xml-hdr">
         <span class="fc-xml-hdr-name">${esc(componentName)} <small class="fc-xml-src">· ${esc(spec.mdType === 'CustomField' && type === 'LookupFilter' ? 'CustomField' : spec.mdType)} ${esc(fullName)} · Metadata API</small></span>
         <span class="fc-xml-badge ${marked.n ? 'fc-xml-badge--hit' : 'fc-xml-badge--miss'}">${marked.n ? `${marked.n} line${marked.n === 1 ? ' names' : 's name'} the field` : 'no line names the field'}</span>
-        <span class="fc-xml-hdr-actions"><button class="btn btn-secondary btn-sm fc-xml-edit-btn" title="Edit this XML and deploy it back — like an editor; a restore point is kept">✎ Edit XML</button><button class="fc-xml-close" data-panelid="${esc(componentId)}">✕</button></span>
+        <span class="fc-xml-hdr-actions">${pkgRow ? '<span class="fc-item-tag">read-only</span>' : '<button class="btn btn-secondary btn-sm fc-xml-edit-btn" title="Edit this XML and deploy it back — like an editor; a restore point is kept">✎ Edit XML</button>'}<button class="fc-xml-close" data-panelid="${esc(componentId)}">✕</button></span>
       </div>
       ${note ? `<div class="fc-xml-ed-ok fc-xml-ed-done">${esc(note)}</div>` : ''}
       <div class="fc-xml-body">${marked.html}
@@ -10180,7 +10190,8 @@ const FieldCleaner = (() => {
       if (res.error) throw new Error(res.error);
 
       const cfg     = TYPE_CFG[type] || TYPE_CFG_DEFAULT;
-      const fixable = cfg.fixable;
+      const pkgRow = _pkgOfRow(componentId);   // a package's own layout: read-only
+      const fixable = cfg.fixable && !pkgRow;
       let bodyHtml, refCount, delCount = 0, meta = null;
 
       const isDeletableFn = _XI_IS_DELETABLE[type] || null;
@@ -10220,7 +10231,9 @@ const FieldCleaner = (() => {
       if (stillNamed && !refCount) badgeTxt = 'named inside a longer value — not settled';
       if (delCount > 0) badgeTxt += ` · ${delCount} block${delCount !== 1 ? 's' : ''} to remove`;
 
-      const hintHtml = _XI_HINT[type]
+      const hintHtml = pkgRow
+        ? `<div class="fc-xml-hint">📦 This belongs to the package <b>${esc(pkgRow)}</b>, so it is shown read-only. To take the field off a package layout, edit the layout in Setup (↗ Setup on the row) — a package upgrade may put it back.</div>`
+        : _XI_HINT[type]
         ? `<div class="fc-xml-hint">${_XI_HINT[type]}</div>`
         : '';
 
@@ -10237,7 +10250,7 @@ const FieldCleaner = (() => {
                            data-id="${esc(componentId)}" data-name="${esc(componentName)}"
                            data-type="${esc(type)}">✂ Remove</button>`
                 : ''}
-            ${sftkMdJsonKindEditSpec(type) ? `<button class="btn btn-secondary btn-sm fc-xml-edit-btn" title="Edit this ${esc(sftkMdJsonKindEditSpec(type).what)}’s XML and deploy it back — like an editor; a restore point is kept">✎ Edit XML</button>` : ''}
+            ${pkgRow ? '<span class="fc-item-tag">read-only</span>' : sftkMdJsonKindEditSpec(type) ? `<button class="btn btn-secondary btn-sm fc-xml-edit-btn" title="Edit this ${esc(sftkMdJsonKindEditSpec(type).what)}’s XML and deploy it back — like an editor; a restore point is kept">✎ Edit XML</button>` : ''}
             <button class="fc-xml-close" data-panelid="${esc(componentId)}">✕</button>
           </span>
         </div>

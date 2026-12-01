@@ -68,3 +68,14 @@ describe('what a package put on the object and the org can read', () => {
     expect(FC).toContain('ask the package’s vendor what its code does with the field');
   });
 });
+
+// 2026-12-01 (owner, on ✎ Edit XML in the panel of the package rule Not_42: "because its a package validation rule,
+// all we can do it turn it on and off, no?")
+describe('the inspector of a package row is read-only', () => {
+  it('no Edit XML, no Remove preview, and the panel says what can be done', () => {
+    expect(FC).toContain('function _pkgOfRow(componentId)');
+    expect(FC).toContain('const fixable = cfg.fixable && !pkgRow;');
+    expect(FC).toContain('Salesforce lets an org switch a package’s validation rule on or off and change nothing else in it');
+    expect(FC).toContain('To take the field off a package layout, edit the layout in Setup');
+  });
+});

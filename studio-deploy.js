@@ -924,6 +924,17 @@ function _depFoldOpen(key, dflt = true) {
   if (typeof f[key] === 'boolean') return f[key] ? ' open' : '';
   return dflt ? ' open' : '';
 }
+// A button that leads to the records panel has to SHOW it: the panel lives inside the plan section, and a folded
+// section (▸ Fold all is remembered) left the button with nothing to scroll to (owner 2026-12-01, on "Show them with
+// their merge": "leads no where"). PURE: the folds with the plan section open.
+function sftkDepFoldsShowingRecords(folds) { return { ...(folds || {}), plan: true }; }
+function _depOpenRecordsFold() {
+  if (typeof _settings !== 'object' || !_settings) return;
+  if (_settings.deployFolds && _settings.deployFolds.plan === false) {
+    _settings.deployFolds = sftkDepFoldsShowingRecords(_settings.deployFolds);
+    try { storageSaveSettings(); } catch (_) { /* a fold is a convenience */ }
+  }
+}
 function _depWireFolds(host) {
   if (!host || typeof host.querySelectorAll !== 'function') return;
   host.querySelectorAll('details.ds-dep-fold[data-fold]').forEach(el => {
@@ -991,7 +1002,7 @@ async function _depPaintTree(p, scan) {
   _depWireFolds(host);
   host.querySelectorAll('[data-tree-obj]').forEach(el => {
     // a chip opens its own tab of that object; the card opens the object
-    const go = tab => { _depObjPath = el.dataset.treeObj; _depTab = tab || 'ins'; _depFilter = ''; renderDeploy().then(() => eid('dsDepRecords')?.scrollIntoView({ block: 'nearest' })); };
+    const go = tab => { _depObjPath = el.dataset.treeObj; _depTab = tab || 'ins'; _depFilter = ''; _depOpenRecordsFold(); renderDeploy().then(() => eid('dsDepRecords')?.scrollIntoView({ block: 'nearest' })); };
     el.addEventListener('click', e => { if (e.target.closest?.('[data-tree-scan]')) return; const m = e.target.closest?.('[data-tree-match]'); if (m) { e.stopPropagation(); _depOpenMatching(p, m.dataset.treeMatch); return; } go(e.target.closest?.('[data-tree-tab]')?.dataset.treeTab); });
     el.addEventListener('keydown', e => { if (e.target !== el) return; if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
   });
@@ -1920,6 +1931,7 @@ function _depWireChrome(p) {
   // own object (data-dep-tab-obj, 2026-11-22) — the tab buttons carry no object, and a click on one kept a child selected (QA 1.1 regression #16).
   document.querySelectorAll('[data-dep-tab-go]').forEach(b => b.addEventListener('click', () => {
     _depObjPath = b.dataset.depTabObj || ''; _depTab = b.dataset.depTabGo; _depFilter = '';
+    _depOpenRecordsFold();
     renderDeploy().then(() => eid('dsDepRecords')?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
   }));
   eid('dsDepBack')?.addEventListener('click', () => { _currentView = 'profiles'; renderProfiles(); });

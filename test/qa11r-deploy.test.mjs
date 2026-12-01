@@ -88,7 +88,7 @@ describe('#16 — the button of the root card opens the root object', () => {
     const doc = { querySelectorAll: sel => (sel === '[data-dep-tab-go]' ? [btn] : []), querySelector: () => { throw new Error('the handler looked for a tab button'); } };
     let draws = 0, scrolled = 0;
     const read = new Function('document', 'eid', 'renderDeploy',
-      `let _depObjPath = '0', _depTab = 'ins', _depFilter = 'acme';\n${body}\nreturn () => ({ o: _depObjPath, t: _depTab, f: _depFilter });`)(
+      `let _depObjPath = '0', _depTab = 'ins', _depFilter = 'acme'; const _depOpenRecordsFold = () => {};\n${body}\nreturn () => ({ o: _depObjPath, t: _depTab, f: _depFilter });`)(
       doc, () => ({ scrollIntoView() { scrolled++; } }), () => { draws++; return Promise.resolve(); });
     btn.fn();
     await Promise.resolve(); await Promise.resolve();

@@ -18,6 +18,9 @@
     },
     {
       "path": "hard-app"
+    },
+    {
+      "path": "total-app"
     }
   ],
   "sourceApiVersion": "64.0"
