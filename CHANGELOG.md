@@ -13,7 +13,7 @@ lives in `CHANGELOG_HISTORY.md` (repo only, never shipped — the packer only sh
 `CHANGELOG.md` itself; no leading underscore, Chrome refuses to load unpacked
 extensions containing root files that start with `_`).
 
-## 1.1.0 — 2026-11-30
+## 1.1.0 — 2026-12-01
 
 - **Data blending: a picklist such as Salutation gets another value of its own list** (2026-12-01). A picklist field used to offer only "write empty". It now offers "Another value of the list": one of the field's own active values, never the original, and the same value always becomes the same one. A list with a single value is written empty, and the note says that a target whose list is restricted and shorter can refuse the value.
 - **Field Cleaner: a package field shows what the package itself built on it** (2026-11-30). The validation rules and page layouts a package ships are readable by the org, and Salesforce's dependency index never lists them. The scan now reads them for the object and lists the ones that use the field, marked with the package and read-only: they open and lead to Setup, and carry no fix or delete button. The note under the list names what stays hidden — the package's Apex and flows — and says to ask the vendor about them.
