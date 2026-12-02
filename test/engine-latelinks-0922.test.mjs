@@ -104,6 +104,6 @@ describe('child scans say who the duplicate-name copies are', () => {
   it('the Deploy page shows a card per child with duplicates, and the child warnings on its list', () => {
     expect(DV).toContain('for (const [pk, cs] of Object.entries(scan.children || {})) {');
     expect(DV).toContain('class="ds-dep-childdup"');
-    expect(DV).toContain("${!isRoot ? (s.warnings || []).map(w => `<div class=\"ds-dep-note\">⚠ ${esc(String(w).replace(/^[⚠\\s]+/, ''))}</div>`).join('') : ''}");
+    expect(DV).toContain("${!isRoot ? (s.warnings || []).map(w => `<div class=\"ds-dep-note\">⚠ ${esc(sftkDepDupWarnText(w, (s.ambiguous || []).length).replace(/^[⚠\\s]+/, ''))}</div>`).join('') : ''}");   // 2026-12-02: the note no longer says "never deployed" when nothing waits
   });
 });

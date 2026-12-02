@@ -716,7 +716,7 @@ async function renderDeploy() {
   }
   if (scan.nearMisses) notes.push(esc(sftkDepNearNote(scan.nearMisses, scan.missingInTarget)));
   if (scan.personContacts) { const l = sftkPaContactsLine(scan.personContacts, srcL, tgtL); if (l) notes.push(esc(l)); }
-  for (const w of (scan.warnings || [])) notes.push(`⚠ ${esc(String(w).replace(/^[⚠\s]+/, ''))}`);
+  for (const w of (scan.warnings || [])) notes.push(`⚠ ${esc(sftkDepDupWarnText(w, (scan.ambiguous || []).length).replace(/^[⚠\s]+/, ''))}`);
   const notesHtml = notes.length ? `<details${_depFoldOpen('notes')} class="ds-rec-card ds-rec-card-warn ds-dep-fold ds-dep-subfold" data-fold="notes"><summary class="ds-rec-card-hd"><span class="ds-rec-card-ico">⚠</span><span class="ds-rec-card-title">Worth reading before you deploy</span><span class="ds-rec-card-hint">${notes.length} note${notes.length === 1 ? '' : 's'}</span><span class="ds-dep-foldsum">${notes.length} note${notes.length === 1 ? '' : 's'} — open to read</span></summary>${notes.map(n => `<div class="ds-rec-card-line ds-dep-note-row">${n}</div>`).join('')}</details>` : '';
 
   // ── records panel ──
@@ -726,6 +726,8 @@ async function renderDeploy() {
   if (!tabs.some(t => t.k === _depTab)) _depTab = 'ins';
   const tabDef = tabs.find(t => t.k === _depTab);
   const planRow = plan.find(r => r.pathKey === cur.pathKey);
+  // 2026-12-02 (owner: "why they are not counted in the needs a decision?"): the tab read 0 above a list of 7 names
+  const nRepeated = curScan ? sftkDepRepeatedNames(curScan, r => (typeof sftkMatchKeyLabel === 'function') ? sftkMatchKeyLabel(r.matchKey) : String(r.matchKey ?? '')) : 0;
   const recordsHtml = `
     <div class="ds-dep-rec" id="dsDepRecords">
       <div class="ds-dep-objsw"><span class="ds-dep-lbl">Object</span>${objects.map(o => {
@@ -733,7 +735,7 @@ async function renderDeploy() {
         const work = pr && pr.scanned ? sftkDepObjChipCount(pr.cells) : null;
         return `<button class="ds-dep-objbtn" data-dep-obj="${esc(o.pathKey)}" aria-pressed="${o.pathKey === cur.pathKey}"${work ? ` title="${esc(work.title)}"` : ''}>${o.depth ? '↳ '.repeat(o.depth) : ''}${esc(o.obj)} <small>${work == null ? 'not scanned' : esc(work.text)}</small></button>`;
       }).join('')}</div>
-      <div class="ds-dep-tabs" role="tablist">${tabs.map(t => `<button role="tab" data-dep-tab="${t.k}" aria-selected="${t.k === _depTab}">${t.label} <b>${planRow && planRow.cells[t.k] ? esc(planRow.cells[t.k].text) : '—'}</b></button>`).join('')}</div>
+      <div class="ds-dep-tabs" role="tablist">${tabs.map(t => `<button role="tab" data-dep-tab="${t.k}" aria-selected="${t.k === _depTab}">${t.label} <b>${planRow && planRow.cells[t.k] ? esc(planRow.cells[t.k].text) : '—'}</b>${t.k === 'amb' && nRepeated ? ` <span class="ds-dep-tabnote" title="${nRepeated.toLocaleString('en-US')} name${nRepeated === 1 ? '' : 's'} that one org holds more than once. None of them waits for a decision — the number before it counts only records a run holds back until you choose. They are listed on this tab, each with its merge.">+ ${nRepeated.toLocaleString('en-US')} repeated name${nRepeated === 1 ? '' : 's'}</span>` : ''}</button>`).join('')}</div>
       <div id="dsDepList"></div>
     </div>`;
 
@@ -1853,36 +1855,63 @@ function sftkDepPairedDups(scan, keyOf, known) {
   }
   return out;
 }
+// PURE. The scan's note about records that share a match key, as the page shows it. The scan writes it before it
+// knows how the copies end: it says they "are under ⚠ Ambiguous and are never deployed from here". When the scan then
+// paired every copy (the identity field, the pairs of earlier runs) nothing is held back, and the note said the
+// opposite of the list under it (owner 2026-12-02, with the tab reading 0). nAmb = records that do wait.
+function sftkDepDupWarnText(w, nAmb) {
+  const t = String(w == null ? '' : w);
+  const m = /^(.*share a match key with another record \(.*?\)) — /.exec(t);
+  if (!m) return t;
+  if (nAmb) return t.replace('under ⚠ Ambiguous', 'under ⚠ Needs a decision');
+  return `${m[1]} — none of them waits for a decision in this scan: it knows which copy is which, and each is deployed as its own record. The names are listed under ⚠ Needs a decision, each with its merge.`;
+}
+// PURE. How many names the ⚠ Needs a decision tab lists that do NOT wait for a decision (one org holds the name
+// more than once) — shown beside the tab's own count, which stays the records a run holds back.
+function sftkDepRepeatedNames(scan, keyOf) {
+  const one = sftkDepOneSidedDups(scan, keyOf);
+  return one.length + sftkDepPairedDups(scan, keyOf, one).length;
+}
 // The same groups, drawn: what the scan did with each copy, the copies as links, and the merge.
 function _depPairedDupsHtml(p, groups, total) {
   if (!groups.length) return '';
-  const role = (org, side) => `<span class="ds-role ds-role-${side}">${side === 'src' ? 'source' : 'target'}</span> ${esc(orgLabel(org))}`;
-  const srcL = role(p.sourceOrg, 'src'), tgtL = role(p.targetOrg, 'tgt');
+  // 2026-12-02 (owner, on this list: "also looks unreadable"): one table row per name. Every row used to spell out
+  // both orgs' full names twice, once more on its button; the orgs are now named once above the table and a row
+  // carries only the SOURCE / TARGET mark (its tooltip holds the org's name).
+  const mark = (org, side) => `<span class="ds-role ds-role-${side}" title="${esc(orgLabel(org))}">${side === 'src' ? 'source' : 'target'}</span>`;
+  const srcM = mark(p.sourceOrg, 'src'), tgtM = mark(p.targetOrg, 'tgt');
   const url = (org, id) => `${esc(String(org || '').replace(/\/$/, ''))}/lightning/r/${esc(id)}/view`;
   const mergeTitle = 'Merge these records into one: you choose which one stays and which values it keeps; the others are merged into it and deleted.';
   const row = g => {
-    const here = g.side === 'src' ? srcL : tgtL, there = g.side === 'src' ? tgtL : srcL, org = g.side === 'src' ? p.sourceOrg : p.targetOrg;
+    const here = g.side === 'src' ? srcM : tgtM, there = g.side === 'src' ? tgtM : srcM, org = g.side === 'src' ? p.sourceOrg : p.targetOrg;
     const n = g.ids.length, parts = [];
-    if (g.paired) parts.push(`${g.paired.toLocaleString('en-US')} already paired with ${g.paired === 1 ? 'its' : 'their'} own record in ${there}`);
+    if (g.paired) parts.push(`<span class="ds-dupt-ok">${g.paired.toLocaleString('en-US')} already paired with ${g.paired === 1 ? 'its' : 'their'} own record in ${there}</span>`);
     if (g.unpaired) parts.push(g.side === 'src'
-      ? `${g.unpaired.toLocaleString('en-US')} with no pair — a run creates ${g.unpaired === 1 ? 'it' : 'them'} in ${there}`
-      : `${g.unpaired.toLocaleString('en-US')} with no pair — a run leaves ${g.unpaired === 1 ? 'it as it is' : 'them as they are'}`);
-    if (g.other) parts.push(`${g.other.toLocaleString('en-US')} not in the lists of this scan`);
-    return `<div class="ds-amb-group ds-amb-one">
-        <div class="ds-amb-one-head"><span class="ds-amb-one-name">“${esc(g.name)}”</span> <span><b>${g.total.toLocaleString('en-US')} copies in ${here}</b>: ${parts.join(' · ')}.</span></div>
-        <div class="ds-amb-one-copies">${g.ids.map((id, i) => `<a class="ds-dep-open" href="${url(org, id)}" target="_blank" rel="noopener" title="${esc(id)}">copy ${i + 1} ↗</a>`).join('')}${g.total > n ? `<span class="ds-dep-muted">and ${(g.total - n).toLocaleString('en-US')} more</span>` : ''}
-          <span class="ds-dep-sp"></span><button class="ds-btn ds-btn-xs ds-amb-merge" data-dep-dup-merge="${g.side}" data-dep-dup-key="${esc(g.name)}" title="${mergeTitle}">🔀 Merge the ${n} copies in ${here}</button></div>
-      </div>`;
+      ? `<span>${g.unpaired.toLocaleString('en-US')} with no pair — a run creates ${g.unpaired === 1 ? 'it' : 'them'} in ${there}</span>`
+      : `<span>${g.unpaired.toLocaleString('en-US')} with no pair — a run leaves ${g.unpaired === 1 ? 'it as it is' : 'them as they are'}</span>`);
+    if (g.other) parts.push(`<span class="ds-dep-muted">${g.other.toLocaleString('en-US')} not in the lists of this scan</span>`);
+    if (g.total > n) parts.push(`<span class="ds-dep-muted">${(g.total - n).toLocaleString('en-US')} more ${g.total - n === 1 ? 'copy' : 'copies'} not listed here — a scan keeps ${n} of a name</span>`);
+    return `<tr>
+        <th scope="row" class="ds-dupt-name" title="${esc(g.name)}">${esc(g.name)}</th>
+        <td class="ds-dupt-where"><b>${g.total.toLocaleString('en-US')}</b> in ${here}</td>
+        <td class="ds-dupt-what">${parts.join('')}</td>
+        <td class="ds-dupt-open">${g.ids.map((id, i) => `<a class="ds-dep-open" href="${url(org, id)}" target="_blank" rel="noopener" title="Opens copy ${i + 1} in Salesforce (${esc(id)})">${i + 1} ↗</a>`).join('')}${g.total > n ? `<span class="ds-dep-muted">+${(g.total - n).toLocaleString('en-US')}</span>` : ''}</td>
+        <td class="ds-dupt-act"><button class="ds-btn ds-btn-xs ds-amb-merge" data-dep-dup-merge="${g.side}" data-dep-dup-key="${esc(g.name)}" title="${mergeTitle}">🔀 Merge the ${n}</button></td>
+      </tr>`;
   };
   return `<div class="ds-amb-onesided ds-amb-paireddups">
       <div class="ds-dep-note ds-dep-amb-intro">
-        <div class="ds-amb-intro-head"><b>${total.toLocaleString('en-US')} name${total === 1 ? '' : 's'} that one org holds more than once, with nothing to decide.</b> The scan already knows which copy is which — by the identity field or by the pairs kept from earlier runs — so each copy is deployed as its own record.</div>
+        <div class="ds-amb-intro-head"><b>${total.toLocaleString('en-US')} name${total === 1 ? '' : 's'} that one org holds more than once, with nothing to decide.</b> The scan already knows which copy is which — by the identity field or by the pairs kept from earlier runs — so each copy is deployed as its own record. They are not in the tab's count: that counts records a run holds back until you choose.</div>
         <ul class="ds-amb-intro-ways">
           <li>🔀 <b>Copies of the same record?</b> Merge them here; both orgs are read again afterwards.</li>
-          <li>✏ <b>Different records that share a name?</b> Leave them. Data blending can give two records the same name; that is not a duplicate.</li>
+          <li>✏ <b>Different records that share a name?</b> Leave them: each is deployed as its own record.</li>
         </ul>
+        <div class="ds-dupt-legend">${srcM} ${esc(orgLabel(p.sourceOrg))} <span class="ds-dep-muted">·</span> ${tgtM} ${esc(orgLabel(p.targetOrg))}</div>
       </div>
-      ${groups.map(row).join('')}
+      <table class="ds-dupt">
+        <thead><tr><th scope="col">Name</th><th scope="col">Copies</th><th scope="col">What a run does with them</th><th scope="col">Open a copy</th><th scope="col"><span class="ds-sr-only">Merge</span></th></tr></thead>
+        <tbody>${groups.map(row).join('')}</tbody>
+      </table>
       ${total > groups.length ? `<div class="ds-dep-note">Showing ${groups.length.toLocaleString('en-US')} of ${total.toLocaleString('en-US')} names — narrow with the filter above.</div>` : ''}
     </div>`;
 }
@@ -2350,7 +2379,7 @@ function _depPaintList(p, scan, cur, s, tabDef, opts) {
       ? `${info.shown.toLocaleString('en-US')} of the synced records are listed; the rest exist and are in sync, they were just not loaded into this result.`
       : `only the ${info.shown.toLocaleString('en-US')} listed record(s) exist in this result, so “all listed” means those, not every record. Run what is listed, 🔄 Refresh state, and repeat — or narrow the deployment.`}</div>` : ''}
     ${!isRoot && s.personContacts ? `<div class="ds-dep-note">${esc(sftkPaContactsLine(s.personContacts, orgLabel(p.sourceOrg), orgLabel(p.targetOrg)))}</div>` : ''}
-    ${!isRoot ? (s.warnings || []).map(w => `<div class="ds-dep-note">⚠ ${esc(String(w).replace(/^[⚠\s]+/, ''))}</div>`).join('') : ''}
+    ${!isRoot ? (s.warnings || []).map(w => `<div class="ds-dep-note">⚠ ${esc(sftkDepDupWarnText(w, (s.ambiguous || []).length).replace(/^[⚠\s]+/, ''))}</div>`).join('') : ''}
     ${tabDef.k === 'amb' && rows.length ? _depAmbIntro(p, isRoot, s) : ''}
     <div class="ds-dep-list">${shown.length ? (ambRoot ? _depAmbGroupsHtml(p, shown, s, ambPick, key, ambMem) : shown.map(rowHtml).join('')) : (pairedDups.length || dupStale ? '' : (oneSided.length ? '' : `<div class="ds-dep-empty">${q ? 'No record matches that filter.' : `Nothing ${esc(tabDef.noun)}.`}</div>`))}</div>
     ${_depOneSidedHtml(p, oneSided, oneSidedAll.length)}

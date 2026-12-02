@@ -62,7 +62,7 @@ describe('names held more than once whose copies are already paired', () => {
     expect(html).toContain('1 with no pair — a run creates it in');
     expect(html).toContain('1 not in the lists of this scan');
     expect(html).toContain('data-dep-dup-merge="tgt" data-dep-dup-key="Elena"');
-    expect(html).toContain('Data blending can give two records the same name; that is not a duplicate.');
+    expect(html).toContain('Leave them: each is deployed as its own record.');   // 2026-12-02: blended names no longer repeat
     expect(draw()(p, [], 0)).toBe('');
   });
   it('the scan keeps every duplicated name with its copies, capped', () => {

@@ -7095,3 +7095,19 @@ a.ds-dep-open:hover { text-decoration: underline; }
 .ds-dryrun-scope { border-left: 3px solid var(--brand); font-size: 12px; line-height: 1.5; color: var(--text); }
 .ds-dryrun-scope-opt { display: flex; align-items: flex-start; gap: 8px; margin-top: 8px; cursor: pointer; }
 .ds-dryrun-scope-opt input { margin-top: 3px; flex: 0 0 auto; accent-color: var(--brand); }
+
+/* ⚠ Needs a decision · names held more than once, one table row per name (owner 2026-12-02: "looks unreadable") */
+.ds-dep-tabnote { margin-left: 6px; padding: 1px 8px; border-radius: 999px; background: var(--surface2); color: var(--subtext); font-size: 11px; font-weight: 600; white-space: nowrap; }
+.ds-dupt-legend { margin-top: 8px; font-size: 12px; color: var(--text); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.ds-dupt { width: 100%; border-collapse: collapse; font-size: 12.5px; margin-top: 4px; }
+.ds-dupt th, .ds-dupt td { padding: 8px 12px; text-align: left; vertical-align: middle; border-bottom: 1px solid var(--border-light, var(--border)); }
+.ds-dupt thead th { font-size: 10.5px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--subtext); padding-top: 6px; padding-bottom: 6px; }
+.ds-dupt tbody tr:last-child th, .ds-dupt tbody tr:last-child td { border-bottom: 0; }
+.ds-dupt tbody tr:hover { background: var(--surface2); }
+.ds-dupt-name { font-weight: 700; color: var(--text); max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ds-dupt-where { white-space: nowrap; }
+.ds-dupt-what > span { display: block; line-height: 1.55; }
+.ds-dupt-open { white-space: nowrap; }
+.ds-dupt-open a { margin-right: 10px; }
+.ds-dupt-act { text-align: right !important; white-space: nowrap; width: 1%; }
+.ds-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
