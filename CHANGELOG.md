@@ -15,6 +15,7 @@ extensions containing root files that start with `_`).
 
 ## 1.1.0 — 2026-12-02
 
+- **History: a run next to the dry run before it** (2026-12-02). When you deploy the selection a dry run has just checked, the run's card in History now holds a table of the two: for every object and operation, what the dry run said would be written and refused, what the run wrote and refused, and whether they agree. A record refused in only one of them is named with its error. A dry run's own card now shows its updates as well as its inserts.
 - **Data blending: every person gets a name of their own** (2026-12-02). A run used to choose among 4,096 full names, so in a large run many different people ended with the same blended name. The name lists are now about a hundred times larger, and a run keeps track of which name went to whom: a person whose name is already taken by somebody else gets the next free one, with a title and an email address that agree with it. The same person twice in the source is still the same person twice in the target. Company names work the same way. The names given are remembered on this computer per target org, so a later run gives each person the name they had before. Names blended by an earlier build come out different after this update.
 - **Data blending: values are made to fit the target field** (2026-12-01). A blended value is now made for the field it lands in: the shorter of the two lengths, and, where the target's picklist is restricted, only values the target accepts. The dry run also checks a unique target field: a fixed value on it is an error, a value from a short list (names, cities) is a warning, and both say which treatment to use instead.
 - **Data blending: related fields agree** (2026-12-01). A title such as Salutation follows the blended first name: Mr. beside a man's name, Ms. or Mrs. beside a woman's, a neutral title beside a name that can be either. A new treatment, "Postal code, same area", keeps the opening part of the code and changes the rest, so the code still agrees with a city and a state that are kept.
@@ -141,9 +142,6 @@ extensions containing root files that start with `_`).
 - **The Deploy page's actions sit with the orgs** (2026-11-10). 🎭 Suggest PII, the scan of every object and ✓ Tick every insert moved from under the table into the "Between which orgs" card. Scan all and Rescan all are one button: it reads every object, and says which ones were never read.
 - **⏻ Flow switches shows the switch, not the API version** (2026-11-10). Each row carries ON/OFF and the flow version that runs; the API version lives in ⚙ API versions.
 
-### History: a run next to the dry run before it (2026-12-02)
-
-When you deploy the selection a dry run has just checked, the run's card in History now holds a table of the two: for every object and operation, what the dry run said would be written and refused, what the run wrote and refused, and whether they agree. A record refused in only one of them is named with its error. A dry run's own card now shows its updates as well as its inserts.
 
 ### Data Studio
 - **The matching section reads in layers** (2026-11-08): the key as one
