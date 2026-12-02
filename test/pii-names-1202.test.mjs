@@ -7,7 +7,7 @@ import { extractFunctions } from './extract.mjs';
 import { readFileSync } from 'node:fs';
 const read = f => readFileSync(new URL('../' + f, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const LIB = ['sftkPiiHashHex', 'sftkPiiMaskable', 'sftkPiiFormat', 'sftkPiiMaskValue', 'sftkPiiPatternFormat', 'sftkPiiNameLists',
-  'sftkPiiHasHebrew', 'sftkPiiNameListsHe', 'sftkPiiStreetLists', 'sftkPiiPersona', 'sftkPiiNameAt', 'sftkPiiClaim', 'sftkPiiRegPack', 'sftkPiiRegUnpack',
+  'sftkPiiHasHebrew', 'sftkPiiNameListsHe', 'sftkPiiStreetLists', 'sftkPiiPersona', 'sftkPiiNameAt', 'sftkPiiClaim', 'sftkPiiRegPack', 'sftkPiiRegUnpack', 'sftkPiiOwnValuePattern', 'sftkPiiRehash', 'sftkPiiClaimValue',
   'sftkPiiPersonaSeed', 'sftkPiiDomainSeed', 'sftkPiiLuhnComplete', 'sftkPiiIbanValid', 'sftkPiiIbanMake', 'sftkPiiPhoneKeepShape', 'sftkPiiRefillDigits',
   'sftkPiiDateShift', 'sftkPiiFindSpans', 'sftkPiiPatternFormatV2', 'sftkPiiScrubText'];
 const pii = extractFunctions('sftk-pii.js', LIB);
@@ -24,7 +24,7 @@ const full = row => row.FirstName.value + ' ' + row.LastName.value;
 describe('both copies of the library agree, letter for letter', () => {
   const slice = (file, name) => { const s = read(file); const m = new RegExp(`^(?:async )?function ${name}\\(`, 'm').exec(s); return s.slice(m.index, s.indexOf('\n}', m.index) + 2); };
   it('the lists, the slot reader, the claim, the register and the persona', () => {
-    for (const n of ['sftkPiiNameLists', 'sftkPiiNameListsHe', 'sftkPiiNameAt', 'sftkPiiClaim', 'sftkPiiRegPack', 'sftkPiiRegUnpack', 'sftkPiiPersona', 'sftkPiiPatternFormatV2', 'sftkPiiMaskValue']) {
+    for (const n of ['sftkPiiNameLists', 'sftkPiiNameListsHe', 'sftkPiiNameAt', 'sftkPiiClaim', 'sftkPiiRegPack', 'sftkPiiRegUnpack', 'sftkPiiOwnValuePattern', 'sftkPiiRehash', 'sftkPiiClaimValue', 'sftkPiiPersona', 'sftkPiiPatternFormatV2', 'sftkPiiMaskValue']) {
       expect(slice('background.js', n), n).toBe(slice('sftk-pii.js', n));
     }
   });
@@ -169,7 +169,7 @@ describe('the table of names is kept between runs', () => {
     const src = read('background.js');
     expect(src).toContain("piiNamesKey = 'sftk_pii_names_' + (await sftkPiiHashHex('names-table', piiSalt)).slice(0, 12) + '_' + sftkOrgKey(tgtOrgUrl);");
     expect(src).toContain('sftkPiiMaskRows(recs, objType, piiRules, piiSalt, piiCache, piiReg)');
-    expect(src).toContain('if (!PROBE && piiNamesKey && held) {');
+    expect(src).toContain('if (!PROBE && piiNamesKey && (held || vHeld)) {');
     expect(src).toContain('await chrome.storage.local.set({ [piiNamesKey]: sftkPiiRegPack(piiReg) });');
   });
   it('every note the run writes about names says what to do', () => {

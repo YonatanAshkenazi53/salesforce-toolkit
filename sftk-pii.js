@@ -116,7 +116,11 @@ async function sftkPiiMaskValue(value, fieldDesc, salt, rule, ctx) {
   // A shape the field can't hold comes back null and COUNTED, never truncated.
   if (strategy === 'pattern' && rule.pattern) {
     const c = ctx || {};
-    const shaped = sftkPiiPatternFormatV2(await sftkPiiHashHex(value, salt), rule.pattern, fieldDesc, value, c.persona || null, c.domain || null, c.reg || null);
+    const hex0 = await sftkPiiHashHex(value, salt);
+    const make = (h, k) => sftkPiiPatternFormatV2(h, rule.pattern, fieldDesc, value, c.persona || null, c.domain || null, c.reg || null, k);
+    // 2026-12-02 (owner: "thats the biggest issue with the pii thing. we repeat anything"): in a run, two
+    // different source values no longer end on one blended value — see sftkPiiClaimValue
+    const shaped = (c.reg && sftkPiiOwnValuePattern(rule.pattern)) ? sftkPiiClaimValue(c.reg, 'v:' + rule.pattern, hex0, make, value) : make(hex0, 0);
     return shaped == null ? { value: null, action: 'nulled' } : { value: shaped, action: 'hashed' };
   }
   if (strategy === 'hash' && sftkPiiMaskable(fieldDesc)) {
@@ -135,7 +139,8 @@ async function sftkPiiMaskValue(value, fieldDesc, salt, rule, ctx) {
       return { value: null, action: 'nulled' };
     }
     const hex = await sftkPiiHashHex(value, salt);
-    return { value: sftkPiiFormat(hex, fieldDesc), action: 'hashed' };
+    const reg = ctx && ctx.reg;   // a short field or a small number can give two values one code: the register sees it
+    return { value: reg ? sftkPiiClaimValue(reg, 'h:' + String((fieldDesc && fieldDesc.type) || ''), hex, h => sftkPiiFormat(h, fieldDesc), value) : sftkPiiFormat(hex, fieldDesc), action: 'hashed' };
   }
   return { value: null, action: 'nulled' };
 }
@@ -626,16 +631,62 @@ function sftkPiiClaim(reg, space, hex, idx0, M, X, stepHint, bad) {
   return start;
 }
 
+// 2026-12-02 (owner, on the measured repeats — of 100,000 different values 112 Israeli IDs, 186 mobiles, 988
+// seven-digit numbers shared a blended value with another: "thats the biggest issue with the pii thing. we repeat
+// anything"). A VALUE OF ITS OWN FOR EVERY DIFFERENT SOURCE VALUE, for the treatments whose values name one person
+// or one thing. Not for a city, a postal code, a date, a picklist value or a first name alone: those repeat in
+// real data too, and their lists cannot give 100,000 different ones.
+function sftkPiiOwnValuePattern(patternId) {
+  return ['il-id', 'il-mobile', 'il-phone', 'email', 'us-ssn', 'credit-card', 'digits', 'phone-keep', 'card-last4', 'iban', 'street'].indexOf(patternId) >= 0;
+}
+// PURE. Another 64 hex characters for try number k of the same value (k = 0 is the hash itself). Not a secret
+// of its own: it is the salted hash, stirred.
+function sftkPiiRehash(hex, k) {
+  if (!k) return String(hex || '0');
+  const h = String(hex || '0').padStart(64, '0');
+  let prev = Math.imul(k, 0x9E3779B1) | 0, out = '';
+  for (let i = 0; i < 8; i++) {
+    let w = (parseInt(h.slice(i * 8, i * 8 + 8), 16) ^ prev ^ Math.imul(i + 1, 0x85EBCA6B)) | 0;
+    w ^= w >>> 16; w = Math.imul(w, 0x85EBCA6B); w ^= w >>> 13; w = Math.imul(w, 0xC2B2AE35); w ^= w >>> 16;
+    prev = (w + Math.imul(k, 0x27D4EB2F)) | 0;
+    out += (w >>> 0).toString(16).padStart(8, '0');
+  }
+  return out;
+}
+// PURE but for the register it fills. The blended value of one source value in one space of the register:
+// make(hash, 0) when no other source value holds it, else make(next hash, 1), and so on. A value is never given
+// back, so the same source value walks the same way and finds its own. A try that reads as the source value is
+// passed over. make → null on the first try means the shape does not fit the field: null, nothing is held.
+function sftkPiiClaimValue(reg, space, hex, make, srcValue) {
+  let sp = reg[space];
+  if (!sp || !sp.vals) sp = reg[space] = { vals: true, own: new Map(), moved: 0, full: 0 };
+  const key = parseInt(String(hex || '0').slice(0, 13), 16);
+  const src = String(srcValue == null ? '' : srcValue);
+  let last = null;
+  for (let k = 0; k < 64; k++) {
+    const out = make(sftkPiiRehash(hex, k), k);
+    if (out == null) { if (k === 0) return null; continue; }
+    const id = String(out);
+    if (id === src) continue;
+    last = out;
+    const o = sp.own.get(id);
+    if (o === key) return out;
+    if (o === undefined) { sp.own.set(id, key); if (k) sp.moved++; return out; }
+  }
+  sp.full++;   // 64 tries and every one is held: the field cannot hold this many different values — the caller says so
+  return last;
+}
+
 // The register as plain data (to keep between runs) and back. A space whose lists changed size since it was
 // kept is dropped by sftkPiiClaim itself (sp.M !== M): its slots would read as other names.
 function sftkPiiRegPack(reg) {
-  const spaces = {};
+  const spaces = {}, vals = {};
   for (const k of Object.keys(reg || {})) {
     const sp = reg[k]; if (!sp || !sp.own || !sp.own.size) continue;
     const own = []; for (const [t, key] of sp.own) own.push(t, key);
-    spaces[k] = { M: sp.M, step: sp.step, n0: sp.n0, own };
+    if (sp.vals) vals[k] = own; else spaces[k] = { M: sp.M, step: sp.step, n0: sp.n0, own };
   }
-  return { v: 1, spaces };
+  return { v: 1, spaces, vals };
 }
 function sftkPiiRegUnpack(data, into) {
   const reg = into || {};
@@ -646,6 +697,14 @@ function sftkPiiRegUnpack(data, into) {
     const own = new Map();
     for (let i = 0; i < s.own.length; i += 2) own.set(Number(s.own[i]), Number(s.own[i + 1]));
     reg[k] = { M: s.M, step: s.step, n0: Number(s.n0) || 0, own, full: 0, moved: 0 };
+  }
+  const vals = data && data.v === 1 && data.vals && typeof data.vals === 'object' ? data.vals : {};
+  for (const k of Object.keys(vals)) {
+    const l = vals[k];
+    if (!Array.isArray(l) || l.length % 2) continue;
+    const own = new Map();
+    for (let i = 0; i < l.length; i += 2) own.set(String(l[i]), Number(l[i + 1]));
+    reg[k] = { vals: true, own, full: 0, moved: 0 };
   }
   return reg;
 }
@@ -834,7 +893,7 @@ function sftkPiiPatternListV2() {
 // v2 shapes on top of v1's (sftkPiiPatternFormat handles the v1 ids and is
 // called for anything this one does not know). hex = SHA-256(salt | value);
 // persona = sftkPiiPersona(...) of the record, when the caller has one.
-function sftkPiiPatternFormatV2(hex, patternId, fieldDesc, srcValue, persona, domain, reg) {
+function sftkPiiPatternFormatV2(hex, patternId, fieldDesc, srcValue, persona, domain, reg, tryNo) {
   const n = BigInt('0x' + String(hex || '0'));
   const digits = (count, shift) => String((n / (10n ** BigInt(shift))) % (10n ** BigInt(count))).padStart(count, '0');
   const pick = (arr, shift) => arr[Number((n / (10n ** BigInt(shift))) % BigInt(arr.length))];
@@ -861,7 +920,7 @@ function sftkPiiPatternFormatV2(hex, patternId, fieldDesc, srcValue, persona, do
     out = sftkPiiIbanMake(country, digits(Math.min(30, bbanLen), 0));
   } else if (patternId === 'street') {
     const S = sftkPiiStreetLists();
-    const num = 1 + Number(n % 199n);
+    const num = 1 + Number(n % (tryNo ? 9999n : 199n));   // a street whose first address is held gets a house number from a longer range
     out = hebrew ? `${pick(S.he, 8)} ${num}` : `${num} ${pick(S.name, 8)} ${pick(S.kind, 16)}`;
   } else if (patternId === 'city') {
     const C = sftkPiiStreetLists(), list = hebrew ? C.cityHe : C.city;
@@ -1044,6 +1103,9 @@ if (typeof globalThis !== 'undefined') {
   globalThis.sftkPiiClaim           = sftkPiiClaim;
   globalThis.sftkPiiRegPack         = sftkPiiRegPack;
   globalThis.sftkPiiRegUnpack       = sftkPiiRegUnpack;
+  globalThis.sftkPiiOwnValuePattern = sftkPiiOwnValuePattern;
+  globalThis.sftkPiiRehash          = sftkPiiRehash;
+  globalThis.sftkPiiClaimValue      = sftkPiiClaimValue;
   globalThis.sftkPiiPersonaSeed     = sftkPiiPersonaSeed;
   globalThis.sftkPiiDomainSeed      = sftkPiiDomainSeed;
   globalThis.sftkPiiHasHebrew       = sftkPiiHasHebrew;

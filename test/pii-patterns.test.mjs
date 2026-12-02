@@ -18,7 +18,7 @@ const P = extractFunctions('sftk-pii.js', [
   'sftkPiiDetectPattern', 'sftkPiiPatternFormat', 'sftkPiiMaskValue',
   'sftkPiiMaskable', 'sftkPiiFormat', 'sftkPiiSuggest', 'sftkPiiNameLists',
   // PII v2 (2026-11-04): the v1 shapes are reached through the v2 shaper, and a suggestion carries its treatment
-  'sftkPiiPatternFormatV2', 'sftkPiiTreatmentForDetected', 'sftkPiiPersona', 'sftkPiiNameAt', 'sftkPiiClaim', 'sftkPiiRegPack', 'sftkPiiRegUnpack', 'sftkPiiHasHebrew', 'sftkPiiNameListsHe', 'sftkPiiStreetLists',
+  'sftkPiiPatternFormatV2', 'sftkPiiTreatmentForDetected', 'sftkPiiPersona', 'sftkPiiNameAt', 'sftkPiiClaim', 'sftkPiiRegPack', 'sftkPiiRegUnpack', 'sftkPiiOwnValuePattern', 'sftkPiiRehash', 'sftkPiiClaimValue', 'sftkPiiHasHebrew', 'sftkPiiNameListsHe', 'sftkPiiStreetLists',
   'sftkPiiPhoneKeepShape', 'sftkPiiRefillDigits', 'sftkPiiLuhnComplete', 'sftkPiiIbanValid', 'sftkPiiIbanMake', 'sftkPiiDateShift',
   'sftkPiiFindSpans', 'sftkPiiScrubText', 'sftkPiiPatternListV2',
 ]);
