@@ -7886,7 +7886,13 @@ const FieldCleaner = (() => {
     // The suggestion is preselected when there is one, else the switch-off; the diff and the button follow the choice.
     const vrChoice = !nf && type === 'ValidationRule';
     const vrOffXml = vrChoice ? (() => { const el = sftkMdFindElement(rec.innerXml, 'active', 0); return el ? rec.innerXml.slice(0, el.bodyStart) + 'false' + rec.innerXml.slice(el.bodyEnd) : ed.xml; })() : null;
-    let vrMode = vrChoice ? (ed.suggested ? 'remove' : 'off') : '';
+    // 2026-12-02 (owner: "yes, we should warn"): taking a condition out of a rule whose conditions must all be true
+    // leaves a rule that refuses MORE records. Then the switch-off is the way chosen first, the page says why, and a
+    // run that does not ask stops here to ask (planAsk below).
+    const vrStricter = vrChoice && !!ed.suggested && (ed.fires === 'more' || ed.fires === 'both');
+    const vrFormula = x => { const el = sftkMdFindElement(x, 'errorConditionFormula', 0); return el ? sftkMdUnescape(x.slice(el.bodyStart, el.bodyEnd)).replace(/\s+/g, ' ').trim() : ''; };
+    const vrWarn = vrStricter ? `<div class="fc-vr-warn" role="alert"><b>⚠ Taking the field out would make this rule refuse more records.</b> Today it refuses a record only when all of its conditions are true. Without the field's condition it refuses every record that meets the others:<div class="fc-vr-warn-f"><span class="xd-del">now</span> <code>${esc(vrFormula(rec.innerXml))}</code></div><div class="fc-vr-warn-f"><span class="xd-add">after</span> <code>${esc(vrFormula(ed.xml))}</code></div><b>What to do:</b> switch the rule off (chosen for you — it then refuses nothing and no longer blocks the delete), or ✎ edit the formula yourself. Choose ✂ only if the stricter rule is what you want.</div>` : '';
+    let vrMode = vrChoice ? (ed.suggested && !vrStricter ? 'remove' : 'off') : '';
     const gate = await sftkOrgWriteGate(_orgUrl);
     const inBox = !!_RULE_CONTAINERS[type];
     const cfEdit = _cfEditBlock('fcCfEdit', vrChoice ? rec.innerXml : ed.xml, { xml: true, what: 'the XML', name: inBox ? fullName.slice(fullName.indexOf('.') + 1) : fullName,
@@ -7896,7 +7902,7 @@ const FieldCleaner = (() => {
     const vrGo = { remove: '✂ Remove the conditions', off: '⏻ Switch the rule off', edit: '⬆ Deploy my edit' };
     const vrWay = (v, title, sub, off) => `<label class="fc-vr-way${off ? ' fc-vr-way-na' : ''}"><input type="radio" name="fcVrWay" value="${v}"${off ? ' disabled' : ''}${vrMode === v ? ' checked' : ''}><span><b>${title}</b><small>${esc(sub)}</small></span></label>`;
     const vrWays = vrChoice ? `<div class="fc-vr-ways" role="radiogroup" aria-label="What to do with the rule">
-      ${vrWay('remove', '✂ Remove the field’s conditions', ed.suggested ? `${ed.how[0]}. Read the formula that is left — it changes when the rule fires.` : `Not possible: ${String(ed.how[0] || '').replace(/ — so it has to be switched off$/, '')}.`, !ed.suggested)}
+      ${vrWay('remove', '✂ Remove the field’s conditions', ed.suggested ? `${ed.how[0]}. ${vrStricter ? 'The rule will then REFUSE MORE RECORDS than it does now — see above.' : ed.fires === 'fewer' ? 'The rule will then refuse fewer records than it does now. Read the formula that is left.' : 'Read the formula that is left — it changes when the rule fires.'}` : `Not possible: ${String(ed.how[0] || '').replace(/ — so it has to be switched off$/, '')}.`, !ed.suggested)}
       ${vrWay('off', '⏻ Switch the rule off', 'The formula stays as it is. An inactive rule does not block the delete, but it cannot be switched on again until its formula is fixed.')}
       ${vrWay('edit', '✎ Edit the rule myself', 'Change the formula by hand — exactly your text is deployed.')}
     </div><div id="fcVrDiff">${vrDiff(vrMode)}</div>` : '';
@@ -7911,7 +7917,7 @@ const FieldCleaner = (() => {
         ? `${ico} <strong>Choose what happens to the rule.</strong> The rule as it is now is kept as a <strong>restore point</strong>: ↩ Undo in History puts it back.`
         : `${ico} <strong>${esc(ed.how.join('; '))}.</strong> Only the field’s own places change — everything else in the ${esc(spec.what)} is deployed back exactly as Salesforce returned it. The ${esc(spec.what)} as it is now is kept as a <strong>restore point</strong>: ↩ Undo in History (or ↩ Restore points, in History) deploys it back.`, needsCheckbox: false, cls: 'sftk-rev-newver' },
       undoHint: 'Undo in History',
-      extraHtml: vrChoice ? `${vrWays}${cfEdit.html}` : `${diffHd}${_xmlDiffHtml(rec.innerXml, ed.xml)}${cfEdit.html}`,
+      extraHtml: vrChoice ? `${vrWarn}${vrWays}${cfEdit.html}` : `${diffHd}${_xmlDiffHtml(rec.innerXml, ed.xml)}${cfEdit.html}`,
       confirmLabel: vrChoice ? vrGo[vrMode] : `${ico} ${verb} in the ${spec.what}`,
       production: gate.production ? { label: gate.label } : null,
       onRender: () => {

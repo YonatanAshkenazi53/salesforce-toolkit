@@ -28,6 +28,25 @@ function sftkProgFmtSec(s) {
   return m ? `${h} h ${m} min` : `${h} h`;
 }
 
+// 2026-12-02 (owner, a Field Cleaner run: "at was first 5 mins and became 26 mins now..", "time is not reliable.").
+// The count estimate was time-so-far / items-done x items-left: one item that hangs made the time so far grow every
+// second, and that was multiplied by every item still to come. Now each count update leaves a sample (the
+// milliseconds one item took), the estimate is the MIDDLE sample x the items left, and the time the item in work
+// has taken beyond a usual one is not multiplied: the line says that this one is slow instead.
+//   st.itemMs: the samples; st.itemAt: when the count last moved; st.stepK: how many items the last update settled
+function sftkProgMedian(list) {
+  const a = (Array.isArray(list) ? list : []).filter(x => x >= 0).slice().sort((x, y) => x - y);
+  if (!a.length) return 0;
+  return a.length % 2 ? a[(a.length - 1) / 2] : (a[a.length / 2 - 1] + a[a.length / 2]) / 2;
+}
+// Is the item in work taking much longer than the others did? → the milliseconds it has taken so far, or 0. PURE.
+function sftkProgSlowNow(st, now) {
+  if (!st || st.mode !== 'count' || !Array.isArray(st.itemMs) || st.itemMs.length < 3 || !(st.itemAt > 0)) return 0;
+  if ((st.done || 0) >= (st.total || 0)) return 0;
+  const cur = (now || Date.now()) - st.itemAt;
+  const usual = sftkProgMedian(st.itemMs) * Math.max(1, st.stepK || 1);
+  return cur > Math.max(3 * usual, 10000) ? cur : 0;
+}
 // The seconds left, or null when nothing honest can be said yet.
 //   st: { mode, startedAt, legs, idx, doneW, doneMs, legAt, done, total, lastMs }
 function sftkProgEta(st, now) {
@@ -46,6 +65,10 @@ function sftkProgEta(st, now) {
     if (done >= total) return 0;
     // the rate so far, once three items have settled and 1.5 s have passed
     const did = done - (st.base || 0);   // items THIS run settled — a warm cache starts the count above zero
+    if (Array.isArray(st.itemMs) && st.itemMs.length >= 3 && st.itemAt > 0) {
+      const med = sftkProgMedian(st.itemMs), usual = med * Math.max(1, st.stepK || 1);
+      return Math.max(1, (med * (total - done) - Math.min(now - st.itemAt, usual)) / 1000);
+    }
     if (did >= 3 && elapsed >= 1500) return Math.max(1, (elapsed / did) * (total - done) / 1000);
     return st.lastMs ? Math.max(1, (st.lastMs - elapsed) / 1000) : null;
   }
@@ -71,6 +94,8 @@ function sftkProgLine(st, now) {
   else if (elapsed >= 3) parts.push(`${sftkProgFmtSec(elapsed)} so far`);
   else parts.push('estimating…');
   if (st.lastMs > 0 && (st.mode === 'open' || eta == null)) parts.push(`last time ${sftkProgFmtSec(st.lastMs / 1000)} here`);
+  const slow = sftkProgSlowNow(st, now);
+  if (slow) parts.push(`this one is taking longer than the others (${sftkProgFmtSec(slow / 1000)} so far) — Salesforce is slow to answer; the time left counts the others at their usual pace`);
   if (st.found) parts.push(`${st.found.toLocaleString('en-US')} ${st.foundWord || 'found'} so far`);
   if (st.note) parts.push(st.note);
   return parts.join(' · ');
@@ -189,6 +214,7 @@ function sftkItemLineText(leg, wrote, sec) {
       idx: 0, doneW: 0, doneMs: 0, legAt: Date.now(), startedAt: Date.now(),
       done: opts.done || 0, base: opts.done || 0, total: opts.total > 0 ? opts.total : 0, unit: opts.unit || '',
       found: 0, foundWord: opts.foundWord || '', note: '', lastMs: 0, finished: false,
+      itemMs: [], itemAt: Date.now(), stepK: 1,
     };
     const key = opts.key ? `${opts.key}@${host(opts.orgUrl)}` : '';
     const el = document.createElement('div');
@@ -243,7 +269,14 @@ function sftkItemLineText(leg, wrote, sec) {
         st.doneMs += now - st.legAt; st.legAt = now; st.idx = i;
         paint(); return h;
       },
-      count(done, total) { st.mode = 'count'; st.done = Math.max(0, done || 0); if (total > 0) st.total = total; paint(); return h; },
+      count(done, total) {
+        const was = st.mode === 'count' ? (st.done || 0) : null, nowMs = Date.now();
+        st.mode = 'count'; st.done = Math.max(0, done || 0); if (total > 0) st.total = total;
+        // a sample per update: what one item took (see sftkProgEta)
+        if (was != null && st.done > was) { const k = st.done - was; st.itemMs.push((nowMs - st.itemAt) / k); if (st.itemMs.length > 60) st.itemMs.shift(); st.stepK = k; st.itemAt = nowMs; }
+        else if (was == null) st.itemAt = nowMs;
+        paint(); return h;
+      },
       found(n) { st.found = n || 0; paint(); return h; },
       say(text) { const m = el.querySelector('.sftk-prog-msg'); if (m) m.textContent = text; return h; },
       note(text) { st.note = text || ''; paint(); return h; },

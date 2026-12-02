@@ -1012,35 +1012,45 @@ function sftkFormulaDropField(formula, objApi, fieldApi, namesFn, ctxObj) {
   // does the bracket opened at `open` close at the very end of t?
   const wraps = (t, open) => { let end = -1; scan(t.slice(open), (i, depth, close) => { if (close && depth === 0) { end = open + i; return false; } }); return end === t.length - 1; };
   let n = 0;
-  const some = (parts, op) => { const kept = parts.map(drop).filter(x => x != null); return kept.length ? kept.join(op) : null; };
-  const drop = expr => {
+  // 2026-12-02 (live on npc2: AND(ISPICKVAL(Color, "Red"), ISBLANK(Tag__c)) became ISPICKVAL(Color, "Red") and the rule,
+  // still active, refused every red record; owner: "yes, we should warn"). What a cut does to WHEN the formula is
+  // true: a condition taken out of a group whose conditions must ALL hold leaves a formula that is true more often;
+  // out of a group where ANY may hold, less often; under a NOT it is the other way round.
+  const effects = new Set();
+  const note = (all, neg, removed, kept) => { if (removed && kept) effects.add(all !== neg ? 'more' : 'fewer'); };
+  const some = (parts, op, neg) => { const kept = parts.map(p => drop(p, neg)).filter(x => x != null); note(op.trim() === '&&', neg, parts.length - kept.length, kept.length); return kept.length ? kept.join(op) : null; };
+  const drop = (expr, neg) => {
     const t = String(expr).trim();
     if (!names(t)) return t;
     const ors = split(t, '||');
-    if (ors.length > 1) return some(ors, ' || ');
+    if (ors.length > 1) return some(ors, ' || ', neg);
     const ands = split(t, '&&');
-    if (ands.length > 1) return some(ands, ' && ');
+    if (ands.length > 1) return some(ands, ' && ', neg);
     const fn = /^(AND|OR)\s*\(/i.exec(t);
     if (fn && wraps(t, fn[0].length - 1)) {
-      const kept = split(t.slice(fn[0].length, -1), ',').map(drop).filter(x => x != null);
+      const args = split(t.slice(fn[0].length, -1), ',');
+      const kept = args.map(a => drop(a, neg)).filter(x => x != null);
+      note(/^and$/i.test(fn[1]), neg, args.length - kept.length, kept.length);
       if (!kept.length) return null;
       if (kept.length > 1) return `${fn[1]}(${kept.join(', ')})`;
       return (split(kept[0], '||').length > 1 || split(kept[0], '&&').length > 1) ? `(${kept[0]})` : kept[0];
     }
-    if (t[0] === '(' && wraps(t, 0)) { const r = drop(t.slice(1, -1)); return r == null ? null : `(${r})`; }
+    if (t[0] === '(' && wraps(t, 0)) { const r = drop(t.slice(1, -1), neg); return r == null ? null : `(${r})`; }
     const not = /^NOT\s*\(/i.exec(t);
-    if (not && wraps(t, not[0].length - 1)) { const r = drop(t.slice(not[0].length, -1)); return r == null ? null : `NOT(${r})`; }
+    if (not && wraps(t, not[0].length - 1)) { const r = drop(t.slice(not[0].length, -1), !neg); return r == null ? null : `NOT(${r})`; }
     n++;
     return null;   // one condition that uses the field
   };
   const src = String(formula || '');
   if (!names(src)) return { mode: 'none' };
-  const text = drop(src);
+  const text = drop(src, false);
   if (text == null) return { mode: 'whole', n, why: 'all' };
+  // fires: the formula that is left is true 'more' often, 'fewer' times, or 'both' (some cuts each way)
+  const fires = effects.size === 2 ? 'both' : effects.size === 1 ? [...effects][0] : null;
   // does what is left still test anything? (a field, a function on one, $User… — not just TRUE / FALSE / numbers)
   const words = (text.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, '""').match(/[A-Za-z_$][A-Za-z0-9_.$]*/g) || [])
     .filter(w => !/^(TRUE|FALSE|NULL|AND|OR|NOT)$/i.test(w));
-  return words.length ? { mode: 'operand', text, n } : { mode: 'whole', n, why: 'constant', left: text };
+  return words.length ? { mode: 'operand', text, n, fires } : { mode: 'whole', n, why: 'constant', left: text };
 }
 // The search layouts of an object that list the field (user 2026-11-10: "also, what about search layouts?"). They
 // live inside the object's own metadata (<searchLayouts>), one element per listed field; a custom field is written
@@ -1142,7 +1152,7 @@ function sftkMdEditField(type, innerXml, objApi, fieldApi, newField) {
   const _act = v => /^(task|event|activity)$/i.test(String(v || '').trim());
   const ownApi = (/__c$/i.test(String(fieldApi || '')) && _act(objApi)) ? 'Activity' : objApi;
   const how = [];
-  let xml = before, refused = null, off = false, suggested = false, unsure = false;
+  let xml = before, refused = null, off = false, suggested = false, unsure = false, fires = null;
   const refuse = why => { if (!refused) refused = why; };
   // a refusal because WHOSE field a mention is cannot be told: the component may well still name the field, so the
   // result says so (unsure) — field-cleaner.js's "does it still name it?" probe used to read every refusal as "no", and
@@ -1283,6 +1293,7 @@ function sftkMdEditField(type, innerXml, objApi, fieldApi, newField) {
         xml = xml.slice(0, fe.bodyStart) + sftkMdEscape(d.text) + xml.slice(fe.bodyEnd);
         if (ed.n) { xml = texts(xml, 'errorDisplayField').xml; }
         suggested = true;
+        fires = d.fires || null;   // a validation rule refuses a record when its formula is true: 'more' = it will refuse more records
         how.push(`${plural(d.n, 'condition')} that use${d.n === 1 ? 's' : ''} the field taken out of the formula — the rule stays active on its other conditions`);
         if (ed.n) how.push(edWhat);
         break;
@@ -1722,7 +1733,7 @@ function sftkMdEditField(type, innerXml, objApi, fieldApi, newField) {
   // (present only when true, so a plain refusal keeps its exact shape)
   if (refused) return unsure ? { xml: before, changed: false, how: [], refused, unsure } : { xml: before, changed: false, how: [], refused };
   // off: the edit switches a validation rule off; suggested: the edit is a proposal the user should read and may edit
-  return { xml, changed: xml !== before, how, refused: null, off, suggested };
+  return { xml, changed: xml !== before, how, refused: null, off, suggested, ...(fires ? { fires } : {}) };
 }
 // Which ways a kind has: ✂ remove and/or ⇄ replace. Formula-ish kinds are
 // Replace only; the rest can take the field out of their structure. null =

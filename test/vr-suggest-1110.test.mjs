@@ -11,14 +11,14 @@ const d = f => M.sftkFormulaDropField(f, 'Account', 'F__c');
 
 describe('sftkFormulaDropField', () => {
   it('takes a condition out of && and || and keeps the rest as written', () => {
-    expect(d('ISBLANK(F__c) && G__c = 1')).toEqual({ mode: 'operand', text: 'G__c = 1', n: 1 });
-    expect(d('a__c || b__c && F__c > 1')).toEqual({ mode: 'operand', text: 'a__c || b__c', n: 1 });
+    expect(d('ISBLANK(F__c) && G__c = 1')).toEqual({ mode: 'operand', text: 'G__c = 1', n: 1, fires: 'more' });
+    expect(d('a__c || b__c && F__c > 1')).toEqual({ mode: 'operand', text: 'a__c || b__c', n: 1, fires: 'more' });
     expect(d('(F__c = 1 || G__c = 2) && H__c').text).toBe('(G__c = 2) && H__c');
   });
   it('takes an argument out of AND( ) and OR( ), nested, and unwraps a call left with one argument', () => {
     expect(d('AND(ISBLANK(F__c), ISPICKVAL(Stage,"Won"))').text).toBe('ISPICKVAL(Stage,"Won")');
     expect(d('AND(F__c = "a", OR(X__c, Y__c))').text).toBe('OR(X__c, Y__c)');
-    expect(d('OR(A__c, AND(B__c, F__c = "x)"), LEN(F__c) > 3) && C__c')).toEqual({ mode: 'operand', text: 'OR(A__c, B__c) && C__c', n: 2 });
+    expect(d('OR(A__c, AND(B__c, F__c = "x)"), LEN(F__c) > 3) && C__c')).toEqual({ mode: 'operand', text: 'OR(A__c, B__c) && C__c', n: 2, fires: 'both' });
     expect(d('AND(F__c = 1, A__c || B__c) && C__c').text).toBe('(A__c || B__c) && C__c');
   });
   it('nothing left: the field is in every condition, or the formula is one condition', () => {
@@ -33,7 +33,7 @@ describe('sftkFormulaDropField', () => {
     expect(d('ISBLANK(F__c) || $User.Alias = "x"').mode).toBe('operand');
   });
   it('several fields, the field several times, and inside NOT( )', () => {
-    expect(d('AND(ISBLANK(F__c), ISBLANK(Name), LEN(F__c) > 5, Amount__c > 0)')).toEqual({ mode: 'operand', text: 'AND(ISBLANK(Name), Amount__c > 0)', n: 2 });
+    expect(d('AND(ISBLANK(F__c), ISBLANK(Name), LEN(F__c) > 5, Amount__c > 0)')).toEqual({ mode: 'operand', text: 'AND(ISBLANK(Name), Amount__c > 0)', n: 2, fires: 'more' });
     expect(d('NOT(OR(ISBLANK(F__c), ISBLANK(Name)))').text).toBe('NOT(ISBLANK(Name))');
     expect(d('Amount__c > F__c && Name <> ""').text).toBe('Name <> ""');
   });
@@ -47,7 +47,7 @@ describe('sftkFormulaDropField', () => {
 describe('the confirm of ✂ on a validation rule offers three ways', () => {
   it('remove the suggested conditions, switch the rule off, or edit by hand — chosen in the dialog', () => {
     for (const v of ["vrWay('remove'", "vrWay('off'", "vrWay('edit'"]) expect(FC).toContain(v);
-    expect(FC).toContain("let vrMode = vrChoice ? (ed.suggested ? 'remove' : 'off') : '';");
+    expect(FC).toContain("let vrMode = vrChoice ? (ed.suggested && !vrStricter ? 'remove' : 'off') : '';");
     expect(FC).toContain("remove: '✂ Remove the conditions', off: '⏻ Switch the rule off', edit: '⬆ Deploy my edit'");
   });
   it('remove is not offered when the rule cannot work without the field, and says why', () => {

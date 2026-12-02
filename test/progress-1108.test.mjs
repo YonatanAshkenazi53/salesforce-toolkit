@@ -6,7 +6,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { extractFunctions } from './extract.mjs';
 
-const P = extractFunctions('sftk-progress.js', ['sftkProgFmtSec', 'sftkProgEta', 'sftkProgLine']);
+const P = extractFunctions('sftk-progress.js', ['sftkProgFmtSec', 'sftkProgMedian', 'sftkProgSlowNow', 'sftkProgEta', 'sftkProgLine']);
 const SRC = readFileSync(new URL('../sftk-progress.js', import.meta.url), 'utf8');
 const POP = readFileSync(new URL('../popup.js', import.meta.url), 'utf8');
 const HTML = readFileSync(new URL('../popup.html', import.meta.url), 'utf8');
