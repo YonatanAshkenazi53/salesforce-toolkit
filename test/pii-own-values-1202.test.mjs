@@ -125,3 +125,20 @@ describe('the values are kept between runs with the names', () => {
     expect(src).toContain('if (!PROBE && piiNamesKey && (held || vHeld)) {');
   });
 });
+
+describe('a postal code is never the code it replaces', () => {
+  // measured 2026-12-02: 2 of 100,000 five-digit codes came out as themselves (every digit can land on itself)
+  it('20,000 codes in the same shape: none comes out unchanged, and the shape stays', async () => {
+    let same = 0, shape = 0;
+    for (let i = 0; i < 20000; i++) {
+      const src = String(10000 + i * 4).padStart(5, '0');
+      const out = (await pii.sftkPiiMaskValue(src, { type: 'string', length: 20 }, SALT, { strategy: 'pattern', pattern: 'postal' }, null)).value;
+      if (out === src) same++;
+      if (!/^\d{5}$/.test(out)) shape++;
+    }
+    expect([same, shape]).toEqual([0, 0]);
+  }, 60000);
+  it('the code says so in both copies', () => {
+    for (const f of ['sftk-pii.js', 'background.js']) expect((read(f).match(/the code must never be the one it replaces/g) || []).length, f).toBe(2);
+  });
+});

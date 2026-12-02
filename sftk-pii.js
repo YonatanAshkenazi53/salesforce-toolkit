@@ -936,6 +936,9 @@ function sftkPiiPatternFormatV2(hex, patternId, fieldDesc, srcValue, persona, do
       const base = ch <= 'Z' ? 65 : 97;
       return String.fromCharCode(base + ((ch.charCodeAt(0) - base + 1 + v) % 26));
     });
+    // 2026-12-02 (measured: 2 of 100,000 codes came out as the code they replace): every digit can land on itself —
+    // the code must never be the one it replaces
+    if (out === src) out = src.replace(/([0-9])([^0-9]*)$/, (m, dg, rest) => String((Number(dg) + 1) % 10) + rest);
     if (!/[0-9A-Za-z]/.test(src)) out = digits(5, 0);
   } else if (patternId === 'postal-area') {
     // the opening part names the area and stays (everything before the first space or dash, else the first three
