@@ -7111,3 +7111,17 @@ a.ds-dep-open:hover { text-decoration: underline; }
 .ds-dupt-open a { margin-right: 10px; }
 .ds-dupt-act { text-align: right !important; white-space: nowrap; width: 1%; }
 .ds-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* History: a dry run's updates on its card, and a run side by side with the dry run before it (owner 2026-12-02) */
+.ds-hist-op { font-size: 10.5px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--subtext); }
+.ds-hist-drycmp { margin: 8px 0 4px; border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; background: var(--surface); }
+.ds-hist-drycmp > summary { cursor: pointer; font-size: 12.5px; color: var(--text); padding: 2px 0; }
+.ds-hist-drycmp > summary b { font-weight: 600; }
+.ds-drycmp-t { margin-top: 6px; }
+.ds-drycmp-t thead th { text-align: left; white-space: nowrap; }
+.ds-drycmp-t thead tr:first-child th[colspan] { text-align: center; border-bottom: 1px solid var(--border); }
+.ds-drycmp-t .ds-drycmp-n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ds-drycmp-t thead tr:last-child th { text-align: right; font-weight: 500; }
+.ds-drycmp-t .ds-drycmp-real { border-left: 1px solid var(--border); }
+.ds-drycmp-why { margin-top: 4px; font-size: 11.5px; color: var(--text); line-height: 1.5; }
+.ds-drycmp-note { margin-top: 6px; font-size: 11.5px; color: var(--subtext); }

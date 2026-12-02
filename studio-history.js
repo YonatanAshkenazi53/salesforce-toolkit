@@ -465,6 +465,47 @@ window.sftkHistExportOne = function (id) {
 window.sftkHistExportAll = function () { _histShowExportAllModal(); };
 
 // PURE. One sentence for a run: what it did, where, and what failed.
+// PURE. The update half of a dry run's chip: what the dry run said about the updates of one object.
+// u = run.probe.updates[obj] { probed, wouldWrite, refused, unchecked, sampledOf } → html, '' when none were checked.
+function sftkHistProbeUpdateParts(u) {
+  const n = k => Number(u && u[k]) || 0, f = v => Number(v).toLocaleString('en-US');
+  if (!u || !(n('probed') || n('unchecked'))) return '';
+  const parts = [`<span class="ds-rec-tag ds-rec-tag-upd">${f(n('wouldWrite'))} would be written</span>`];
+  if (n('refused')) parts.push(`<span class="ds-rec-tag ds-rec-tag-fail">${f(n('refused'))} refused</span>`);
+  if (n('unchecked')) parts.push(`<span class="ds-rec-tag" title="The dry run could not check these updates — its log says why.">${f(n('unchecked'))} not checked</span>`);
+  return parts.join(' ');
+}
+// PURE. A run that followed a dry run of the same selection, side by side with it (owner 2026-12-02: "i want to see
+// what the dry run gave and also see what went in the deploy"). The comparison was made at the end of the run and
+// said in its log only; the card now holds it. run.dryCompare = { dryRunAt, same, rows: [{ obj, op, dryW, dryR,
+// dryNotChecked, realW, realR, partial, same, onlyReal, onlyDry }] } (sftkDryVsReal).
+function sftkHistDryCompareHtml(run) {
+  const c = run && run.dryCompare;
+  if (!c || !Array.isArray(c.rows) || !c.rows.length) return '';
+  const f = v => (Number(v) || 0).toLocaleString('en-US');
+  const names = l => (l || []).slice(0, 5).map(x => `${esc(x.label || x.id)}${x.error ? ` <span class="ds-dep-muted">(${esc(String(x.error).replace(/\s+/g, ' ').slice(0, 110))})</span>` : ''}`).join(' · ') + ((l || []).length > 5 ? ` and ${(l || []).length - 5} more` : '');
+  const row = r => {
+    const why = [];
+    if (r.partial) why.push('The dry run did not check every selected record.');
+    if ((r.onlyReal || []).length) why.push(`Refused in the run and not in the dry run: ${names(r.onlyReal)}`);
+    if ((r.onlyDry || []).length) why.push(`Refused in the dry run and not in the run: ${names(r.onlyDry)}`);
+    return `<tr class="${r.same ? '' : 'ds-drycmp-diff'}">
+        <th scope="row">${esc(r.obj)}</th><td>${esc(r.op)}</td>
+        <td class="ds-drycmp-n">${f(r.dryW)}</td><td class="ds-drycmp-n">${f(r.dryR)}${r.dryNotChecked ? ` <span class="ds-dep-muted" title="Children of a refused parent: the dry run does not send them.">+ ${f(r.dryNotChecked)} not checked</span>` : ''}</td>
+        <td class="ds-drycmp-n ds-drycmp-real">${f(r.realW)}</td><td class="ds-drycmp-n">${f(r.realR)}</td>
+        <td>${r.same ? '<span class="ds-rec-tag ds-rec-tag-ins">same</span>' : '<span class="ds-rec-tag ds-rec-tag-fail">differs</span>'}${why.length ? `<div class="ds-drycmp-why">${why.join('<br>')}</div>` : ''}</td>
+      </tr>`;
+  };
+  return `<details class="ds-hist-drycmp"${c.same ? '' : ' open'}>
+      <summary><b>Dry run and this run${c.dryRunAt ? `, dry run ${esc(timeAgo(c.dryRunAt))}` : ''}:</b> ${c.same ? 'the run did what the dry run said' : 'they differ'}</summary>
+      <table class="ds-dupt ds-drycmp-t">
+        <thead><tr><th scope="col" rowspan="2">Object</th><th scope="col" rowspan="2">Operation</th><th scope="colgroup" colspan="2">The dry run said</th><th scope="colgroup" colspan="2">The run did</th><th scope="col" rowspan="2">Result</th></tr>
+          <tr><th scope="col">would be written</th><th scope="col">refused</th><th scope="col">written</th><th scope="col">refused</th></tr></thead>
+        <tbody>${c.rows.map(row).join('')}</tbody>
+      </table>
+      ${c.same ? '' : '<div class="ds-drycmp-note">A dry run cannot see a record that duplicates another record of the same run, a rule that depends on records written earlier in the run, or a change made in the target since. To see how things stand now, scan again and run the dry run again.</div>'}
+    </details>`;
+}
 function _histSentence(run) {
   const t = histRunTotals(run);
   const tgt = orgLabel(run.targetOrg || ''), src = orgLabel(run.sourceOrg || '');
@@ -647,7 +688,10 @@ function renderHistory() {
                 if (a.unreached) parts.push(`<span class="ds-rec-tag ds-rec-tag-fail" title="The rounds ran out before Salesforce got to these.">${a.unreached} not reached</span>`);
                 if (a.unbuilt)   parts.push(`<span class="ds-rec-tag ds-rec-tag-fail" title="Selected, but the dry run stopped before these records were put in a transaction — they were never checked.">${a.unbuilt.toLocaleString('en-US')} never checked</span>`);
                 if (a.sampledOf) parts.push(`<span class="ds-rec-tag" title="A dry run sends the first 200 records of each object.">a sample of ${a.sampledOf.toLocaleString('en-US')}</span>`);
-                return `<span class="ds-summary-chip"><strong>${esc(obj)}</strong> · ${parts.join(' ')}</span>`;
+                // 2026-12-02: the updates a dry run checked were on the page ("4 would be refused") and not on this card (3)
+                const up = sftkHistProbeUpdateParts(run.probe && run.probe.updates && run.probe.updates[obj]);
+                const insShown = !up || Number(a.probed) > 0 || Number(a.unbuilt) > 0 || Number(a.unreached) > 0;
+                return `<span class="ds-summary-chip"><strong>${esc(obj)}</strong> · ${insShown ? `${up ? '<span class="ds-hist-op">insert</span> ' : ''}${parts.join(' ')}` : ''}${up ? `${insShown ? ' · ' : ''}<span class="ds-hist-op">update</span> ${up}` : ''}</span>`;
               }
               const isRec = run.kind === 'reconcile' ||
                             s.inserted != null || s.updated != null || s.deleted != null || s.pulled != null;
@@ -718,8 +762,9 @@ function renderHistory() {
                 ? `${s.upsertCreated || 0}↑ ${s.upsertUpdated || 0}↻`
                 : `${s.created || 0}↑`;
               return `<span class="ds-summary-chip" title="${esc(chipTitle)}">${esc(obj)}: ${headCounts}${verifiedMark}${s.failed ? ' '+s.failed+'✗' : ''}${s.unconfirmed ? ' '+s.unconfirmed+'?' : ''}${s.notProcessed ? ' '+s.notProcessed+'⏸' : ''}${s.personContactsSkipped ? ' '+s.personContactsSkipped+'👤' : ''}${s.connected ? ' '+s.connected+'🔗' : ''}${s.viaBulk ? ' <span style="opacity:.75">⚡ via Bulk API</span>' : ''}</span>`;
-            }).join('')}
+            }).join('')}${isProbe ? Object.keys((run.probe && run.probe.updates) || {}).filter(o => !(run.summary || {})[o]).map(o => { const up = sftkHistProbeUpdateParts(run.probe.updates[o]); return up ? `<span class="ds-summary-chip"><strong>${esc(o)}</strong> · <span class="ds-hist-op">update</span> ${up}</span>` : ''; }).join('') : ''}
           </div>
+          ${sftkHistDryCompareHtml(run)}
           ${(() => {
             // Record links. Written records open in the TARGET org. Failed
             // records split by kind: failed UPDATES also open in the target

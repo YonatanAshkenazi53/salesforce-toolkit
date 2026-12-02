@@ -141,6 +141,10 @@ extensions containing root files that start with `_`).
 - **The Deploy page's actions sit with the orgs** (2026-11-10). 🎭 Suggest PII, the scan of every object and ✓ Tick every insert moved from under the table into the "Between which orgs" card. Scan all and Rescan all are one button: it reads every object, and says which ones were never read.
 - **⏻ Flow switches shows the switch, not the API version** (2026-11-10). Each row carries ON/OFF and the flow version that runs; the API version lives in ⚙ API versions.
 
+### History: a run next to the dry run before it (2026-12-02)
+
+When you deploy the selection a dry run has just checked, the run's card in History now holds a table of the two: for every object and operation, what the dry run said would be written and refused, what the run wrote and refused, and whether they agree. A record refused in only one of them is named with its error. A dry run's own card now shows its updates as well as its inserts.
+
 ### Data Studio
 - **The matching section reads in layers** (2026-11-08): the key as one
   sentence on top — "Key · Account Name · Two records are the same when this field is equal on both sides" — with
