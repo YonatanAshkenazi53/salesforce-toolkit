@@ -245,7 +245,7 @@ describe('SOURCE: executeProfileTransfer wires every write path through the mask
   it('lookup-match bridges mask covered anchors (or skip) instead of querying raw', () => {
     expect(engine).toContain('sftkPiiMaskAnchorMap(srcAnchorMap, piiPolicy[anchorKey], aFieldDesc, piiSalt)');
     expect(engine).toContain('sftkPiiRulesForObject(piiPolicy, objType, descRes.fields)');
-    expect(engine).toContain('sftkPiiMaskRows(recs, objType, piiRules, piiSalt, piiCache)');
+    expect(engine).toContain('sftkPiiMaskRows(recs, objType, piiRules, piiSalt, piiCache, piiReg)');
   });
 
   it('the child-first connect step writes only idMap TARGET ids — never source values', () => {

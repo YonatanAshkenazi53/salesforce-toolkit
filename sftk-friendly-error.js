@@ -228,6 +228,17 @@ function sftkFriendlyError(raw, opts) {
     out.hint = 'Try again shortly. Your session is fine; reconnecting will not help.';
     return out;
   }
+  // 2026-12-02: a request Salesforce did not answer came out raw, with the request's address in it ("Request
+  // timed out after 30 s — URL: https://…/tooling/sobjects/Flow/301…"). The address helps nobody on the screen.
+  {
+    const tm = /Request timed out after (\d+) ?s/i.exec(s);
+    if (tm) {
+      out.type = 'timeout';
+      out.message = `Salesforce did not answer within ${tm[1]} seconds`;
+      out.hint = 'The org is slow or busy right now. A read can simply be run again; after a write, check what was written before running it again. Your session is fine; reconnecting will not help.';
+      return out;
+    }
+  }
   // A dead org address (a deleted sandbox, a renamed My Domain) fails exactly like a dropped network, so the hint
   // names both (2026-11-15).
   if (/Failed to fetch|NetworkError when attempting to fetch|net::ERR_(INTERNET_DISCONNECTED|NETWORK_CHANGED|NAME_NOT_RESOLVED|CONNECTION_)/i.test(s)) {

@@ -278,7 +278,7 @@ async function sftkPiiMaskValue(value, fieldDesc, salt, rule, ctx) {
   // A shape the field can't hold comes back null and COUNTED, never truncated.
   if (strategy === 'pattern' && rule.pattern) {
     const c = ctx || {};
-    const shaped = sftkPiiPatternFormatV2(await sftkPiiHashHex(value, salt), rule.pattern, fieldDesc, value, c.persona || null, c.domain || null);
+    const shaped = sftkPiiPatternFormatV2(await sftkPiiHashHex(value, salt), rule.pattern, fieldDesc, value, c.persona || null, c.domain || null, c.reg || null);
     return shaped == null ? { value: null, action: 'nulled' } : { value: shaped, action: 'hashed' };
   }
   if (strategy === 'hash' && sftkPiiMaskable(fieldDesc)) {
@@ -422,7 +422,7 @@ function sftkPiiPatternList() {
     { id: 'credit-card', label: 'Credit card', sample: '4539578763621486',
       caveat: 'Luhn-valid so payment validation passes; derived from the hash, never a live card.' },
     { id: 'person-name', label: 'Person name', sample: 'Yael Cohen',
-      caveat: 'A different REAL-looking name, so a seeded sandbox stays readable. Names repeat across a large set — they identify nobody, but they are not unique either.' },
+      caveat: 'A different REAL-looking name, so a seeded sandbox stays readable. In a run every different person gets a name of their own, and the same person always gets the same one.' },
     { id: 'first-name', label: 'First name only', sample: 'Yael',
       caveat: 'For FirstName fields. Same list as Person name.' },
     { id: 'last-name', label: 'Last name only', sample: 'Cohen',
@@ -435,34 +435,96 @@ function sftkPiiPatternList() {
 }
 
 function sftkPiiNameLists() {
-  return {
-    first: ['Dana', 'Yael', 'Noa', 'Tamar', 'Maya', 'Shira', 'Adi', 'Lior',
-      'Omer', 'Roni', 'Amit', 'Gal', 'Yuval', 'Eden', 'Tal', 'Nadav',
-      'Itai', 'Eitan', 'Guy', 'Ido', 'Alon', 'Ron', 'Erez', 'Oren',
-      'Avi', 'Yossi', 'Moshe', 'David', 'Sarah', 'Rivka', 'Esther', 'Anna',
-      'Maria', 'John', 'Emma', 'Liam', 'Olivia', 'Noah', 'Ava', 'James',
-      'Sophia', 'Daniel', 'Mia', 'Michael', 'Laura', 'Thomas', 'Julia',
-      'Peter', 'Nina', 'Marco', 'Elena', 'Ahmed', 'Layla', 'Omar', 'Fatima',
-      'Chen', 'Priya', 'Raj', 'Sofia', 'Diego', 'Ines', 'Lucas', 'Clara', 'Hugo'],
+  // built once: the lists are long (2026-12-02, owner: "every name should give a new unique name") — 460 first
+  // names by 916 last names, so a run of 100,000 different people finds a full name for each
+  if (sftkPiiNameLists.memo) return sftkPiiNameLists.memo;
+  const f = (
+    'Dana Yael Noa Tamar Maya Shira Sarah Rivka Esther Anna Maria Emma Olivia Ava Sophia Mia Laura Julia Nina Elena Layla Fatima Priya Sofia Ines Clara ' +
+    'Hannah Leah Rachel Miriam Naomi Ruth Abigail Michal Hadas Liat Keren Orly Sigal Anat Efrat Galit Hila Inbal Merav Osnat Revital Shani Talia Vered ' +
+    'Yifat Alice Amelia Charlotte Isabella Evelyn Harper Ella Grace Chloe Lily Zoe Nora Hazel Violet Aurora Stella Lucy Ruby Ivy Eva Iris Jane Kate Emily ' +
+    'Megan Nicole Rebecca Sandra Teresa Ursula Vanessa Wendy Yvonne Carmen Lucia Paula Marta Irene Silvia Beatriz Camila Valentina Gabriela Daniela Natalia ' +
+    'Adriana Bianca Chiara Giulia Francesca Elisa Greta Ingrid Astrid Freya Sigrid Helga Katja Anja Petra Monika Agnes Dorota Ewa Irina Olga Tatiana ' +
+    'Svetlana Aisha Amira Leila Nadia Salma Yasmin Zainab Mariam Anjali Deepa Kavita Meera Neha Pooja Mei Yuki Sakura Hana Aiko Keiko Linh Thuy Amara ' +
+    'Chioma Zuri Nia Helen Diana Fiona Gemma Heidi Joanna Karen Linda Martha Nancy Pamela Rosa Susan Tina Vera Willa Ximena Zelda Adele Bella Cora Delia ' +
+    'Edith Flora Gloria Hilda Isla June Kira Lena Mona Nelly Opal Pia Rita Selma Thea Uma Viola Wanda Yara Zara Ayelet Batya Carmit Dalia Einat Gila Ilana ' +
+    'Limor Moran Nurit Ofra Pnina Ronit Sarit Tzipi').split(' ');
+  const u = (
+    'Adi Lior Omer Roni Amit Gal Yuval Eden Tal Chen Alex Sam Jordan Morgan Casey Riley Avery Quinn Rowan Jamie Robin Noam Shai Ariel Shachar Stav Ofir ' +
+    'Yarden Neta Aviv Agam Sky Reese Blake Drew Emery Finley Harley Jesse Kai Lee Micah Parker Remy Sage Toby Val Shay Maayan Peleg Sahar Tom Daniel').split(' ');
+  const m = (
+    'Nadav Itai Eitan Guy Ido Alon Ron Erez Oren Avi Yossi Moshe David John Liam Noah James Michael Thomas Peter Marco Ahmed Omar Raj Diego Lucas Hugo Adam ' +
+    'Aaron Benjamin Caleb Dylan Ethan Felix Gabriel Henry Isaac Jacob Kevin Leo Mason Nathan Oliver Patrick Quentin Ryan Samuel Tobias Victor William ' +
+    'Xavier Yonatan Zachary Asaf Dror Elad Gilad Haim Ilan Kobi Matan Nir Ofer Raz Shlomo Tomer Uri Yair Ziv Andrew Brian Charles Edward Frank George ' +
+    'Harold Ian Jack Keith Louis Neil Oscar Paul Richard Simon Trevor Vincent Walter Carlos Javier Miguel Pablo Rafael Sergio Mateo Andres Luis Antonio ' +
+    'Giovanni Luca Matteo Paolo Stefano Hans Klaus Stefan Jonas Lars Erik Magnus Sven Anders Nils Piotr Tomasz Marek Pavel Dmitri Sergei Viktor Karim Tariq ' +
+    'Yusuf Khalid Samir Arjun Vikram Rohan Sanjay Anil Wei Hiroshi Kenji Takumi Minh Kwame Tunde Emeka Jabari Albert Bruno Cedric Dennis Elliot Fabian ' +
+    'Gordon Howard Ivan Joel Kurt Leon Max Niko Otto Philip Ralph Scott Tim Ulrich Vlad Wade Yann Zane Amos Boaz Doron Ehud Gideon Hillel Idan Lavi Meir ' +
+    'Nimrod Oded Rami Shimon Tzvi Uzi Yoav Zeev Abel Basil Colin Derek Enzo Floyd Glenn Hank Igor Jorge Kyle Lionel Marvin Nolan Owen Pierre Reid Seth Theo ' +
+    'Umar Vance Wyatt Yuri Arthur Bernard').split(' ');
+  const last = (
+    'Levi Cohen Mizrahi Peretz Biton Avraham Friedman Katz Shapira Barak Golan Sharon Adler Gross Weiss Klein Smith Johnson Brown Garcia Martinez Lopez ' +
+    'Wilson Taylor Anderson Moore Jackson Martin Nguyen Kim Wang Singh Patel Rossi Ferrari Mueller Schmidt Dubois Silva Santos Novak Horvath Kowalski ' +
+    'Ivanov Haddad Khoury Ali Hassan Yamamoto Tanaka Olsen Berg Fischer Meyer Roux Costa Reyes Torres Murphy Kelly Walsh Doyle Dahan Ohayon Azulay Gabay ' +
+    'Malka Sabag Amar Elbaz Yosef Nahum Shalom Rosen Ben Stein Stern Roth Blum Kaplan Segal Landau Horowitz Goldberg Silber Rubin Epstein Halevi Ashkenazi ' +
+    'Sasson Tzur Navon Regev Shaked Carmi Dagan Eshel Gilboa Hadar Inbar Kedem Lavie Manor Nevo Oz Paz Raviv Sela Tamir Vardi Yaron Zamir Almog Bashan ' +
+    'Dotan Erel Gefen Harel Jones Williams Davis Miller Thomas White Harris Clark Lewis Robinson Walker Young Allen King Wright Scott Hill Green Adams ' +
+    'Nelson Baker Hall Rivera Campbell Mitchell Carter Roberts Gomez Phillips Evans Turner Diaz Parker Cruz Edwards Collins Stewart Morris Morales Rogers ' +
+    'Reed Cook Morgan Bell Bailey Cooper Richardson Cox Howard Ward Peterson Gray Ramirez James Watson Brooks Sanders Price Bennett Wood Barnes Ross ' +
+    'Henderson Coleman Jenkins Perry Powell Long Patterson Hughes Flores Washington Butler Simmons Foster Gonzales Bryant Alexander Russell Griffin Hayes ' +
+    'Myers Ford Hamilton Graham Sullivan Wallace Woods Cole West Owens Reynolds Fisher Ellis Harrison Gibson Mcdonald Marshall Ortiz Gomes Murray Freeman ' +
+    'Wells Webb Simpson Stevens Tucker Porter Hunter Hicks Crawford Henry Boyd Mason Moreno Kennedy Warren Dixon Ramos Burns Gordon Shaw Holmes Rice ' +
+    'Robertson Hunt Black Daniels Palmer Mills Nichols Grant Knight Ferguson Rose Stone Hawkins Dunn Perkins Hudson Spencer Gardner Stephens Payne Pierce ' +
+    'Berry Matthews Arnold Wagner Willis Ray Watkins Olson Carroll Duncan Snyder Hart Cunningham Bradley Lane Andrews Ruiz Harper Fox Riley Armstrong ' +
+    'Carpenter Weaver Greene Lawrence Elliott Chavez Sims Austin Peters Kelley Franklin Lawson Fields Gutierrez Ryan Schneider Castillo Wheeler Chapman ' +
+    'Oliver Montgomery Richards Williamson Johnston Banks Meier Bishop Mccoy Howell Alvarez Morrison Hansen Fernandez Garza Harvey Little Burton Stanley ' +
+    'George Jacobs Reid Fuller Lynch Dean Gilbert Garrett Romero Welch Larson Frazier Burke Hanson Day Mendoza Moreau Laurent Simon Michel Lefebvre Leroy ' +
+    'Girard Bonnet Dupont Lambert Fontaine Rousseau Vincent Fournier Morel Andre Mercier Blanc Guerin Boyer Garnier Chevalier Francois Legrand Gauthier ' +
+    'Perrin Robin Clement Morin Nicolas Henri Roussel Mathieu Gautier Masson Marchand Duval Denis Bauer Koch Richter Wolf Schroeder Neumann Schwarz ' +
+    'Zimmermann Braun Krueger Hofmann Hartmann Lange Schmitt Werner Krause Lehmann Kaiser Fuchs Lang Vogel Keller Frank Berger Winkler Lorenz Baumann ' +
+    'Albrecht Ludwig Winter Kraus Vogt Sommer Haas Graf Heinrich Seidel Brandt Schulte Dietrich Kuhn Engel Pohl Russo Esposito Bianchi Romano Colombo Ricci ' +
+    'Marino Greco Bruno Gallo Conti Mancini Giordano Rizzo Lombardi Moretti Barbieri Fontana Caruso Mariani Rinaldi Ferrara Galli Martini Leone Longo ' +
+    'Gentile Martinelli Vitale Serra Coppola Villa Marchetti Parisi Bellini Fabbri Grasso Pellegrini Sala Monti Testa Neri Rodriguez Hernandez Perez ' +
+    'Sanchez Jimenez Navarro Dominguez Vazquez Blanco Molina Castro Ortega Delgado Rubio Marin Iglesias Medina Garrido Cortes Lozano Guerrero Cano Prieto ' +
+    'Mendez Calvo Gallego Vidal Leon Herrera Marquez Cabrera Campos Vega Fuentes Carrasco Nieto Aguilar Pascual Santana Herrero Montero Oliveira Souza Lima ' +
+    'Pereira Carvalho Ribeiro Almeida Lopes Soares Vieira Barbosa Rocha Dias Nunes Marques Machado Mendes Freitas Cardoso Teixeira Cavalcanti Johansson ' +
+    'Karlsson Nilsson Eriksson Larsson Persson Svensson Gustafsson Pettersson Jonsson Hansson Bengtsson Lindberg Lindqvist Axelsson Bergstrom Lundgren ' +
+    'Jensen Nielsen Pedersen Christensen Rasmussen Sorensen Madsen Kristensen Poulsen Thomsen Knudsen Mortensen Holm Dahl Lund Moen Haugen Hagen Solberg ' +
+    'Strand Nowak Wisniewski Wojcik Kowalczyk Kaminski Lewandowski Zielinski Szymanski Wozniak Dabrowski Kozlowski Jankowski Mazur Kwiatkowski Krawczyk ' +
+    'Piotrowski Petrov Sidorov Smirnov Kuznetsov Popov Sokolov Lebedev Kozlov Novikov Morozov Volkov Solovyov Vasiliev Zaitsev Pavlov Semenov Golubev ' +
+    'Vinogradov Bogdanov Novotny Svoboda Dvorak Cerny Prochazka Kucera Vesely Horak Nemec Pokorny Marek Kral Ruzicka Benes Fiala Sedlacek Dolezal Zeman ' +
+    'Kolar Kovacs Toth Szabo Nagy Varga Molnar Farkas Balogh Papp Takacs Juhasz Lakatos Popescu Ionescu Stan Dumitru Stoica Gheorghe Rusu Munteanu Matei ' +
+    'Constantin Dimitrov Yilmaz Kaya Demir Celik Sahin Yildiz Ozturk Aydin Arslan Dogan Kilic Aslan Cetin Kara Koc Kurt Ozkan Polat Mansour Nasser Saleh ' +
+    'Farouk Aziz Rahman Hussein Ibrahim Khalil Qasim Darwish Sabbagh Najjar Bakr Zaheer Malik Sheikh Chaudhry Iqbal Hussain Raza Javed Mirza Siddiqui ' +
+    'Ansari Qureshi Sharma Verma Gupta Mehta Joshi Desai Kapoor Malhotra Chopra Reddy Nair Menon Iyer Pillai Rao Kulkarni Bose Banerjee Mukherjee ' +
+    'Chatterjee Ghosh Das Sen Dutta Saxena Agarwal Bhatt Trivedi Pandey Mishra Tiwari Yadav Thakur Chauhan Rathore Li Zhang Liu Yang Huang Zhao Wu Zhou Xu ' +
+    'Sun Ma Zhu Hu Guo He Lin Gao Luo Zheng Liang Xie Tang Han Cao Deng Feng Zeng Peng Xiao Cai Pan Tian Dong Yuan Jiang Yu Ye Du Su Wei Cheng Lu Ding Ren ' +
+    'Sato Suzuki Takahashi Watanabe Ito Nakamura Kobayashi Kato Yoshida Yamada Sasaki Yamaguchi Matsumoto Inoue Kimura Hayashi Shimizu Saito Mori Ikeda ' +
+    'Hashimoto Ishikawa Ogawa Goto Okada Park Choi Jung Kang Cho Yoon Jang Lim Shin Seo Kwon Hwang Ahn Song Hong Tran Le Pham Hoang Phan Vu Dang Bui Do Ngo ' +
+    'Duong Ly Mensah Owusu Boateng Asante Okafor Adeyemi Balogun Okonkwo Eze Obi Nwosu Abubakar Bello Mwangi Kamau Otieno Njoroge Mutua Dlamini Nkosi ' +
+    'Ndlovu Khumalo Mokoena Botha Pretorius Visser Jansen Bakker Smit Mulder Bos Vos Peeters Hendriks Dekker Brouwer Maes Willems Claes Goossens Wouters ' +
+    'Papadopoulos Georgiou Nikolaidis Dimitriou Vasiliou Ioannou Karagiannis Makris Antoniou Pappas Economou Kovacevic Horvat Babic Maric Juric Novakovic ' +
+    'Petrovic Jovanovic Nikolic Markovic Fraser Mackenzie Cameron Mclean Sinclair Douglas Byrne Gallagher Doherty Quinn Brennan Nolan Flynn Connolly Daly ' +
+    'Wilkins Ashby Thorne Whitaker Hale Marsh Frost Sharp Drake Finch Holt Kemp Lowe Nash Pratt Rowe Tate Vance Webster York Abbott Barton Chandler Dalton ' +
+    'Easton Fleming Granger').split(' ');
+  const company = (
+    'Northwind,Meridian,Zenith,Harbor,Summit,Vector,Lighthouse,Ironwood,Redwood,Silverline,Blue Harbor,Copperfield,Granite,Bright Field,Clearwater,' +
+    'Stonebridge,Fairview,Highpoint,Riverbend,Northgate,Westmount,Cedar Park,Golden Vale,Silver Creek,Emerald Bay,Crown Point,Falcon,Aurora,Horizon,' +
+    'Pinnacle,Keystone,Anchor,Alder,Amber,Apex,Arbor,Arcadia,Ashgrove,Aspen,Atlas,Avalon,Azure,Banner,Bayside,Beacon,Birchwood,Blackstone,Bluebird,Borealis,' +
+    'Boulder,Bramble,Brightwater,Brookfield,Cairn,Canyon,Cardinal,Cascade,Castlegate,Cobalt,Compass,Coral,Corner Oak,Crescent,Crestview,Cypress,Dawnlight,' +
+    'Deepwell,Delta,Driftwood,Dunmore,Eastgate,Echo,Elmhurst,Ember,Evergreen,Fernhill,Firelight,Flint,Foxglove,Frontier,Garnet,Glacier,Glenmore,Goldcrest,' +
+    'Greenfield,Halcyon,Harvest,Hawthorn,Heartland,Heron,Hilltop,Hollybrook,Indigo,Islander,Ivory,Jasper,Juniper,Kestrel,Kingfisher,Lakeshore,Larkspur,' +
+    'Laurel,Linden,Longview,Lowland,Magnolia,Mainstay,Maplewood,Mariner,Marlow,Meadowlark,Midland,Millbrook,Mistral,Moonstone,Mossgate,Nightingale,Nimbus,' +
+    'Northstar,Oakhaven,Oasis,Obsidian,Old Mill,Onyx,Orchard,Osprey,Outpost,Palisade,Paragon,Parkside,Pathway,Pebble,Pinecrest,Polaris,Prairie,Quarry,' +
+    'Quartz,Quill,Rainier,Raven,Reedwater,Ridgeline,Rosewood,Saffron,Sandstone,Sapphire,Seabrook,Sequoia,Shoreline,Skylark,Southgate,Sparrow,Springwell,' +
+    'Starling,Sterling,Sunfield,Sycamore,Tamarack,Thistle,Thornbury,Tidewater,Timber,Topaz,Trailhead,Tundra,Upland,Valley Forge,Vantage,Verdant,Vista,' +
+    'Wayfarer,Westbrook,Whitewater,Wildwood,Willowbend,Windmill,Woodland,Yarrow,Zephyr').split(',');
+  return (sftkPiiNameLists.memo = {
+    first: [...f, ...u, ...m],
     // m / f / u (either) for each first name, in the list's own order: a title blended beside the name agrees with it
-    firstG: 'ffffffuu' + 'uuuuuuum' + 'mmmmmmmm' + 'mmmmffff' + 'fmfmfmfm' + 'fmfmfmf' + 'mfmfmfmf' + 'ufmfmfmfm',
-    last: ['Levi', 'Cohen', 'Mizrahi', 'Peretz', 'Biton', 'Avraham', 'Friedman',
-      'Katz', 'Shapira', 'Barak', 'Golan', 'Sharon', 'Adler', 'Gross',
-      'Weiss', 'Klein', 'Smith', 'Johnson', 'Brown', 'Garcia', 'Martinez',
-      'Lopez', 'Wilson', 'Taylor', 'Anderson', 'Moore', 'Jackson', 'Martin',
-      'Lee', 'Nguyen', 'Kim', 'Wang', 'Singh', 'Patel', 'Rossi', 'Ferrari',
-      'Mueller', 'Schmidt', 'Dubois', 'Bernard', 'Silva', 'Santos', 'Novak',
-      'Horvath', 'Kowalski', 'Ivanov', 'Haddad', 'Khoury', 'Ali', 'Hassan',
-      'Yamamoto', 'Tanaka', 'Olsen', 'Berg', 'Fischer', 'Meyer', 'Roux',
-      'Costa', 'Reyes', 'Torres', 'Murphy', 'Kelly', 'Walsh', 'Doyle'],
-    company: ['Northwind', 'Meridian', 'Zenith', 'Harbor', 'Summit', 'Vector',
-      'Lighthouse', 'Ironwood', 'Redwood', 'Silverline', 'Blue Harbor',
-      'Copperfield', 'Granite', 'Bright Field', 'Clearwater', 'Stonebridge',
-      'Fairview', 'Highpoint', 'Riverbend', 'Northgate', 'Westmount',
-      'Cedar Park', 'Golden Vale', 'Silver Creek', 'Emerald Bay', 'Crown Point',
-      'Falcon', 'Aurora', 'Horizon', 'Pinnacle', 'Keystone', 'Anchor'],
+    firstG: 'f'.repeat(f.length) + 'u'.repeat(u.length) + 'm'.repeat(m.length),
+    last, company,
     suffix: ['Ltd', 'Inc', 'LLC', 'Group', 'Holdings', 'Systems', 'Solutions', 'Industries'],
-  };
+  });
 }
 
 function sftkPiiIlIdValid(value) {
@@ -592,15 +654,28 @@ function sftkPiiPatternFormat(hex, patternId, fieldDesc, srcValue) {
 // Hebrew source → Hebrew names; everything else → the Latin lists.
 function sftkPiiHasHebrew(v) { return /[א-ת]/.test(String(v == null ? '' : v)); }
 function sftkPiiNameListsHe() {
-  return {
-    first: ['דנה', 'יעל', 'נועה', 'תמר', 'מאיה', 'שירה', 'עדי', 'ליאור', 'עומר', 'רוני', 'עמית', 'גל',
-      'יובל', 'עדן', 'טל', 'נדב', 'איתי', 'איתן', 'גיא', 'עידו', 'אלון', 'רון', 'ארז', 'אורן',
-      'אבי', 'יוסי', 'משה', 'דוד', 'שרה', 'רבקה', 'אסתר', 'מיכל', 'הדר', 'ניר', 'אורי', 'שני'],
-    firstG: 'ffffffuuuuuu' + 'uuummmmmmmmm' + 'mmmmffffummf',
-    last: ['לוי', 'כהן', 'מזרחי', 'פרץ', 'ביטון', 'אברהם', 'פרידמן', 'כץ', 'שפירא', 'ברק', 'גולן',
-      'שרון', 'אדלר', 'גרוס', 'וייס', 'קליין', 'חדד', 'אוחיון', 'דהן', 'אזולאי', 'גבאי', 'מלכה',
-      'סבג', 'עמר', 'אלבז', 'בן דוד', 'יוסף', 'נחום', 'שלום', 'רוזן'],
-  };
+  if (sftkPiiNameListsHe.memo) return sftkPiiNameListsHe.memo;
+  const f = (
+    'דנה,יעל,נועה,תמר,מאיה,שירה,שרה,רבקה,אסתר,מיכל,הדר,שני,חנה,לאה,רחל,מרים,נעמי,רות,אביגיל,הדס,ליאת,קרן,אורלי,סיגל,ענת,אפרת,גלית,הילה,ענבל,מירב,אסנת,רויטל,' +
+    'טליה,ורד,יפעת,איילת,בתיה,כרמית,דליה,עינת,גילה,אילנה,לימור,מורן,נורית,עפרה,פנינה,רונית,שרית,ציפי,אורית,דורית,זהבה,חגית,יונית,לילך,מיטל,נגה,סיוון,עדנה,' +
+    'צילה,רינת,שולמית,תהילה,אלה,רומי,אביה,ליה,עלמה,גאיה').split(',');
+  const u = (
+    'עדי,ליאור,עומר,רוני,עמית,גל,יובל,עדן,טל,חן,נועם,שי,אריאל,שחר,סתיו,אופיר,ירדן,נטע,אביב,אגם,מעיין,פלג,סהר,תום,דניאל,שקד,ים,לי,עומרי,רז,שיר,אור,בר,דור,' +
+    'זוהר,יהלי,לירז,מור,ניצן,עוז,קורל,רותם,שגיא,טוהר').split(',');
+  const m = (
+    'נדב,איתי,איתן,גיא,עידו,אלון,רון,ארז,אורן,אבי,יוסי,משה,דוד,ניר,אורי,אדם,אהרון,בנימין,כלב,גבריאל,יצחק,יעקב,נתן,שמואל,יונתן,זכריה,אסף,דרור,אלעד,גלעד,חיים,' +
+    'אילן,קובי,מתן,עופר,שלמה,תומר,יאיר,זיו,עמוס,בועז,דורון,אהוד,גדעון,הלל,עידן,לביא,מאיר,נמרוד,עודד,רמי,שמעון,צבי,עוזי,יואב,זאב,אברהם,ברק,גיל,דן,הראל,' +
+    'ולדימיר,חנן,טוביה,יגאל,כפיר,ליאם,מיכאל,נחום,סער,עמרי,פנחס,צחי,רועי,שאול,תמיר,אליהו,יהודה,ראובן,יוסף,מנחם,אפרים,אריה,דב,אלי').split(',');
+  const last = (
+    'לוי,כהן,מזרחי,פרץ,ביטון,אברהם,פרידמן,כץ,שפירא,ברק,גולן,שרון,אדלר,גרוס,וייס,קליין,חדד,אוחיון,דהן,אזולאי,גבאי,מלכה,סבג,עמר,אלבז,יוסף,נחום,שלום,רוזן,' +
+    'שטיין,שטרן,רוט,בלום,קפלן,סגל,לנדאו,הורוביץ,גולדברג,זילבר,רובין,אפשטיין,הלוי,אשכנזי,ששון,צור,נבון,רגב,שקד,כרמי,דגן,אשל,גלבוע,הדר,ענבר,קדם,לביא,מנור,נבו,' +
+    'עוז,פז,רביב,סלע,תמיר,ורדי,ירון,זמיר,אלמוג,בשן,דותן,אראל,גפן,הראל,אדרי,בוזגלו,וקנין,זכאי,חזן,טייב,יעקב,כנפו,לחיאני,מימון,נגר,סויסה,עטיה,פחימה,צרפתי,' +
+    'קדוש,רביבו,שושן,תורג׳מן,אבוטבול,בן שושן,דיין,אלון,בכר,גרינברג,דוידוב,הרשקוביץ,וולך,זוהר,חיון,טל,יצחקי,כספי,לנג,מרקוביץ,נחמיאס,סויסא,עזרא,פולק,צדוק,' +
+    'קורן,רחמים,שמש,תירוש,אבני,בן חיים,גורן,דרור,הופמן,וינר,זק,חסון,טננבאום,ידיד,כרמל,לרנר,מור,נוי,סופר,עמית,פישר,צוקרמן,קרמר,רייך,שגיא,תבור,אורן,בירן,גנור,' +
+    'דקל,הרפז,ויזל,זיו,חביב,טוב,יונה,לוין,מגן,נאור,סיני,עופר,פלד,צמח,קינן,רימון,שדה,שביט,שלו,שמיר,שני,שפר,אילון,ארד,בן ארי,גבע,גל,גלעדי,גרוסמן,דביר,זהבי,' +
+    'חרמון,יובל,יערי,כפיר,לפיד,מילר,נצר,סהר,עמיר,פרי,רון,רם,שחר,שילה,תדהר,אלקיים,בן עמי,חיימוביץ,יוספי,מושקוביץ,סלומון,עובדיה,פרלמן,קליינמן,רבינוביץ,שוורץ,' +
+    'אליאס,בן נון,גדסי,זנדברג').split(',');
+  return (sftkPiiNameListsHe.memo = { first: [...f, ...u, ...m], firstG: 'f'.repeat(f.length) + 'u'.repeat(u.length) + 'm'.repeat(m.length), last });
 }
 function sftkPiiStreetLists() {
   return {
@@ -620,19 +695,109 @@ function sftkPiiStreetLists() {
 // The persona of one record: the names its fabricated fields agree on.
 // `hex` is the hash of the record's identity (its name parts when it has
 // them, else the value being masked) — see sftkPiiPersonaSeed.
-function sftkPiiPersona(hex, hebrew) {
+// 2026-12-02 (owner: "every name should give a new unique name. if its duplicated ofc it will be also dupe in
+// the target") — A NAME OF ITS OWN FOR EVERY PERSON. Measured before: 64 x 64 names, so 100,000 different people
+// shared 4,096 full names, up to 44 on one. Two parts answer it: the lists are long, and a run keeps a REGISTER
+// of which name went to whom — a person whose name is already held by somebody else takes the next free one.
+// The same person (the same salted hash) always finds the name they were given.
+//
+// The name a slot of the name space stands for. Slots 0 .. M-1 (M = first x last) are the plain names; above
+// them the last name is doubled ("Levi-Cohen"), which opens M x (last - 1) more — a space no run exhausts.
+function sftkPiiNameAt(t, hebrew) {
+  const L = hebrew ? sftkPiiNameListsHe() : sftkPiiNameLists();
+  const S = L.last.length, M = L.first.length * S;
+  const base = t % M, j = Math.floor(t / M) % S;
+  const fi = Math.floor(base / S), li = base % S;
+  return { first: L.first[fi], last: j ? L.last[li] + '-' + L.last[(li + j) % S] : L.last[li], gender: String(L.firstG || '')[fi] || 'u' };
+}
+
+// PURE but for the register it fills. The slot of `hex` in one space of the register: its own pick (idx0) when
+// nobody else holds it, else the next free one along a fixed stride. A slot is never given back, so whoever
+// asks again walks the same way and finds their own. M = the plain slots, X = how many times the space can be
+// widened (see sftkPiiNameAt), stepHint = a stride that changes every part of the name, bad(t) = a slot this
+// person may not take (it reads as the name being replaced). When three quarters of the plain slots are held,
+// newcomers go to the widened space: the walk through a nearly full table would be long.
+function sftkPiiClaim(reg, space, hex, idx0, M, X, stepHint, bad) {
+  const isBad = bad || (() => false);
+  let sp = reg[space];
+  if (!sp || sp.M !== M) {
+    const gcd = (a, b) => { while (b) { const r = a % b; a = b; b = r; } return a; };
+    let step = Math.max(1, stepHint || 1) % M || 1;
+    while (gcd(step, M) !== 1) step++;
+    sp = reg[space] = { M, step, n0: 0, own: new Map(), full: 0, moved: 0 };
+  }
+  const key = parseInt(String(hex || '0').slice(0, 13), 16);   // 52 bits: exact in a number, and two people do not share them
+  const start = idx0 % M;
+  let t = start;
+  for (let k = 0; k < 200; k++, t = (t + sp.step) % M) {
+    if (isBad(t)) continue;
+    const o = sp.own.get(t);
+    if (o === key) return t;
+    if (o === undefined) {
+      if (sp.n0 >= M * 0.75) break;
+      sp.own.set(t, key); sp.n0++;
+      if (t !== start) sp.moved++;
+      return t;
+    }
+  }
+  const O = M * (X - 1);
+  if (O > 0) {
+    let u = (start + M * (parseInt(String(hex || '0').slice(13, 21) || '0', 16) % (X - 1))) % O;
+    for (let k = 0; k < 5000; k++, u = (u + sp.step) % O) {
+      if (isBad(M + u)) continue;
+      const o = sp.own.get(M + u);
+      if (o === key) return M + u;
+      if (o === undefined) { sp.own.set(M + u, key); sp.moved++; return M + u; }
+    }
+  }
+  sp.full++;   // no free slot was found: this person shares a name — the caller says so
+  return start;
+}
+
+// The register as plain data (to keep between runs) and back. A space whose lists changed size since it was
+// kept is dropped by sftkPiiClaim itself (sp.M !== M): its slots would read as other names.
+function sftkPiiRegPack(reg) {
+  const spaces = {};
+  for (const k of Object.keys(reg || {})) {
+    const sp = reg[k]; if (!sp || !sp.own || !sp.own.size) continue;
+    const own = []; for (const [t, key] of sp.own) own.push(t, key);
+    spaces[k] = { M: sp.M, step: sp.step, n0: sp.n0, own };
+  }
+  return { v: 1, spaces };
+}
+function sftkPiiRegUnpack(data, into) {
+  const reg = into || {};
+  const spaces = data && data.v === 1 && data.spaces && typeof data.spaces === 'object' ? data.spaces : {};
+  for (const k of Object.keys(spaces)) {
+    const s = spaces[k];
+    if (!s || !(s.M > 0) || !(s.step > 0) || !Array.isArray(s.own) || s.own.length % 2) continue;
+    const own = new Map();
+    for (let i = 0; i < s.own.length; i += 2) own.set(Number(s.own[i]), Number(s.own[i + 1]));
+    reg[k] = { M: s.M, step: s.step, n0: Number(s.n0) || 0, own, full: 0, moved: 0 };
+  }
+  return reg;
+}
+
+// reg (optional) = the run's register: with it the persona holds a name nobody else in the register holds;
+// without it (a preview) the persona is the plain pick. avoid = { first, last, full } of the source record:
+// a slot that reads as one of them is passed over, so the new name is never the old one.
+function sftkPiiPersona(hex, hebrew, reg, avoid) {
   const n = BigInt('0x' + String(hex || '0'));
   const pick = (arr, shift) => arr[Number((n / (10n ** BigInt(shift))) % BigInt(arr.length))];
   const L = sftkPiiNameLists();
-  const H = sftkPiiNameListsHe();
-  const first = hebrew ? pick(H.first, 0) : pick(L.first, 0);
-  const last  = hebrew ? pick(H.last, 8)   : pick(L.last, 8);
-  // the Latin pair always exists: e-mails are ASCII even for a Hebrew name
-  const firstLatin = pick(L.first, 0), lastLatin = pick(L.last, 8);
+  const U = hebrew ? sftkPiiNameListsHe() : L;
+  const F = U.first.length, S = U.last.length;
+  const idx0 = Number(n % BigInt(F)) * S + Number((n / (10n ** 8n)) % BigInt(S));
+  const low = x => String(x == null ? '' : x).trim().toLowerCase();
+  const a = avoid || null;
+  const bad = a ? (t => { const c = sftkPiiNameAt(t, !!hebrew); return low(c.first) === low(a.first) || low(c.last) === low(a.last) || low(c.first + ' ' + c.last) === low(a.full); }) : null;
+  const t = reg ? sftkPiiClaim(reg, hebrew ? 'he' : 'lat', hex, idx0, F * S, S, S + 1, bad) : idx0;
+  const me = sftkPiiNameAt(t, !!hebrew);
+  // the Latin pair always exists: e-mails are ASCII even for a Hebrew name — the same slot read in the Latin
+  // lists, so two people with two Hebrew names never share an address
+  const lat = hebrew ? sftkPiiNameAt(t, false) : me;
   const company = pick(L.company, 16);
-  const gOf = (arr, g) => String(g || '')[Number(n % BigInt(arr.length))] || 'u';
-  const gender = hebrew ? gOf(H.first, H.firstG) : gOf(L.first, L.firstG);
-  return { first, last, firstLatin, lastLatin, company, gender,
+  return { first: me.first, last: me.last, firstLatin: lat.first, lastLatin: lat.last, company, gender: me.gender,
     domain: company.toLowerCase().replace(/[^a-z0-9]+/g, '') + '.invalid' };
 }
 
@@ -797,14 +962,14 @@ function sftkPiiPatternListV2() {
 // v2 shapes on top of v1's (sftkPiiPatternFormat handles the v1 ids and is
 // called for anything this one does not know). hex = SHA-256(salt | value);
 // persona = sftkPiiPersona(...) of the record, when the caller has one.
-function sftkPiiPatternFormatV2(hex, patternId, fieldDesc, srcValue, persona, domain) {
+function sftkPiiPatternFormatV2(hex, patternId, fieldDesc, srcValue, persona, domain, reg) {
   const n = BigInt('0x' + String(hex || '0'));
   const digits = (count, shift) => String((n / (10n ** BigInt(shift))) % (10n ** BigInt(count))).padStart(count, '0');
   const pick = (arr, shift) => arr[Number((n / (10n ** BigInt(shift))) % BigInt(arr.length))];
   const hebrew = sftkPiiHasHebrew(srcValue);
   let out = null;
   if (patternId === 'email-person') {
-    const p = persona || sftkPiiPersona(hex, false);
+    const p = persona || sftkPiiPersona(hex, false, reg || null);
     const local = `${p.firstLatin}.${p.lastLatin}`.toLowerCase().replace(/[^a-z0-9.]+/g, '');
     out = `${local}@${domain || p.domain}`;
   } else if (patternId === 'phone-keep') {
@@ -872,11 +1037,19 @@ function sftkPiiPatternFormatV2(hex, patternId, fieldDesc, srcValue, persona, do
       const fit = g === 'u' ? others.filter(v => !title(v)) : vals.filter(v => title(v) === g);
       if (fit.length) out = pick(fit, 0);
     }
+  } else if (patternId === 'company' && reg) {
+    // a company name of its own for every company of the run: the plain names are company x suffix, the widened
+    // ones carry a second word ("Harbor Summit Ltd")
+    const L = sftkPiiNameLists(), C = L.company.length, S = L.suffix.length, M = C * S;
+    const idx0 = Number(n % BigInt(C)) * S + Number((n / (10n ** 8n)) % BigInt(S));
+    const at = t => { const b = t % M, j = Math.floor(t / M) % C, ci = Math.floor(b / S); return L.company[ci] + (j ? ' ' + L.company[(ci + j) % C] : '') + ' ' + L.suffix[b % S]; };
+    const src = String(srcValue == null ? '' : srcValue).trim().toLowerCase();
+    out = at(sftkPiiClaim(reg, 'co', hex, idx0, M, C, S + 1, t => at(t).toLowerCase() === src));
   } else if (patternId === 'date-shift') {
     out = sftkPiiDateShift(srcValue, hex);
   } else if (patternId === 'person-name' || patternId === 'first-name' || patternId === 'last-name') {
     // v2: the persona (when the caller has one) keeps a record's parts in agreement; Hebrew stays Hebrew
-    const p = persona || sftkPiiPersona(hex, hebrew);
+    const p = persona || sftkPiiPersona(hex, hebrew, reg || null, { first: srcValue, last: srcValue, full: srcValue });
     out = patternId === 'first-name' ? p.first : patternId === 'last-name' ? p.last : `${p.first} ${p.last}`;
     // a fabricated name must never be the real one (live 2026-11-04: "Tal" came out "Tal") — take the next name
     if (String(out).trim().toLowerCase() === String(srcValue == null ? '' : srcValue).trim().toLowerCase()) {
@@ -1223,7 +1396,9 @@ function sftkPiiRulesForObject(policy, objectApi, describeFields) {
 // byField: per covered field, how the records read fared — blended, emptied
 // (the rule or the field's size wrote nothing), fixed, blank (nothing in the
 // source) and unchanged (a free text in which nothing was found).
-async function sftkPiiMaskRows(recs, objectApi, rules, salt, cache) {
+// reg = the run's name register (sftkPiiClaim): with it every person and every company of the run holds a
+// name of their own; without it (a caller that has none) the plain pick is written, as before 2026-12-02.
+async function sftkPiiMaskRows(recs, objectApi, rules, salt, cache, reg) {
   const SFTK_PII_CACHE_MAX = 50000;
   const counts = { hashed: 0, nulled: 0, fixed: 0 };
   const byField = Object.create(null);
@@ -1246,9 +1421,12 @@ async function sftkPiiMaskRows(recs, objectApi, rules, salt, cache) {
       const hebrew = sftkPiiHasHebrew([r.FirstName, r.LastName, r.Name].filter(Boolean).join(' '));
       const dseed = sftkPiiDomainSeed(r);
       const phex = await sftkPiiHashHex(seed, salt);
-      const persona = sftkPiiPersona(phex, hebrew);
+      // only a record with name parts holds a place in the register — the constant seed of a nameless record is nobody
+      const named = /^persona\|/.test(seed);
+      const persona = sftkPiiPersona(phex, hebrew, named ? (reg || null) : null,
+        { first: r.FirstName, last: r.LastName, full: r.Name || [r.FirstName, r.LastName].filter(Boolean).join(' ') });
       const domain = dseed ? sftkPiiPersona(await sftkPiiHashHex(dseed, salt), false).domain : persona.domain;
-      ctx = { persona, domain };
+      ctx = { persona, domain, reg: reg || null };
       ctxKey = '|' + seed + '|' + (dseed || '');
     }
     for (const fn of fields) {
@@ -1260,8 +1438,8 @@ async function sftkPiiMaskRows(recs, objectApi, rules, salt, cache) {
         const rl = rules[fn].rule;
         const personaBound = !!(ctx && rl && rl.strategy === 'pattern' && (PERSONA.has(rl.pattern) || (nameBlended && rl.pattern === 'picklist-pick')));
         // a persona pattern with no name parts in the record hashes the value itself (v1 behaviour)
-        const fctx = personaBound && /^persona\|/.test(sftkPiiPersonaSeed(r, '')) ? ctx : (personaBound ? { domain: ctx.domain } : null);
-        const ck = String(salt) + '|' + objectApi + '.' + fn + '|' + String(v) + (fctx ? ctxKey : '');
+        const fctx = personaBound && /^persona\|/.test(sftkPiiPersonaSeed(r, '')) ? ctx : (personaBound ? { domain: ctx.domain, reg: reg || null } : (reg ? { reg } : null));
+        const ck = String(salt) + '|' + objectApi + '.' + fn + '|' + String(v) + (personaBound ? ctxKey : '');
         const useCache = !!cache && !(fctx && fctx === ctx) && !(rl && rl.strategy === 'pattern' && rl.pattern === 'scrub');
         res = useCache ? cache.get(ck) : undefined;
         if (!res) {
@@ -1774,6 +1952,21 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
   }
   const piiSalt  = piiPolicyKeys.length ? String(profile.piiSalt) : null;
   const piiCache = new Map();   // "<salt>|<Object>.<Field>|<value>" → mask result
+  // THE NAME TABLE (owner 2026-12-02, on "the moved names depend on what else is in the run": "do it also") —
+  // which blended name went to whom, kept on this computer per salt and target org, so a person keeps the name
+  // an earlier run gave them whatever else this run carries. It holds slots and 52 bits of a salted hash, never
+  // a source value. A dry run reads it and does not write it.
+  const piiReg = {};
+  let piiNamesKey = null, piiNamesNote = '';
+  if (piiSalt) {
+    try {
+      piiNamesKey = 'sftk_pii_names_' + (await sftkPiiHashHex('names-table', piiSalt)).slice(0, 12) + '_' + sftkOrgKey(tgtOrgUrl);
+      const got = await chrome.storage.local.get(piiNamesKey);
+      sftkPiiRegUnpack(got && got[piiNamesKey], piiReg);
+    } catch (e) {
+      piiNamesNote = `🎭 the table of names given in earlier runs could not be read (${(e && e.message) || e}) — a person may get another blended name than last time. Run again once the browser storage answers; the values written are blended either way`;
+    }
+  }
 
   // Track source IDs fetched per tree node so each child node's WHERE clause
   // only references its direct parent's records.
@@ -2495,7 +2688,7 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
       // NOW, before payloads, History labels or the upsert-injection read
       // them. rows align with recs; counts land in the summary as the
       // masking disclosure for this object.
-      const piiRows = piiRules ? await sftkPiiMaskRows(recs, objType, piiRules, piiSalt, piiCache) : null;
+      const piiRows = piiRules ? await sftkPiiMaskRows(recs, objType, piiRules, piiSalt, piiCache, piiReg) : null;
       if (piiRows && recs.length) {
         const pc = piiRows.counts;
         // plain words (owner 2026-11-23: "dry run is unreadable"; 2026-11-22: say data blending) — it spoke of
@@ -3743,6 +3936,20 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
     }
   } catch (e) {
     diagnostics.push(`post-run re-read could not finish (${(e && e.message) || e}) — the counts above are Salesforce's answers to the writes, not a re-read`);
+  }
+
+  // the name table: what this run added is kept for the next one (never by a dry run)
+  if (piiNamesNote) diagnostics.push(piiNamesNote);
+  {
+    const held = Object.keys(piiReg).reduce((a, k) => a + ((piiReg[k] && piiReg[k].own && piiReg[k].own.size) || 0), 0);
+    const moved = Object.keys(piiReg).reduce((a, k) => a + ((piiReg[k] && piiReg[k].moved) || 0), 0);
+    const full = Object.keys(piiReg).reduce((a, k) => a + ((piiReg[k] && piiReg[k].full) || 0), 0);
+    if (held) diagnostics.push(`🎭 names: ${held.toLocaleString('en-US')} different people and companies hold a blended name of their own in this target${moved ? ` (${moved.toLocaleString('en-US')} took the next free name in this run)` : ''}`);
+    if (full) diagnostics.push(`🎭 names: ${full.toLocaleString('en-US')} value(s) share a blended name with another — the name lists ran out. Split the run by object, or use the treatment "pseudonym" for that field`);
+    if (!PROBE && piiNamesKey && held) {
+      try { await chrome.storage.local.set({ [piiNamesKey]: sftkPiiRegPack(piiReg) }); }
+      catch (e) { diagnostics.push(`🎭 the table of names could not be saved (${(e && e.message) || e}) — the next run may give some people another blended name. Free browser storage and run again`); }
+    }
   }
 
   // Diagnostics first — they're the actionable bit. With slice(0, 50) below,

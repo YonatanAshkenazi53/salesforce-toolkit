@@ -18,7 +18,7 @@ const P = extractFunctions('sftk-pii.js', [
   'sftkPiiDetectPattern', 'sftkPiiPatternFormat', 'sftkPiiMaskValue',
   'sftkPiiMaskable', 'sftkPiiFormat', 'sftkPiiSuggest', 'sftkPiiNameLists',
   // PII v2 (2026-11-04): the v1 shapes are reached through the v2 shaper, and a suggestion carries its treatment
-  'sftkPiiPatternFormatV2', 'sftkPiiTreatmentForDetected', 'sftkPiiPersona', 'sftkPiiHasHebrew', 'sftkPiiNameListsHe', 'sftkPiiStreetLists',
+  'sftkPiiPatternFormatV2', 'sftkPiiTreatmentForDetected', 'sftkPiiPersona', 'sftkPiiNameAt', 'sftkPiiClaim', 'sftkPiiRegPack', 'sftkPiiRegUnpack', 'sftkPiiHasHebrew', 'sftkPiiNameListsHe', 'sftkPiiStreetLists',
   'sftkPiiPhoneKeepShape', 'sftkPiiRefillDigits', 'sftkPiiLuhnComplete', 'sftkPiiIbanValid', 'sftkPiiIbanMake', 'sftkPiiDateShift',
   'sftkPiiFindSpans', 'sftkPiiScrubText', 'sftkPiiPatternListV2',
 ]);
@@ -267,9 +267,10 @@ describe('name-shaped patterns keep a sandbox readable', () => {
     expect(by.Name).toBe('person-name');
   });
 
-  it('the catalog carries the honest collision caveat for names', () => {
+  // 2026-12-02: names no longer repeat across a run (test/pii-names-1202) — the note says what a run does instead
+  it('the catalog says what a run does with names: one of their own per person', () => {
     const p = P.sftkPiiPatternList().find(x => x.id === 'person-name');
     expect(p).toBeTruthy();
-    expect(p.caveat).toMatch(/identify nobody|repeat/i);
+    expect(p.caveat).toMatch(/every different person gets a name of their own/);
   });
 });

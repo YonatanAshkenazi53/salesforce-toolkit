@@ -6231,9 +6231,18 @@ const FieldCleaner = (() => {
     const { defId, versions, maxNum } = await _flowVersionsOf(flowId);
     const metaById = {}; const referencing = [];
     for (const v of versions) {
-      const read = await bg({ type: 'SF_TOOLING_GET', orgUrl: _orgUrl, sid: _sid, sobject: 'Flow', id: v.Id, _suppressError: true });
+      // 2026-12-02 (owner's screenshot: v50 of a flow "timed out after 30 s" and the row was not done, with the
+      // request's address in the text and nothing to do about it). A read changes nothing, so one that got no
+      // answer is asked again — a flow of fifty versions is fifty reads in a row, and one slow answer among them
+      // used to end the whole row. The text says the flow was left as it is and what to do.
+      let read = null, tries = 0;
+      for (; tries < 3; ) {
+        tries++;
+        read = await bg({ type: 'SF_TOOLING_GET', orgUrl: _orgUrl, sid: _sid, sobject: 'Flow', id: v.Id, _suppressError: true });
+        if (!(read?.error && /timed out|Failed to fetch|NetworkError/i.test(String(read.error)))) break;
+      }
       if (read?.error || !read?.Metadata) {
-        throw new Error(`Could not read v${v.VersionNumber} of "${flowName}"${read?.error ? ` (${_feText(read.error)})` : ''} — refusing to plan deletions from a partial picture of the flow.`);
+        throw new Error(`Could not read v${v.VersionNumber} of "${flowName}"${tries > 1 ? ` in ${tries} tries` : ''}${read?.error ? ` (${_feText(read.error)})` : ''} — refusing to plan deletions from a partial picture of the flow. The flow was left as it is; run this row again.`);
       }
       metaById[v.Id] = read;
       if (await _flowNamesThisField(read.Metadata)) referencing.push(v.Id);   // object-aware (2026-11-14)
