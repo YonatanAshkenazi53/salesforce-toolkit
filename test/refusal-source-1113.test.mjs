@@ -85,6 +85,6 @@ describe('the run log, easier to read', () => {
     expect(b).toBeLessThan(a);
     expect(DEP.indexOf('<div class="ds-dep-actionbar">')).toBeLessThan(b);
     expect(DEP).toContain(`<details class="ds-dep-pause ds-dep-fold" data-fold="pause"\${_depFoldOpen('pause')}>`);
-    expect(DEP).toContain("const SFTK_DEP_FOLDS = ['info', 'plan', 'parents', 'notes', 'tree', 'pause', 'lastlog'];");
+    expect(DEP).toContain("const SFTK_DEP_FOLDS = ['info', 'plan', 'parents', 'notes', 'tree', 'pause', 'lastlog', 'dups'];");
   });
 });

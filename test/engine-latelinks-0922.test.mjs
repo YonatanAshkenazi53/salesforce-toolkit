@@ -102,8 +102,8 @@ describe('child scans say who the duplicate-name copies are', () => {
     expect(SC).toContain('where both orgs hold the key, the scan cannot tell the copies apart, so they are under ⚠ Ambiguous and are never deployed from here.');
   });
   it('the Deploy page shows a card per child with duplicates, and the child warnings on its list', () => {
-    expect(DV).toContain('for (const [pk, cs] of Object.entries(scan.children || {})) {');
-    expect(DV).toContain('class="ds-dep-childdup"');
+    expect(DV).toContain('const dupBoard = sftkDepDupBoard(scan, objects);');   // 2026-12-02: one board for every object of the deployment
+    expect(DV).toContain('data-dupb-obj=');
     expect(DV).toContain("${!isRoot ? (s.warnings || []).map(w => `<div class=\"ds-dep-note\">⚠ ${esc(sftkDepDupWarnText(w, (s.ambiguous || []).length).replace(/^[⚠\\s]+/, ''))}</div>`).join('') : ''}");   // 2026-12-02: the note no longer says "never deployed" when nothing waits
   });
 });

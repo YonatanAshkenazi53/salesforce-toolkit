@@ -702,18 +702,21 @@ async function renderDeploy() {
   if (tgtLocked) notes.push(`🔒 Writes to <b>${esc(tgtL)}</b> are locked — ▶ Deploy will refuse anything that writes into it.`);
   // The full sanctioned wording lives on the truncated tab itself; here, one line.
   if (scan.bucketCapNote) notes.push(`⚠ ${esc(String(scan.bucketCapNote).replace(/^[⚠\s]+/, '').split(/\. /)[0])}. Open that tab for what it means for ▶ Deploy.`);
-  if (scan.dupKeys?.rows) notes.push(sftkRecDupsHtml(scan, p));
   // Phase 5 — the ambiguous copies are listed, not guessed: say where.
   { const nAmb = (scan.ambiguous || []).length;
     if (nAmb) notes.push(`⚠ <b>${nAmb.toLocaleString('en-US')} ${esc(p.tree?.objectType || p.tree?.childSObject || '')} record${nAmb === 1 ? '' : 's'} need${nAmb === 1 ? 's' : ''} a decision</b> — more than one record carries the same name, and the scan does not guess. Nothing is deployed for them until it is settled: <button class="ds-btn ds-btn-xs" data-dep-tab-go="amb" title="Opens the ⚠ Needs a decision tab below">⚠ Open Needs a decision</button> — 🔀 merge copies of the same record, or say per record 📌 which record in the target ${esc(orgLabel(p.targetOrg))} it is, or ➕ that it is new there.`); }
-  // child objects: the same card, without the root's fix buttons (they act on the root's key)
-  for (const [pk, cs] of Object.entries(scan.children || {})) {
-    if (!cs || !cs.dupKeys || !cs.dupKeys.rows) continue;
-    const node = getNodeByPath(p.tree, pk);
+  // 2026-12-02: names held by more than one record are no longer notes here — one board for the whole deployment,
+  // every object with its source and its target, above the page (sftkDepDupBoard)
+  const dupBoard = sftkDepDupBoard(scan, objects);
+  const dupFix = pk => {
+    const cut = h => (/<div class="ds-rec-dup-fix">[\s\S]*?<\/ol>\s*<\/div>/.exec(h) || [''])[0];
+    if (!pk) return cut(sftkRecDupsHtml(scan, p));
+    const cs = (scan.children || {})[pk], node = getNodeByPath(p.tree, pk);
     const obj = node ? (node.objectType || node.childSObject) : pk;
-    const card = sftkRecDupsHtml(cs, { ...p, tree: node || p.tree }, obj, pk).replace(/<button[^>]*data-rec-dupfix[^>]*>[\s\S]*?<\/button>/g, '');
-    if (card) notes.push(`<div class="ds-dep-childdup">${card}</div>`);
-  }
+    // a child object: without the root's fix buttons (they act on the root's key)
+    return cs ? cut(sftkRecDupsHtml(cs, { ...p, tree: node || p.tree }, obj, pk).replace(/<button[^>]*data-rec-dupfix[^>]*>[\s\S]*?<\/button>/g, '')) : '';
+  };
+  const dupBoardHtml = _depDupBoardHtml(p, dupBoard, dupFix);
   if (scan.nearMisses) notes.push(esc(sftkDepNearNote(scan.nearMisses, scan.missingInTarget)));
   if (scan.personContacts) { const l = sftkPaContactsLine(scan.personContacts, srcL, tgtL); if (l) notes.push(esc(l)); }
   for (const w of (scan.warnings || [])) notes.push(`⚠ ${esc(sftkDepDupWarnText(w, (scan.ambiguous || []).length).replace(/^[⚠\s]+/, ''))}`);
@@ -733,7 +736,7 @@ async function renderDeploy() {
       <div class="ds-dep-objsw"><span class="ds-dep-lbl">Object</span>${objects.map(o => {
         const pr = plan.find(r => r.pathKey === o.pathKey);
         const work = pr && pr.scanned ? sftkDepObjChipCount(pr.cells) : null;
-        return `<button class="ds-dep-objbtn" data-dep-obj="${esc(o.pathKey)}" aria-pressed="${o.pathKey === cur.pathKey}"${work ? ` title="${esc(work.title)}"` : ''}>${o.depth ? '↳ '.repeat(o.depth) : ''}${esc(o.obj)} <small>${work == null ? 'not scanned' : esc(work.text)}</small></button>`;
+        return `<button class="ds-dep-objbtn" data-dep-obj="${esc(o.pathKey)}" aria-pressed="${o.pathKey === cur.pathKey}"${work ? ` title="${esc(work.title)}"` : ''}>${o.depth ? '↳ '.repeat(o.depth) : ''}${esc(o.obj)} <small>${work == null ? 'not scanned' : esc(work.text)}</small>${(() => { const d = dupBoard.find(b => b.pathKey === o.pathKey); return d ? ` <small class="ds-dep-objdup" title="Names held by more than one ${esc(o.obj)} record — listed at the top of the page, under Duplicate records, with their merge">⚠ ${d.names.toLocaleString('en-US')} duplicate name${d.names === 1 ? '' : 's'}</small>` : ''; })()}</button>`;
       }).join('')}</div>
       <div class="ds-dep-tabs" role="tablist">${tabs.map(t => `<button role="tab" data-dep-tab="${t.k}" aria-selected="${t.k === _depTab}">${t.label} <b>${planRow && planRow.cells[t.k] ? esc(planRow.cells[t.k].text) : '—'}</b>${t.k === 'amb' && nRepeated ? ` <span class="ds-dep-tabnote" title="${nRepeated.toLocaleString('en-US')} name${nRepeated === 1 ? '' : 's'} that one org holds more than once. None of them waits for a decision — the number before it counts only records a run holds back until you choose. They are listed on this tab, each with its merge.">+ ${nRepeated.toLocaleString('en-US')} repeated name${nRepeated === 1 ? '' : 's'}</span>` : ''}</button>`).join('')}</div>
       <div id="dsDepList"></div>
@@ -744,6 +747,7 @@ async function renderDeploy() {
     ${p._parentOf?.objType ? `<div class="ds-rec-card ds-dep-journey"><div class="ds-rec-card-line">⛓ Parents-first step: you opened this to align <b>${esc(objType)}</b> before deploying <b>${esc(p._parentOf.objType)}</b>. When it reads in sync — or when there is nothing to align — go back. <button class="ds-btn ds-btn-sm ds-btn-primary" id="dsDepJourneyBack">‹ Back to ${esc(origin ? (origin.name || p._parentOf.objType) : p._parentOf.objType)}</button></div></div>` : ''}
     ${_depRetryNote ? `<div class="ds-rec-card"><div class="ds-rec-card-line">${esc(_depRetryNote)}</div></div>` : ''}
     ${_depSelNote ? `<div class="ds-rec-card" id="dsDepSelNote"><div class="ds-rec-card-line">${esc(_depSelNote)}</div></div>` : ''}
+    ${dupBoardHtml}
     <details${_depFoldOpen('info')} class="ds-rec-card ds-dep-fold ds-dep-info" data-fold="info">
       <summary class="ds-rec-card-hd"><span class="ds-rec-card-ico">ℹ</span><span class="ds-rec-card-title">About this deployment</span><span id="dsDepParentsChip" class="ds-dep-pchip ds-dep-pchip-wait" title="Are the objects this deployment points at aligned between the two orgs? Details below, under Start with parents first.">${offline.length ? 'parents: not checked — an org is closed' : '⏳ checking the parents…'}</span><span class="ds-rec-card-hint">what has to be in the target first, what is worth reading, and the deployment as a tree</span><span class="ds-dep-foldsum">${[offline.length ? `⚠ ${offline.map(u => esc(orgLabel(u))).join(' and ')} not open` : '', `${objects.length} object${objects.length === 1 ? '' : 's'}`, notes.length ? `${notes.length} note${notes.length === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ')}</span></summary>
       ${offlineHtml}
@@ -893,6 +897,7 @@ async function renderDeploy() {
       : '📸 Restore points off — runs from now on can NOT be rolled back', _settings.undoCapture ? 'info' : 'warning', 4500);
   });
   sftkRecWireDupFix(document, p, scan);
+  _depDupBoardWire(p, dupBoard);
   eid('dsRecRunBtn')?.addEventListener('click', () => _depRun(p, objType,
     { missing: scan.missingInTarget || [], drift: scan.changed || [], extras: scan.onlyInTarget || [] }));
   // 🧪 the same run in probe mode — straight to runReconcile: a dry run never pauses flows or rules. What the ⏸
@@ -920,7 +925,7 @@ window.sftkDeployIdentityChanged = function () { _depIdKey = ''; _depIdData = nu
 
 // ── folding sections (user 2026-10-17: "can we do the whole sections collapsable? the deployment tree,
 // deploy parents, worth reading") — <details> cards; what is folded is remembered in the settings ──
-const SFTK_DEP_FOLDS = ['info', 'plan', 'parents', 'notes', 'tree', 'pause', 'lastlog'];   // + the automation card and the last run's log (2026-11-14)   // the two sections and the three cards inside About (2026-10-24: "minimize every card")
+const SFTK_DEP_FOLDS = ['info', 'plan', 'parents', 'notes', 'tree', 'pause', 'lastlog', 'dups'];   // + the automation card and the last run's log (2026-11-14)   // the two sections and the three cards inside About (2026-10-24: "minimize every card")
 function _depFoldOpen(key, dflt = true) {
   const f = (typeof _settings === 'object' && _settings && _settings.deployFolds) || {};
   if (typeof f[key] === 'boolean') return f[key] ? ' open' : '';
@@ -1751,6 +1756,101 @@ function _depAmbGroupsHtml(p, rows, s, pickOf, keyOf, memOf) {
 // A group also carries `paired` (a count, only when it is not 0): records of the same name the scan already paired
 // — an answer remembered for one copy takes that copy and its target record out of key matching, so the copies left
 // over look one-sided while the other org does hold the record (QA 1.1 regression #8).
+// ── Duplicate records, one board for the whole deployment (owner 2026-12-02: "about duplicate records, please make
+// sure we see them grouped by object, and we must say if they are at the source or the target. we should always
+// offer to first handle dupes merge on the source and target grouped by object. because a deployment can hold
+// multiple objects"). Before: the root object's names sat in a note under "Worth reading before you deploy" (5 of
+// them), each child object in a card of its own further down, the side said per row, the merge two clicks away.
+//
+// PURE. Every object of the deployment whose scan found a name held by more than one record, with the names split
+// by the org that holds the copies. A name both orgs hold more than once is in both lists.
+//   scan: the root scan ({ dupKeys, children: { pathKey: childScan } }); objects: sftkDeployObjects(tree)
+//   → [{ pathKey, obj, src: [{ key, ids, n }], tgt: [...], names, unlisted, stale }]
+//   unlisted = names the scan counted and keeps no copies of (it keeps 100 names an object); stale = a scan stored
+//   by an earlier build, which kept five examples only.
+function sftkDepDupBoard(scan, objects) {
+  const out = [];
+  for (const o of (objects || [])) {
+    const s = !o.pathKey ? scan : (scan && scan.children && scan.children[o.pathKey]);
+    const d = s && s.dupKeys;
+    if (!d || !d.rows) continue;
+    const stale = !Array.isArray(d.groups);
+    const groups = stale ? (d.examples || []).map(e => ({ key: e.key, src: e.src || [], nSrc: (e.src || []).length, tgt: e.tgt || [], nTgt: (e.tgt || []).length })) : d.groups;
+    const side = (idsOf, nOf) => groups.filter(g => Math.max(Number(g[nOf]) || 0, (g[idsOf] || []).length) > 1)
+      .map(g => ({ key: g.key, ids: (g[idsOf] || []).slice(), n: Math.max(Number(g[nOf]) || 0, (g[idsOf] || []).length) }));
+    const src = side('src', 'nSrc'), tgt = side('tgt', 'nTgt');
+    if (!src.length && !tgt.length) continue;
+    const names = Math.max((d.keys || []).length, groups.length);
+    out.push({ pathKey: o.pathKey || '', obj: o.obj, src, tgt, names, unlisted: Math.max(0, names - groups.length), stale });
+  }
+  return out;
+}
+// The board as a card. fixHtml(pathKey) → the "other ways" list of that object ('' for none).
+function _depDupBoardHtml(p, board, fixHtml) {
+  if (!board || !board.length) return '';
+  const f = n => Number(n).toLocaleString('en-US');
+  const lbl = k => (typeof sftkMatchKeyLabel === 'function' ? sftkMatchKeyLabel(k) : String(k == null ? '' : k));
+  const orgOf = side => (side === 'src' ? p.sourceOrg : p.targetOrg);
+  const role = side => `<span class="ds-role ds-role-${side}">${side === 'src' ? 'source' : 'target'}</span>`;
+  const link = (side, id, i) => `<a href="${esc(String(orgOf(side) || '').replace(/\/$/, ''))}/lightning/r/${esc(id)}/view" target="_blank" rel="noopener" class="ds-lkpo-vallink" title="${esc(id)}">copy ${i + 1}</a>`;
+  const sideHtml = (b, side) => {
+    const list = b[side];
+    if (!list.length) return `<div class="ds-dupb-side ds-dupb-none">${role(side)} <b>${esc(orgLabel(orgOf(side)))}</b> <span class="ds-dep-muted">— no ${esc(b.obj)} name is held more than once here.</span></div>`;
+    const recs = list.reduce((t, g) => t + g.n, 0), where = side === 'src' ? 'source' : 'target';
+    return `<div class="ds-dupb-side">
+        <div class="ds-dupb-sidehd">${role(side)} <b>${esc(orgLabel(orgOf(side)))}</b> <span class="ds-dep-muted">— ${f(list.length)} name${list.length === 1 ? '' : 's'}, ${f(recs)} records</span>
+          ${list.length > 1 ? `<span class="ds-dep-sp"></span><button class="ds-btn ds-btn-xs ds-amb-merge" data-dupb-mergeall="${side}" data-dupb-path="${esc(b.pathKey)}" title="One name after the other: for each you choose the record that stays and the values it keeps, and confirm. Cancel stops the walk. Both orgs are read again at the end.">🔀 Merge all ${f(list.length)} names in the ${where}</button>` : ''}
+        </div>
+        <table class="ds-dupt ds-dupb-t">
+          <thead><tr><th scope="col">Name</th><th scope="col">Copies in the ${where}</th><th scope="col"><span class="ds-sr-only">Merge</span></th></tr></thead>
+          <tbody>${list.map((g, i) => `<tr>
+            <th scope="row" class="ds-dupt-name" title="${esc(lbl(g.key))}">${esc(lbl(g.key))}</th>
+            <td><b>${f(g.n)}</b> · ${g.ids.map((id, k) => link(side, id, k)).join(' · ')}${g.n > g.ids.length ? ` <span class="ds-dep-muted">· ${f(g.n - g.ids.length)} more not listed — a scan keeps ${f(g.ids.length)} of a name; merge these and read both orgs again</span>` : ''}</td>
+            <td class="ds-dupt-act">${g.ids.length > 1 ? `<button class="ds-btn ds-btn-xs ds-amb-merge" data-dupb-merge="${side}" data-dupb-path="${esc(b.pathKey)}" data-dupb-i="${i}" title="You choose the record that stays and the values it keeps; the other ${g.ids.length === 2 ? 'copy is' : 'copies are'} merged into it in ${esc(orgLabel(orgOf(side)))}. A restore point is taken first.">🔀 Merge the ${f(g.ids.length)}</button>` : ''}</td>
+          </tr>`).join('')}</tbody>
+        </table>
+      </div>`;
+  };
+  const total = board.reduce((t, b) => t + b.names, 0);
+  return `<details${_depFoldOpen('dups')} class="ds-rec-card ds-rec-card-warn ds-dep-fold ds-dupb" data-fold="dups" id="dsDepDupBoard">
+      <summary class="ds-rec-card-hd"><span class="ds-rec-card-ico">⚠</span><span class="ds-rec-card-title">Duplicate records — handle these first</span><span class="ds-rec-card-hint">${f(total)} name${total === 1 ? '' : 's'} in ${board.map(b => esc(b.obj)).join(', ')}</span><span class="ds-dep-chev"></span></summary>
+      <div class="ds-rec-card-line">More than one record carries the same name. Merge the copies <b>before you deploy</b>, in the source and in the target, one object at a time: a deployment over duplicates writes every source copy as a record of its own, and where both orgs hold a name more than once the scan cannot tell which copy is which.</div>
+      ${board.map(b => {
+        const fix = fixHtml ? fixHtml(b.pathKey) : '';
+        return `<section class="ds-dupb-obj" data-dupb-obj="${esc(b.pathKey)}">
+          <h4 class="ds-dupb-objhd">${esc(b.obj)} <span class="ds-dep-muted">— ${f(b.src.length)} name${b.src.length === 1 ? '' : 's'} in the source, ${f(b.tgt.length)} in the target</span></h4>
+          ${sideHtml(b, 'src')}${sideHtml(b, 'tgt')}
+          ${b.unlisted ? `<div class="ds-rec-dup-note">${f(b.unlisted)} more ${esc(b.obj)} name${b.unlisted === 1 ? ' is' : 's are'} held more than once and not listed — a scan keeps 100 names an object. Merge the ones above, then 🔄 Refresh state: the next ones are listed.</div>` : ''}
+          ${b.stale ? '<div class="ds-rec-dup-note">This scan was stored by an earlier version and kept a few names only. 🔄 Refresh state lists every name.</div>' : ''}
+          ${fix ? `<details class="ds-rec-dup-more ds-dupb-other"><summary>Not the same record? Other ways to tell ${esc(b.obj)} records apart</summary>${fix}</details>` : ''}
+        </section>`;
+      }).join('')}
+    </details>`;
+}
+// 🔀 one name, or every name of one object on one side — the walk of the Needs a decision tab
+function _depDupBoardWire(p, board) {
+  const find = (path, side) => { const b = (board || []).find(x => x.pathKey === (path || '')); return b ? { b, list: b[side] || [] } : null; };
+  const lbl = k => (typeof sftkMatchKeyLabel === 'function' ? sftkMatchKeyLabel(k) : String(k == null ? '' : k));
+  const opt = b => (b.pathKey ? { obj: b.obj } : {});
+  document.querySelectorAll('[data-dupb-merge]').forEach(btn => btn.addEventListener('click', () => {
+    const hit = find(btn.dataset.dupbPath, btn.dataset.dupbMerge); const g = hit && hit.list[Number(btn.dataset.dupbI)];
+    if (g) _depMergeCopies(p, btn.dataset.dupbMerge, lbl(g.key), g.ids, opt(hit.b));   // its own picker and confirmation; both orgs are read again after it
+  }));
+  document.querySelectorAll('[data-dupb-mergeall]').forEach(btn => btn.addEventListener('click', async () => {
+    const side = btn.dataset.dupbMergeall, hit = find(btn.dataset.dupbPath, side);
+    const plan = hit ? hit.list.filter(g => g.ids.length > 1) : [];
+    if (!plan.length) return;
+    let done = 0, failed = 0, i = 0;
+    for (const g of plan) {
+      i++;
+      const r = await _depMergeCopies(p, side, lbl(g.key), g.ids, { ...opt(hit.b), rescan: false, walk: `${i} of ${plan.length}` });
+      if (r === null) { showToast(`Merge all stopped at ${i} of ${plan.length}${done ? ` — ${done} merged` : ''}.`, 'info', 6000); break; }
+      if (r) done++; else failed++;
+    }
+    if (done || failed) { showToast(`Merge all: ${done} merged${failed ? `, ${failed} failed` : ''} — reading both orgs again…`, failed ? 'warning' : 'success', 6000); await _depRescan(p); }
+  }));
+}
+
 function sftkDepOneSidedDups(scan, keyOf) {
   const out = [];
   const pairedIds = new Map();
