@@ -8001,7 +8001,7 @@ const FieldCleaner = (() => {
       if (wr.accepted) throw new Error(handAdded
         ? `"${componentName}" — the deploy was accepted, but on re-read the ${spec.what} does not hold your edit (three reads). It is NOT counted as done. Open 🔍 to see what the org holds, then try again.`
         : `"${componentName}" — the deploy was accepted, but on re-read the ${spec.what} still names ${field}. Re-scan, and check it in Setup.`);
-      if (!wr.accepted && wr.raw && wr.raw.submitted) throw new Error(`The edited ${spec.what} "${componentName}" was sent and Salesforce is still running the deploy. Check Setup → Deployment Status, then re-scan. The restore point is kept and Undo is in History.`);
+      if (!wr.accepted && wr.raw && wr.raw.submitted) throw new Error(`The edited ${spec.what} "${componentName}" was sent, its result could not be read, and the org does not show the edit yet (it was read again three times). Salesforce may still apply it: run this row again in a minute — a row whose edit has landed is then counted as done. The restore point is kept and Undo is in History.`);
       throw new Error(`Salesforce refused the edited ${spec.what} "${componentName}": ${_feText(String((wr.raw && wr.raw.error) || 'refused'))}. Nothing was changed — 🗑 delete it, or edit it in Setup.`);
     } finally {
       await sftkHistoryEnd(j, { undo: wr && (wr.accepted || (wr.raw && wr.raw.submitted))

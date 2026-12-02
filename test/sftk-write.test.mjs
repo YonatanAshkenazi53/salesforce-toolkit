@@ -87,3 +87,29 @@ describe('sftkWriteVerifiedAll', () => {
     expect(n).toBe(1); expect(r.results.length).toBe(1);
   });
 });
+
+// 2026-12-02 — owner's screenshot, Field Cleaner "All at once" on a slow connection: an edited validation rule "was
+// sent and Salesforce is still running the deploy". The deploy had ended in two seconds; the status reads had hung.
+describe('a write that was submitted and whose end was not seen', () => {
+  it('the org holds the change → done, verified, and the sentence says how it was learned', async () => {
+    const r = await sftkWriteVerified({ describe: 'Rule X', write: async () => ({ error: 'Deployment 0Af was submitted but its result could not be read', submitted: true, jobId: '0Af' }), verify: async () => ({ ok: true }) });
+    expect(r).toMatchObject({ ok: true, accepted: true, verified: true });
+    expect(r.text).toBe('Rule X — the end of the deploy could not be followed, and the org holds the change: verified by re-reading the org');
+    expect(r.raw.submitted).toBe(true);
+  });
+  it('the org does not show it → not accepted, not called a refusal, the caller still sees submitted', async () => {
+    const r = await sftkWriteVerified({ describe: 'Rule X', write: async () => ({ error: 'timed out', submitted: true }), verify: async () => ({ ok: false }) });
+    expect(r).toMatchObject({ ok: false, accepted: false, verified: false });
+    expect(r.text).toBe('Rule X: sent, and its result could not be read (timed out) — the org does not show the change yet');
+    expect(r.raw.submitted).toBe(true);
+  });
+  it('the re-read itself fails → the same, never a guess', async () => {
+    const r = await sftkWriteVerified({ describe: 'Rule X', write: async () => ({ error: 'timed out', submitted: true }), verify: async () => { throw new Error('no answer'); } });
+    expect(r).toMatchObject({ ok: false, accepted: false });
+  });
+  it('a plain refusal is not re-read', async () => {
+    let asked = 0;
+    const r = await sftkWriteVerified({ describe: 'Rule X', write: async () => ({ error: 'INVALID' }), verify: async () => { asked++; return { ok: true }; } });
+    expect([asked, r.accepted, r.text]).toEqual([0, false, 'Rule X: refused — INVALID']);
+  });
+});

@@ -151,7 +151,7 @@ describe('4 · a metadata deploy is never submitted twice', () => {
   const fn = slice(BG, 'async function sfMetadataDeploy(');
 
   it('polls through the proxy chokepoint, not a raw-sid fetch', () => {
-    expect(fn).toContain("sfFetchWithProxy(orgUrl, sid, statusUrl, { method: 'GET' })");
+    expect(fn).toContain("sfFetchWithProxy(orgUrl, sid, statusUrl, { method: 'GET', sftkTimeoutMs: 8000 })");
     expect(fn).not.toMatch(/statusRes\.status === 401/);
   });
 

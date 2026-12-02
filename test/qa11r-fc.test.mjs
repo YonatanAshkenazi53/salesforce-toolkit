@@ -51,7 +51,7 @@ describe('finding 9 — a submitted deploy is not a refusal', () => {
   });
   it('the ✂ / ⇄ edit, the search layout and the report type say so before their refusal sentence', () => {
     for (const [still, refusal] of [
-      ['if (!wr.accepted && wr.raw && wr.raw.submitted) throw new Error(`The edited ${spec.what} "${componentName}" was sent and Salesforce is still running the deploy.', 'throw new Error(`Salesforce refused the edited ${spec.what}'],
+      ['if (!wr.accepted && wr.raw && wr.raw.submitted) throw new Error(`The edited ${spec.what} "${componentName}" was sent, its result could not be read, and the org does not show the edit yet (it was read again three times).', 'throw new Error(`Salesforce refused the edited ${spec.what}'],
       ['if (!wr.accepted && wr.raw && wr.raw.submitted) throw fail(`The update of the “${componentName}” search layout was sent and Salesforce is still running it.', "throw fail(`Salesforce won't accept the search layout update"],
       ['if (!wr.accepted && wr.raw && wr.raw.submitted) throw fail(`The update of the report type "${componentName}" was sent and Salesforce is still running it.', "throw fail(`Salesforce won't accept the report type update"],
     ]) {

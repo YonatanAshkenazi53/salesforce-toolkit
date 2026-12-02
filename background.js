@@ -4790,13 +4790,16 @@ async function dispatchMessage(message) {
 async function sfFetch(url, options, retries = 1) {
   // 30-second timeout per individual HTTP request — prevents any single fetch
   // from hanging indefinitely (e.g. slow Metadata Deploy status polls).
-  const withTimeout = (opts) => ({ ...opts, signal: AbortSignal.timeout(30000) });
+  // 2026-12-02: a caller may ask for a shorter wait (options.sftkTimeoutMs) — the status read of a deploy is small,
+  // and four of them hanging for 30 s each held one Field Cleaner row for two minutes (owner: "why is it so slow?")
+  const waitMs = (options && Number(options.sftkTimeoutMs) > 0) ? Number(options.sftkTimeoutMs) : 30000;
+  const withTimeout = (opts) => { const o = { ...opts, signal: AbortSignal.timeout(waitMs) }; delete o.sftkTimeoutMs; return o; };
   let res;
   try {
     res = await fetch(url, withTimeout(options));
   } catch (e) {
     if (e.name === 'TimeoutError' || e.name === 'AbortError') {
-      throw new Error(`Request timed out after 30 s — URL: ${url}`);
+      throw new Error(`Request timed out after ${Math.round(waitMs / 1000)} s — URL: ${url}`);
     }
     throw e;
   }
@@ -5894,13 +5897,13 @@ async function sfMetadataDeploy(orgUrl, sid, zipBase64, testLevel, checkOnly) {
     // therefore reported as its own, non-retryable error naming the job.
     let statusRes;
     try {
-      statusRes = await sfFetchWithProxy(orgUrl, sid, statusUrl, { method: 'GET' });
+      statusRes = await sfFetchWithProxy(orgUrl, sid, statusUrl, { method: 'GET', sftkTimeoutMs: 8000 });   // a status read that does not answer in 8 s is asked again, not waited on for 30
     } catch (e) {
       if (e && e.message === 'SESSION_EXPIRED') {
         throw unread(`Session expired while waiting for deployment ${jobId} — it was submitted and may still finish in Salesforce. Check Setup → Deployment Status before deploying again.`);
       }
       // a poll that could not be made is not a deployment that failed (QA 2026-11-11): the job is submitted
-      if (++pollMisses <= 3) continue;
+      if (++pollMisses <= 5) continue;
       throw unread(stillRunning(String((e && e.message) || e)));
     }
     if (!statusRes.ok) {

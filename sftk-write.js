@@ -42,6 +42,22 @@ async function _sftkWriteVerifiedCore(spec) {
   }
   if (r && typeof r === 'object' && r.error) {
     out.raw = r;
+    // 2026-12-02 (owner's screenshot, a slow org: an edited validation rule "was sent and Salesforce is still running
+    // the deploy" — the deploy had ended in two seconds; the status reads had not answered). A write that was
+    // SUBMITTED and whose end was not seen is not a refusal, and it is not "still running" either: the org is
+    // asked. When it holds the change, the write is done.
+    if (r.submitted === true && typeof spec.verify === 'function') {
+      let v = null;
+      try { v = await spec.verify(r); } catch (_) { v = null; }
+      if (v && v.ok === true) {
+        out.accepted = true; out.verified = true; out.ok = true;
+        out.detail = v.detail === undefined ? null : v.detail;
+        out.text = v.text ? String(v.text) : `${describe} — the end of the deploy could not be followed, and the org holds the change: verified by re-reading the org`;
+        return out;
+      }
+      out.text = `${describe}: sent, and its result could not be read (${String(r.error)}) — the org does not show the change yet`;
+      return out;
+    }
     out.text = `${describe}: refused — ${String(r.error)}`;
     return out;
   }
