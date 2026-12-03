@@ -114,7 +114,7 @@ describe('(a/b) the verdict of the whole dry run', () => {
     expect(sftkProbeVerdict({ probed: 1300, would: 1300, refused: 0, cascade: 0, unreached: 0 }, {}))
       .toEqual({ incomplete: false, head: 'Dry run complete', verdict: 'every one of the 1,300 record(s) would be written', why: '' });
     expect(sftkProbeVerdict({ probed: 9, would: 4, refused: 2, cascade: 3, unreached: 0 }, {}).verdict)
-      .toBe('4 of 9 would be written — 2 refused, 3 not checked (their parent would be refused)');
+      .toBe('4 of 9 would be written — 5 would not: 2 refused, 3 not checked (their parent would be refused, so a real run leaves them out too)');
     expect(sftkProbeVerdict({ probed: 0, would: 0 }, {}).verdict).toBe('nothing was checked — no insert is selected');
   });
 });

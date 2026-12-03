@@ -2401,7 +2401,9 @@ function sftkProbeVerdict(pt, o) {
     : !n('probed')
     ? ((incomplete || Number(o.selected) > 0) ? 'no record was checked' : 'nothing was checked — no insert is selected')
     : (n('refused') || n('cascade') || n('unreached'))
-      ? `${f(n('would'))} of ${f(n('probed'))} would be written — ${[n('refused') ? `${f(n('refused'))} refused` : '', n('cascade') ? `${f(n('cascade'))} not checked (their parent would be refused)` : '', n('unreached') ? `${f(n('unreached'))} not reached` : ''].filter(Boolean).join(', ')}`
+      // 2026-12-03 (owner, live npc -> npc2: "dry run said one record will fail" and the real run left two out): a
+      // child of a refused parent is not written by a real run either, so the headline counts it with the refused.
+      ? `${f(n('would'))} of ${f(n('probed'))} would be written — ${n('cascade') ? `${f(n('refused') + n('cascade'))} would not: ` : ''}${[n('refused') ? `${f(n('refused'))} refused` : '', n('cascade') ? `${f(n('cascade'))} not checked (their parent would be refused, so a real run leaves them out too)` : '', n('unreached') ? `${f(n('unreached'))} not reached` : ''].filter(Boolean).join(', ')}`
       : incomplete ? `${f(n('would'))} of the ${f(n('probed'))} record(s) checked would be written — the rest was not checked`
       : `every one of the ${f(n('probed'))} record(s) would be written`;
   const why = o.net ? ' The connection to Salesforce dropped — check your network, then run the dry run again.'
