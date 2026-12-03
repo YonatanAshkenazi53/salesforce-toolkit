@@ -53,8 +53,8 @@ describe('the dialog', () => {
     expect(FC).toContain('extraHtml: vrChoice ? `${vrWarn}${vrWays}${cfEdit.html}`');
   });
   it('the switch-off is chosen first, so a run that does not ask stops here', () => {
-    expect(FC).toContain("let vrMode = vrChoice ? (ed.suggested && !vrStricter ? 'remove' : 'off') : '';");
-    expect(FC).toContain("planAsk: vrChoice && vrMode === 'off',");
+    expect(FC).toContain("let vrMode = vrChoice ? (ed.suggested && !vrStricter && !vrPlanOff ? 'remove' : 'off') : '';");
+    expect(FC).toContain("planAsk: vrChoice && vrMode === 'off' && !vrPlanOff,");
   });
   it('the cut stays possible, and says what it does', () => {
     expect(FC).toContain('The rule will then REFUSE MORE RECORDS than it does now');

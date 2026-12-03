@@ -460,6 +460,16 @@ function fcDoneParts(label) {
   const verb = short ? parts.shift() : 'Done';
   return { verb, detail: parts.join(' — '), verified };
 }
+// SWITCH OFF in the plan (owner 2026-12-03: "Can we also suggest to switch off?"). A validation rule has a third way
+// besides the cut and the delete: it is switched off and its formula stays. The plan reads each rule first, and
+// picks the switch-off where the cut is not possible or would leave a rule that refuses more records.
+//   ed = what sftkMdEditField said of the rule → { pick: 'off' | '', note }. PURE.
+function fcPlanRulePick(ed) {
+  if (!ed || ed.refused || !ed.changed) return { pick: '', note: '' };
+  if (!ed.suggested) return { pick: 'off', note: 'the field is in every condition — nothing to keep' };
+  if (ed.fires === 'more' || ed.fires === 'both') return { pick: 'off', note: 'a cut would make it refuse more records' };
+  return { pick: '', note: '' };
+}
 function fcPlanDefault(kinds, type, sev) {
   const k = Array.isArray(kinds) ? kinds : [];
   if (k.includes('replace')) return 'replace';
@@ -470,15 +480,16 @@ function fcPlanDefault(kinds, type, sev) {
 }
 // The plan in numbers. picks = the kind chosen per row ('leave' counts as left). PURE.
 function fcPlanCounts(picks) {
-  const c = { replace: 0, remove: 0, delete: 0, leave: 0 };
+  const c = { replace: 0, remove: 0, off: 0, delete: 0, leave: 0 };
   for (const p of (Array.isArray(picks) ? picks : [])) c[c[p] === undefined ? 'leave' : p]++;
-  c.run = c.replace + c.remove + c.delete;
+  c.run = c.replace + c.remove + c.off + c.delete;
   return c;
 }
 function fcPlanCountsText(c) {
   const bits = [];
   if (c.replace) bits.push(`${c.replace.toLocaleString('en-US')} replaced`);
   if (c.remove) bits.push(`${c.remove.toLocaleString('en-US')} removed`);
+  if (c.off) bits.push(`${c.off.toLocaleString('en-US')} switched off`);
   if (c.delete) bits.push(`${c.delete.toLocaleString('en-US')} deleted`);
   if (c.leave) bits.push(`${c.leave.toLocaleString('en-US')} left for you`);
   return bits.join(' · ') || 'nothing to do';
@@ -1790,6 +1801,8 @@ const FieldCleaner = (() => {
         const kind = b.dataset.swap === '1' ? 'replace' : (b.classList.contains('btn-danger') || b.dataset.way === 'off' || b.dataset.way === 'versions') ? 'delete' : 'remove';
         if (row.opts.some(o => o.kind === kind)) return;
         row.opts.push({ kind, swap: b.dataset.swap === '1', way: b.dataset.way || '', label: (b.textContent || '').replace(/\s+/g, ' ').trim() });
+        // a validation rule's ✂ opens three ways; the switch-off is one of them, so the plan offers it on the row
+        if (kind === 'remove' && type === 'ValidationRule' && !row.opts.some(o => o.kind === 'off')) row.opts.push({ kind: 'off', swap: false, way: b.dataset.way || '', label: 'Switch the rule off — its formula stays as it is, and an inactive rule does not block the delete' });
       });
     });
     return [...byId.values()];
@@ -1814,15 +1827,26 @@ const FieldCleaner = (() => {
     const c = typeof sftkMdCodeWays === 'function' ? sftkMdCodeWays(type) : null;
     return !!((w && w.replace) || c || (TYPE_CFG[type] || TYPE_CFG_DEFAULT).fixable);
   }
+  // A validation rule, read before the plan is shown (nothing is written): what the cut would do to it.
+  async function _planRuleRead(row) {
+    try {
+      const spec = sftkMdDeleteSpec(row.type);
+      const fullName = await _deleteFullName(row.type, row.id, spec);
+      const rd = await _mdReadOne(row.type, fullName, spec.mdType);
+      if (rd.error || !rd.rec) return null;
+      return sftkMdEditField(row.type, rd.rec.innerXml, _selObj.api, _selField.api, null);
+    } catch (_) { return null; }
+  }
+  let _planOff = false;   // the plan's pick for the row in work is the switch-off (read by the rule's dialog)
   function _planBar(html) { const el = eid('fcFixEvery'); if (el) { el.hidden = false; el.innerHTML = html; } }
-  const _PLAN_ICO = { replace: '⇄', remove: '✂', delete: '🗑', leave: '·' };
-  const _PLAN_WORD = { replace: 'Replace', remove: 'Remove', delete: 'Delete', leave: 'Leave' };
+  const _PLAN_ICO = { replace: '⇄', remove: '✂', off: '⏻', delete: '🗑', leave: '·' };
+  const _PLAN_WORD = { replace: 'Replace', remove: 'Remove', off: 'Switch off', delete: 'Delete', leave: 'Leave' };
   // THE PLAN SCREEN (owner 2026-11-17: "the new remove all is a lot better. we just need to improve how this screen
   // looks"): the numbers on top, one line per item, and the item's ways as buttons — the chosen one is lit, a way
   // the item does not have is not drawn. A line the tool left says why in a few words.
   function _planSeg(r, i) {
     const b = (kind, title) => `<button type="button" class="fc-plan-way${r.pick === kind ? ' on' : ''}" data-i="${i}" data-kind="${kind}" aria-pressed="${r.pick === kind}" title="${esc(title)}">${kind === 'leave' ? 'Leave' : `${_PLAN_ICO[kind]} ${_PLAN_WORD[kind]}`}</button>`;
-    return `<span class="fc-plan-seg" role="group" aria-label="What to do with ${esc(r.name)}">${['replace', 'remove', 'delete'].map(k => { const o = r.opts.find(x => x.kind === k); return o ? b(k, o.label) : ''; }).join('')}${b('leave', 'Nothing is changed in this one — it stays for you')}</span>`;
+    return `<span class="fc-plan-seg" role="group" aria-label="What to do with ${esc(r.name)}">${['replace', 'remove', 'off', 'delete'].map(k => { const o = r.opts.find(x => x.kind === k); return o ? b(k, o.label) : ''; }).join('')}${b('leave', 'Nothing is changed in this one — it stays for you')}</span>`;
   }
   function _planHtml(rows) {
     const line = (r, i) => `<div class="fc-plan-row" data-i="${i}" data-pick="${esc(r.pick)}">
@@ -1845,7 +1869,7 @@ const FieldCleaner = (() => {
   }
   function _planSumHtml(c) {
     const chip = (k, n, word) => n ? `<span class="fc-plan-chip" data-kind="${k}"><b>${n.toLocaleString('en-US')}</b> ${word}</span>` : '';
-    return (chip('replace', c.replace, 'replaced') + chip('remove', c.remove, 'removed') + chip('delete', c.delete, 'deleted') + chip('leave', c.leave, 'left for you')) || '<span class="fc-plan-chip" data-kind="leave">nothing to do</span>';
+    return (chip('replace', c.replace, 'replaced') + chip('remove', c.remove, 'removed') + chip('off', c.off, 'switched off') + chip('delete', c.delete, 'deleted') + chip('leave', c.leave, 'left for you')) || '<span class="fc-plan-chip" data-kind="leave">nothing to do</span>';
   }
   // onlyType: a group's button — the same plan, for that group's rows
   async function planEverything(fieldId, onlyType) {
@@ -1862,8 +1886,15 @@ const FieldCleaner = (() => {
         if (no) { flows[i].why = no; flows[i].opts = flows[i].opts.filter(o => o.kind !== 'remove'); }
       }
       rows = rows.filter(r => r.opts.length);
+      // validation rules are read too: where the cut is not possible, or would make the rule stricter, the switch-off is picked
+      const rules = _replOn() ? [] : rows.filter(r => r.type === 'ValidationRule' && r.opts.some(o => o.kind === 'off'));
+      for (let i = 0; i < rules.length; i++) {
+        _planBar(`<span class="fc-plan-prog">⚡ Reading rule ${i + 1} of ${rules.length} — ${esc(rules[i].name)}</span>`);
+        rules[i].rulePick = fcPlanRulePick(await _planRuleRead(rules[i]));
+      }
       for (const r of rows) {
         r.suggest = r.pick = fcPlanDefault(r.opts.map(o => o.kind), r.type, r.sev);
+        if (r.rulePick && r.rulePick.pick === 'off' && r.suggest === 'remove') { r.suggest = r.pick = 'off'; r.note = r.rulePick.note; }
         // a line without ✂ says why, in a few words (the whole reason is on the item's own row)
         if (r.why) r.note = `can’t remove: ${String(r.why).split(' — ')[0].replace(/[.\s]+$/, '')}`;
         else if (r.pick === 'leave') r.note = r.sev === 'later' ? 'only Delete clears it, and it does not block' : `only Delete clears it${(!_replOn() && _planCanSwap(r.type, r.id)) ? ', or a replacement field' : ''} — your call`;
@@ -1958,8 +1989,10 @@ const FieldCleaner = (() => {
         if (track) track.start(`${_PLAN_ICO[row.pick]} ${row.name}`);
         const opt = row.opts.find(o => o.kind === row.pick);
         if (!opt) { not.push({ row, text: 'that way is no longer offered on the row' }); if (track) track.end(false, 'that way is no longer offered on the row'); continue; }
+        _planOff = row.pick === 'off';
         try { await fixOne(row.type, row.id, row.name, fieldId, opt.swap, opt.way); }
         catch (e) { appendInlineError(row.id, e && e.message ? e.message : String(e)); }
+        finally { _planOff = false; }
         const o = _planOutcome(row);
         (o.ok ? done : not).push({ row, text: o.text });
         if (track) { const dp = fcDoneParts(o.text); track.end(o.ok, o.ok && dp.verb !== 'Done' ? dp.verb + (dp.verified ? ' — verified in the org' : '') : o.text); }
@@ -7892,7 +7925,8 @@ const FieldCleaner = (() => {
     const vrStricter = vrChoice && !!ed.suggested && (ed.fires === 'more' || ed.fires === 'both');
     const vrFormula = x => { const el = sftkMdFindElement(x, 'errorConditionFormula', 0); return el ? sftkMdUnescape(x.slice(el.bodyStart, el.bodyEnd)).replace(/\s+/g, ' ').trim() : ''; };
     const vrWarn = vrStricter ? `<div class="fc-vr-warn" role="alert"><b>⚠ Taking the field out would make this rule refuse more records.</b> Today it refuses a record only when all of its conditions are true. Without the field's condition it refuses every record that meets the others:<div class="fc-vr-warn-f"><span class="xd-del">now</span> <code>${esc(vrFormula(rec.innerXml))}</code></div><div class="fc-vr-warn-f"><span class="xd-add">after</span> <code>${esc(vrFormula(ed.xml))}</code></div><b>What to do:</b> switch the rule off (chosen for you — it then refuses nothing and no longer blocks the delete), or ✎ edit the formula yourself. Choose ✂ only if the stricter rule is what you want.</div>` : '';
-    let vrMode = vrChoice ? (ed.suggested && !vrStricter ? 'remove' : 'off') : '';
+    const vrPlanOff = vrChoice && _planOff;   // the plan screen showed "Switch off" on this row and the owner ran it
+    let vrMode = vrChoice ? (ed.suggested && !vrStricter && !vrPlanOff ? 'remove' : 'off') : '';
     const gate = await sftkOrgWriteGate(_orgUrl);
     const inBox = !!_RULE_CONTAINERS[type];
     const cfEdit = _cfEditBlock('fcCfEdit', vrChoice ? rec.innerXml : ed.xml, { xml: true, what: 'the XML', name: inBox ? fullName.slice(fullName.indexOf('.') + 1) : fullName,
@@ -7908,7 +7942,7 @@ const FieldCleaner = (() => {
     </div><div id="fcVrDiff">${vrDiff(vrMode)}</div>` : '';
     const sure = await sftkConfirmDestructive({
       // QA 1.1: when the only way offered first is to switch the rule OFF, a ⚡ run asks — the plan said "Remove"
-      planAsk: vrChoice && vrMode === 'off',
+      planAsk: vrChoice && vrMode === 'off' && !vrPlanOff,
       title: vrChoice ? `The field in the ${spec.what} — ${cfg.label || type}` : `${verb} the field in the ${spec.what} — ${cfg.label || type}`,
       icon: ico,
       items: [{ label: componentName, sub: spec.what }],

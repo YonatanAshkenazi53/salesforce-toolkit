@@ -40,7 +40,7 @@ describe('what the tool picks for a row', () => {
 describe('the plan in numbers', () => {
   it('counts each way, and what runs', () => {
     const c = fcPlanCounts(['replace', 'remove', 'remove', 'delete', 'leave', 'nonsense']);
-    expect(c).toEqual({ replace: 1, remove: 2, delete: 1, leave: 2, run: 4 });
+    expect(c).toEqual({ replace: 1, remove: 2, off: 0, delete: 1, leave: 2, run: 4 });
     expect(fcPlanCountsText(c)).toBe('1 replaced · 2 removed · 1 deleted · 2 left for you');
     expect(fcPlanCountsText(fcPlanCounts([]))).toBe('nothing to do');
     expect(fcPlanCounts(['leave']).run).toBe(0);
@@ -146,7 +146,7 @@ describe('the plan', () => {
   it('a row’s ways are the buttons it shows; each row has its own choice and Leave', () => {
     expect(FC).toContain("p.querySelectorAll('.fc-fix-btn:not([disabled]):not(.fc-xml-fix)')");
     // owner 2026-11-17: "we just need to improve how this screen looks" — the ways are buttons, the chosen one lit
-    expect(FC).toContain("${['replace', 'remove', 'delete'].map(k => { const o = r.opts.find(x => x.kind === k); return o ? b(k, o.label) : ''; }).join('')}${b('leave', 'Nothing is changed in this one — it stays for you')}");
+    expect(FC).toContain("${['replace', 'remove', 'off', 'delete'].map(k => { const o = r.opts.find(x => x.kind === k); return o ? b(k, o.label) : ''; }).join('')}${b('leave', 'Nothing is changed in this one — it stays for you')}");
     expect(FC).toContain("if (w) { set(Number(w.dataset.i), w.dataset.kind); sync(); return; }");
     expect(FC).toContain("const r = rows[i]; if (!r || (kind !== 'leave' && !r.opts.some(o => o.kind === kind))) return;");
   });
@@ -202,7 +202,7 @@ describe('QA 1.1 — a run asks where the plan screen did not say it', () => {
   });
   it('a flow with paused or failed interviews, and a rule that would be switched off, are marked', () => {
     expect(FC).toContain("planAsk: type === 'Flow' && !!(flowPlan && flowPlan.interviews && flowPlan.interviews.length),");
-    expect(FC).toContain("planAsk: vrChoice && vrMode === 'off',");
+    expect(FC).toContain("planAsk: vrChoice && vrMode === 'off' && !vrPlanOff,");
   });
   it('"Delete N old versions" is a delete: never picked by default', () => {
     expect(FC).toContain('data-swap="0" data-way="versions" title="Delete the old versions that still mention the field">');

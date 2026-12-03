@@ -47,7 +47,7 @@ describe('sftkFormulaDropField', () => {
 describe('the confirm of ✂ on a validation rule offers three ways', () => {
   it('remove the suggested conditions, switch the rule off, or edit by hand — chosen in the dialog', () => {
     for (const v of ["vrWay('remove'", "vrWay('off'", "vrWay('edit'"]) expect(FC).toContain(v);
-    expect(FC).toContain("let vrMode = vrChoice ? (ed.suggested && !vrStricter ? 'remove' : 'off') : '';");
+    expect(FC).toContain("let vrMode = vrChoice ? (ed.suggested && !vrStricter && !vrPlanOff ? 'remove' : 'off') : '';");
     expect(FC).toContain("remove: '✂ Remove the conditions', off: '⏻ Switch the rule off', edit: '⬆ Deploy my edit'");
   });
   it('remove is not offered when the rule cannot work without the field, and says why', () => {
