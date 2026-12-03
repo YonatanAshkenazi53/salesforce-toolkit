@@ -266,6 +266,11 @@ let _depFilter  = '';
 let _depHow = '';
 let _depForProfile = null;
 let _depAutoScanFor = null;   // the deployment whose objects were read on open (once per opening)
+// PURE. Does opening a deployment read every object again? Yes, unless its scan is under a minute old.
+function sftkDeployOpenRescan(runAt, now) {
+  const t = new Date(runAt).getTime();
+  return !(Number.isFinite(t) && now - t >= 0 && now - t < 60000);
+}
 let _depLastRunLog = null;   // { pid, html } — the last run's log, kept across the post-run repaint
 const SFTK_DEPLOY_WINDOW = 300;   // rows painted per tab at first; "Show more" / "Show all" extend it
 // The window grows per list (object × tab × filter) and resets when the list
@@ -471,6 +476,7 @@ window.sftkDeployToClassic = function () {
   const classicRun = window.runProfile;
   window.sftkClassicRunProfile = classicRun;
   window.runProfile = function (profileId, targetUrl) {
+    _depAutoScanFor = null;   // opening a deployment, also the one opened last: its objects are read again
     if (sftkDeployViewOn() && typeof window.openReconcile === 'function') return window.openReconcile(profileId, targetUrl);
     return typeof classicRun === 'function' ? classicRun.apply(this, arguments) : undefined;
   };
@@ -561,7 +567,9 @@ async function renderDeploy() {
   if (!p) { _currentView = 'profiles'; renderProfiles(); return; }
   sftkRecResetSelectionFor(p);
   const opening = _depForProfile !== p.id;
-  if (opening) { _depForProfile = p.id; _depObjPath = ''; _depTab = 'ins'; _depFilter = ''; if (!_depRetry) _depRetryNote = ''; _depLastRunLog = null; _depSelNote = ''; }
+  if (opening) { _depForProfile = p.id; _depObjPath = ''; _depTab = 'ins'; _depFilter = ''; if (!_depRetry) _depRetryNote = ''; _depLastRunLog = null; _depSelNote = '';
+    // the duplicate board starts closed on every opening, whatever it was left as (owner 2026-12-03); opened, it stays open while the page is worked on
+    try { if (typeof _settings === 'object' && _settings && _settings.deployFolds) delete _settings.deployFolds.dups; } catch (_) { /* no settings yet */ } }
   // The post-run refresh repaints this page and used to wipe the run log with
   // it (live run 2026-09-22) — keep the last one and show it under the bar.
   // Mid-run the log is LIVE: keep the node itself (the progress handler and
@@ -632,11 +640,17 @@ async function renderDeploy() {
     if (opening && !offline.length && _depAutoScanFor !== p.id) { _depAutoScanFor = p.id; setTimeout(() => _depRescan(p), 0); }
     return;
   }
-  // a deployment read before, opened again: the objects not read against this target are read now, unasked
-  if (opening && !offline.length && _depAutoScanFor !== p.id) {
-    const unread = sftkDeployRescanKeys(p.tree).filter(k => !sftkDeployChildFresh(scan, k, _depObjName(p, k)));
+  // a deployment read before, opened again: EVERY object is read again, unasked (owner 2026-12-03, on a page whose
+  // numbers were from an earlier visit: "on load of the deployment page. i want you to scan all the objects") — the
+  // same read as Rescan all. Not while a run is on or finishing, and not over a scan made in the last minute (then
+  // only the objects never read against this target are read).
+  if (!offline.length && _depAutoScanFor !== p.id && !rescanQueued && !_depRescanBusy && !window._sftkRunActive && !window._sftkRunTail) {
     _depAutoScanFor = p.id;
-    if (unread.length) setTimeout(() => _depScanAll(p, unread), 0);
+    if (typeof setTimeout === 'function' && sftkDeployOpenRescan(scan.runAt, Date.now())) { rescanQueued = true; setTimeout(() => _depRescan(p), 0); }
+    else {
+      const unread = sftkDeployRescanKeys(p.tree).filter(k => !sftkDeployChildFresh(scan, k, _depObjName(p, k)));
+      if (unread.length) setTimeout(() => _depScanAll(p, unread), 0);
+    }
   }
 
   // ↻ Retry ticks the failed records on the scan the user will act on. Opened right after the run, this render is on
@@ -1812,8 +1826,12 @@ function _depDupBoardHtml(p, board, fixHtml) {
       </div>`;
   };
   const total = board.reduce((t, b) => t + b.names, 0);
-  return `<details${_depFoldOpen('dups')} class="ds-rec-card ds-rec-card-warn ds-dep-fold ds-dupb" data-fold="dups" id="dsDepDupBoard">
-      <summary class="ds-rec-card-hd"><span class="ds-rec-card-ico">⚠</span><span class="ds-rec-card-title">Duplicate records — handle these first</span><span class="ds-rec-card-hint">${f(total)} name${total === 1 ? '' : 's'} in ${board.map(b => esc(b.obj)).join(', ')}</span><span class="ds-dep-chev"></span></summary>
+  // closed until it is opened: its head says that duplicates were found and how many (owner 2026-12-03, on the open
+  // board: "dont open this one ... just write duplicate records found with a summary of how much. when the user
+  // clicks it he will see the dropdown of the records")
+  const recs = board.reduce((t, b) => t + [...b.src, ...b.tgt].reduce((u, g) => u + (Number(g.n) || 0), 0), 0);
+  return `<details${_depFoldOpen('dups', false)} class="ds-rec-card ds-rec-card-warn ds-dep-fold ds-dupb" data-fold="dups" id="dsDepDupBoard">
+      <summary class="ds-rec-card-hd"><span class="ds-rec-card-ico">⚠</span><span class="ds-rec-card-title">Duplicate records found</span><span class="ds-rec-card-hint ds-dupb-sum">${f(total)} name${total === 1 ? '' : 's'} held more than once, ${f(recs)} records, in ${board.map(b => esc(b.obj)).join(', ')} — open to see them and merge</span><span class="ds-dep-chev"></span></summary>
       <div class="ds-rec-card-line">More than one record carries the same name. Merge the copies <b>before you deploy</b>, in the source and in the target, one object at a time: a deployment over duplicates writes every source copy as a record of its own, and where both orgs hold a name more than once the scan cannot tell which copy is which.</div>
       ${board.map(b => {
         const fix = fixHtml ? fixHtml(b.pathKey) : '';

@@ -3196,7 +3196,7 @@ async function runReconcile(profile, objType, buckets, opts) {
     row.className = `ds-prog-row ${cls}`;
     // 2026-11-15: every line of this log says a dropped connection in words, never the browser's "Failed to fetch"
     row.textContent = `${icon} ${typeof sftkNetworkWords === 'function' ? sftkNetworkWords(msg) : msg}`;
-    prog.appendChild(row);
+    (prog.querySelector(':scope > details.ds-prog-steps') || prog).appendChild(row);
   };
   // a block of HTML (the refusal cards); the caller escapes what it puts in
   log.html = (html, cls = '') => {
@@ -3204,7 +3204,7 @@ async function runReconcile(profile, objType, buckets, opts) {
     const row = document.createElement('div');
     row.className = `ds-prog-row ds-prog-block ${cls}`.trim();
     row.innerHTML = html;
-    prog.appendChild(row);
+    (prog.querySelector(':scope > details.ds-prog-steps') || prog).appendChild(row);
   };
   // the flying ragdoll in the header while the run goes (owner 2026-11-14: "i want the kitty there when inserting"),
   // and the log comes into view (owner 2026-11-14, on a dry run: "kinda hard to see whats going on and you need to scroll down")
@@ -3300,6 +3300,10 @@ async function runReconcile(profile, objType, buckets, opts) {
   };
   // Written-record refs ({id, label}) for History links, per object.
   const rootTargets = [];
+  // the records of this run for its drawers (a dry run writes none)
+  const runRecs = {};
+  const noteRecs = (o, kind, list, opt) => { if (!PROBE) sftkRunRecsAdd(runRecs, o, kind, list, opt); };
+  const runSrcOf = new Map();   // target id -> source id of every insert of this run (the engine's idPairs, read before they are folded away)
   // Failure refs: failed INSERTS link to the SOURCE record (nothing exists in
   // target); failed UPDATES link to the TARGET record (PATCH refused).
   const rootFailedInserts = [];
@@ -3318,6 +3322,7 @@ async function runReconcile(profile, objType, buckets, opts) {
       for (const [o, s] of Object.entries((res && res.summary) || {})) {
         if (!s || typeof s !== 'object' || learn === false) continue;
         if ((s.idPairs || []).length) _insertedObjs.add(o);
+        for (const pr of (s.idPairs || [])) if (Array.isArray(pr) && pr[0] && pr[1]) runSrcOf.set(pr[1], pr[0]);
         if (s.stampedWith) _stampedObjs.add(o);
       }
       _pairsKept += (await window.sftkLearnFromSummary?.(profile, res && res.summary, srcSess.orgUrl, tgtSess.orgUrl, learn)) || 0;
@@ -3565,6 +3570,7 @@ async function runReconcile(profile, objType, buckets, opts) {
       // never a spread: 100,000 arguments overflow the stack (live in the engine, 2026-11-30)
       for (const x of (s.targetRecords || [])) rootTargets.push(x);
       for (const x of (s.failedSourceIds || [])) rootFailedInserts.push(x);
+      noteRecs(objType, s.upsertUpdated ? 'written' : 'created', s.targetRecords, { srcOf: s.idPairs }); noteRecs(objType, 'failed', s.failedSourceIds, { side: 'src' });
       if (PROBE) { const pl = probeNote(objType, s, treePushIds.length); log(pl.icon, `🧪 ${pl.text}`, pl.cls); }
       else { const unc = sftkRunUnconfirmedInfo(s);   // 2026-11-15: a thrown write call is not a green row
         unconfirmedN += unc.n; rootUnconfirmed += unc.n; if (unc.n && s.writeError) rootWriteError = String(s.writeError);
@@ -3583,6 +3589,7 @@ async function runReconcile(profile, objType, buckets, opts) {
         bumpChild(obj, 'connected', cSum.connected || 0);
         bumpChild(obj, 'connectFailed', cSum.connectFailed || 0);
         takePii(obj, cSum, false);
+        noteRecs(obj, 'created', cSum.targetRecords, { srcOf: cSum.idPairs }); noteRecs(obj, 'failed', cSum.failedSourceIds, { side: 'src' });
         if (cSum.targetRecords?.length) {
           childCounts[obj].targetRecords = (childCounts[obj].targetRecords || []).concat(cSum.targetRecords);
           if (cSum.viaBulk) childCounts[obj].viaBulk = true;
@@ -3684,6 +3691,7 @@ async function runReconcile(profile, objType, buckets, opts) {
       }
       bumpChild(obj, 'failed',  s2.failed  || 0);
       takePii(obj, s2, false);
+      noteRecs(obj, s2.upsertUpdated ? 'written' : 'created', s2.targetRecords, { srcOf: s2.idPairs }); noteRecs(obj, 'failed', s2.failedSourceIds, { side: 'src' });
       if (s2.targetRecords?.length) {
         childCounts[obj].targetRecords = (childCounts[obj].targetRecords || []).concat(s2.targetRecords);
         if (s2.viaBulk) childCounts[obj].viaBulk = true;
@@ -3705,6 +3713,7 @@ async function runReconcile(profile, objType, buckets, opts) {
         const rs = res.summary?.[rObj] || {};
         bumpChild(rObj, 'created', rs.created || 0);
         bumpChild(rObj, 'failed',  rs.failed  || 0);
+        noteRecs(rObj, 'created', rs.targetRecords, { srcOf: rs.idPairs }); noteRecs(rObj, 'failed', rs.failedSourceIds, { side: 'src' });
         if (rs.targetRecords?.length) childCounts[rObj].targetRecords = (childCounts[rObj].targetRecords || []).concat(rs.targetRecords);
         if (rs.viaBulk) childCounts[rObj].viaBulk = true;
         if (rs.failedSourceIds?.length) childCounts[rObj].failedSourceIds = (childCounts[rObj].failedSourceIds || []).concat(rs.failedSourceIds);
@@ -3981,6 +3990,7 @@ async function runReconcile(profile, objType, buckets, opts) {
       const result = await reconcileOverwrite(childOvwProfile(a, obj), obj, a.ovwIds, a.cs.changed || [], srcSess, tgtSess, _dupFields);
       bumpChild(obj, 'overwritten',     result.ok     || 0);
       bumpChild(obj, 'overwriteFailed', result.failed || 0);
+      noteRecs(obj, 'updated', result.updatedRecords, { srcOf: result.srcByTgt }); noteRecs(obj, 'failed', result.failedRecords, { srcOf: result.srcByTgt });
       log(result.failed ? '⚠' : '✅', `${obj}: updated ${result.ok || 0}${result.failed ? `, ${result.failed} failed` : ''}`, result.failed ? 'ds-prog-err' : '');
       (result.errors || []).forEach(e2 => allErrors.push(`update ${obj}: ${e2}`));
       _recLogEngineLines(log, result.errors);
@@ -3996,6 +4006,7 @@ async function runReconcile(profile, objType, buckets, opts) {
       counts.updated += (result.ok || 0); counts.updatedFailed += (result.failed || 0);
       for (const x of (result.updatedRecords || [])) rootTargets.push(x);
       for (const x of (result.failedRecords || [])) rootFailedUpdates.push(x);
+      noteRecs(objType, 'updated', result.updatedRecords, { srcOf: result.srcByTgt }); noteRecs(objType, 'failed', result.failedRecords, { srcOf: result.srcByTgt });
       log(result.failed ? '⚠' : '✅', `Updated ${result.ok}${result.failed ? `, ${result.failed} failed` : ''}`, result.failed ? 'ds-prog-err' : '');
       (result.errors || []).forEach(e => allErrors.push(`update: ${e}`));
       _recLogEngineLines(log, result.errors);
@@ -4266,7 +4277,13 @@ async function runReconcile(profile, objType, buckets, opts) {
   const endLine = sftkRunEndLine({ status: runStatus, stoppedWhy, net: netStopRun && runStatus !== 'success', netLegs: netStopRun ? [] : netLegs.legs, ok: totalOk, fail: totalFail, unconfirmed: unconfirmedN,
     canUndo: !!(_undoSt.show && !_undoSt.disabled), canContinue: _canContinue });
   log(endLine.icon, endLine.text, endLine.cls);
-  _recRunVerdictTop(prog, runStatus, (runStatus !== 'success' && (!stoppedWhy || stoppedWhy === 'network')) ? `${endLine.icon} ${endLine.text}` : null);
+  // 2026-12-03: the result is what the eye meets — a headline, one closed drawer per object with its records, the
+  // lines of the run folded under it (see sftkRunDrawers)
+  const _drawers = sftkRunDrawers(runRecs, { [objType]: { created: counts.inserted, updated: counts.updated, failed: (counts.insertedFailed || 0) + (counts.updatedFailed || 0) },
+    ...Object.fromEntries(Object.entries(childCounts).filter(([o]) => o !== objType).map(([o, c]) => [o, { created: c.created, updated: c.overwritten, failed: (c.failed || 0) + (c.overwriteFailed || 0) }])) });
+  window._sftkRunRecs = { map: runRecs, profile, srcOf: runSrcOf };
+  _recRunVerdictTop(prog, runStatus, (runStatus === 'success' && !stoppedWhy) ? `✅ Deploy complete: ${Number(totalOk || 0).toLocaleString('en-US')} record(s) written.` : `${endLine.icon} ${endLine.text.replace(' — refreshing state…', '')}`,
+    { real: true, fold: true, drawersHtml: _recRunDrawersHtml(_drawers, profile.targetOrg, profile.sourceOrg) });
   window._sftkRunActive = false;
   eid('dsRunPauseBar')?.remove();
   // The run is in History from here on, and what follows still reads both orgs and then clears every selection. A
@@ -5229,6 +5246,7 @@ async function reconcileOverwrite(profile, objType, sourceIds, driftBucket, srcS
   const tgtUpdOk = tgtUpdMap ? new Set([...tgtUpdMap].filter(([, u]) => u === true).map(([k]) => k)) : null;
   const payloads = [];
   const rowMeta  = [];   // [{ id, label }]
+  const srcByTgt = new Map();   // target id -> source id: the run's drawers open a record's window by its source id
   const piiTgtFields = new Set();   // target fields the PII policy covers (History keeps no "before" for them)
   for (const sr of srcRecs) {
     const tgtId = srcToTgt.get(sr.Id);
@@ -5312,6 +5330,7 @@ async function reconcileOverwrite(profile, objType, sourceIds, driftBucket, srcS
       (srcNameFld && piiRules[srcNameFld.toLowerCase()]) ||
       piiRules['name'] || piiRules['firstname'] || piiRules['lastname']);
     rowMeta.push({ id: tgtId, label: piiNameCovered ? tgtId : ((srcNameFld && sr[srcNameFld]) || sr.Name || tgtId) });
+    if (sr && sr.Id) srcByTgt.set(tgtId, sr.Id);
   }
 
   if (piiActive) {
@@ -5433,7 +5452,7 @@ async function reconcileOverwrite(profile, objType, sourceIds, driftBucket, srcS
   for (let i = arr.length; i < payloads.length; i++) {
     if (rowMeta[i] && failedRecords.length < 200) failedRecords.push({ ...rowMeta[i], error: 'not confirmed — its batch of 200 was refused, or not sent after a refused batch; rescan to see its value' });
   }
-  return { ok, failed: payloads.length - ok, errors, updatedRecords, failedRecords };
+  return { ok, failed: payloads.length - ok, errors, updatedRecords, failedRecords, srcByTgt };
 }
 
 // ═════════════════════════════════════════════════════════════════════════
@@ -6110,6 +6129,91 @@ function _recProbeTableHtml(t) {
     + (t.rows.length > 1 ? tr({ obj: 'Total', ...t.total, why: [] }, true) : '')
     + '</tbody></table>';
 }
+// ── The result of a real run, as drawers (owner 2026-12-03, on a run log of some forty lines: "we dont need all of
+// this text on the screen. i want you to show the written records in a collapsble list with a link and record view",
+// "should collapse and show the records but not on default", "like a drawer" — over the object bars of the log —
+// and "the record edit view we have on insert, update, etc"). ──
+// One closed drawer per object: its bar and numbers; opened, the records it wrote and the ones that failed, each with
+// a link to the record in its org and View, which opens the Deploy page's own record window (sftkOpenValueEditor).
+// The lines of the run fold under "Step by step".
+// PURE. Collects the records of one step. kind: created | updated | written (an upsert: either) | failed.
+// o.side: the org the record is in ('tgt', or 'src' for an insert that failed — nothing exists in the target).
+// o.srcOf: target id → source id (a Map, or [[src, tgt]] pairs as the engine gives them).
+function sftkRunRecsAdd(map, obj, kind, list, o) {
+  if (!map || !obj || !Array.isArray(list) || !list.length) return map;
+  o = o || {};
+  const m = map[obj] || (map[obj] = { created: [], updated: [], written: [], failed: [], more: { created: 0, updated: 0, written: 0, failed: 0 } });
+  if (!m[kind]) return map;
+  const side = o.side === 'src' ? 'src' : 'tgt';
+  const srcOf = o.srcOf instanceof Map ? o.srcOf : new Map((Array.isArray(o.srcOf) ? o.srcOf : []).filter(p => Array.isArray(p) && p[0] && p[1]).map(p => [p[1], p[0]]));
+  for (const x of list) {
+    if (!x || typeof x !== 'object' || !x.id) continue;
+    if (m[kind].length >= 200) { m.more[kind]++; continue; }
+    m[kind].push({ id: x.id, label: x.label || x.id, ...(x.error ? { error: String(x.error) } : {}), side, srcId: side === 'src' ? x.id : (srcOf.get(x.id) || '') });
+  }
+  return map;
+}
+// PURE. counts: { [obj]: { created, updated, failed } } — the run's own numbers (the lists are capped at 200 a kind).
+// → [{ obj, created, updated, failed, written, failPct, state, nums, groups: [{ kind, title, recs, more }] }]
+function sftkRunDrawers(map, counts) {
+  const f = v => Number(v || 0).toLocaleString('en-US');
+  const TITLE = { created: 'Created', updated: 'Updated', written: 'Created or updated', failed: 'Failed' };
+  const out = [];
+  for (const obj of [...new Set([...Object.keys(counts || {}), ...Object.keys(map || {})])]) {
+    const c = (counts && counts[obj]) || {}, m = (map && map[obj]) || {};
+    const created = Number(c.created) || 0, updated = Number(c.updated) || 0, failed = Number(c.failed) || 0;
+    const written = created + updated;
+    if (!written && !failed) continue;
+    const groups = ['failed', 'created', 'written', 'updated'].filter(k => m[k] && m[k].length).map(k => ({ kind: k, title: TITLE[k], recs: m[k], more: (m.more && m.more[k]) || 0 }));
+    out.push({ obj, created, updated, failed, written, failPct: Math.round(failed * 100 / (written + failed)),
+      state: failed ? (written ? `${f(written)} written, ${f(failed)} failed` : `${f(failed)} failed`) : `${f(written)} written`,
+      nums: [created ? `${f(created)} created` : '', updated ? `${f(updated)} updated` : '', failed ? `${f(failed)} failed` : ''].filter(Boolean).join(' · '),
+      groups });
+  }
+  return out;
+}
+// PURE. The tree node of an object and its path ('' = the root), or null.
+function sftkRunNodeOf(tree, obj) {
+  let hit = null;
+  (function walk(n, path) {
+    if (!n || hit) return;
+    if ((n.objectType || n.childSObject || '') === obj) { hit = { node: n, pathKey: path }; return; }
+    (n.children || []).forEach((ch, i) => walk(ch, path === '' ? String(i) : `${path}.${i}`));
+  })(tree, '');
+  return hit;
+}
+function _recRunDrawersHtml(drawers, tgtUrl, srcUrl) {
+  if (!drawers || !drawers.length) return '';
+  const base = side => String((side === 'src' ? srcUrl : tgtUrl) || '').replace(/\/+$/, '');
+  const rec = (obj, kind, r) => `<div class="ds-run-rec">
+      <div class="ds-run-rec-line"><a href="${esc(base(r.side))}/lightning/r/${esc(obj)}/${esc(r.id)}/view" target="_blank" rel="noopener" title="Open the record in ${esc(orgLabel(base(r.side)))}">${esc(r.label || r.id)} ↗</a>${r.side === 'src' ? `<span class="ds-run-rec-org">in ${esc(orgLabel(base('src')))}: nothing was created in the target</span>` : ''}<button type="button" class="ds-btn ds-btn-xs ds-run-rec-view" data-run-obj="${esc(obj)}" data-run-src="${esc(r.srcId || '')}" data-run-tgt="${r.side === 'src' ? '' : esc(r.id)}" data-run-label="${esc(r.label || r.id)}" title="${r.side === 'src' ? 'The record window: its fields and the values it is written with. Fix what refused it there, then deploy it again.' : 'The record window: every field, with the value in the source and in the target'}">View</button></div>
+      ${r.error ? `<div class="ds-run-rec-err">${esc(r.error)}</div>` : ''}
+    </div>`;
+  return '<div class="ds-run-drawers">' + drawers.map(d => `<details class="ds-run-drawer${d.failed ? ' ds-run-drawer-bad' : ''}">
+      <summary><span class="ds-run-drawer-hd"><b>${esc(d.obj)}</b><span class="ds-run-drawer-state">${esc(d.state)}</span><span class="ds-run-drawer-hint">records</span></span>
+        <span class="ds-prog-bar"><span class="ds-prog-bar-fill" style="width:100%"></span><span class="ds-prog-bar-fail" style="width:${d.failPct}%"></span></span>
+        <span class="ds-run-drawer-nums">${esc(d.nums)}</span></summary>
+      <div class="ds-run-drawer-body">${d.groups.length
+        ? d.groups.map(g => `<div class="ds-run-grp ds-run-grp-${g.kind}"><div class="ds-run-grp-hd">${esc(g.title)} (${(g.recs.length + g.more).toLocaleString('en-US')})${g.more ? ` — the first ${g.recs.length} are listed; History has the run, and the target org has every record` : ''}</div>${g.recs.map(r => rec(d.obj, g.kind, r)).join('')}</div>`).join('')
+        : '<div class="ds-run-grp-hd">The records of this object are not listed for this run. Open the run in History, or the object in the target org.</div>'}</div>
+    </details>`).join('') + '</div>';
+}
+// View: the Deploy page's own record window, for one record of the run.
+function _recRunRecView(btn) {
+  const obj = btn.dataset.runObj || '', tgtId = btn.dataset.runTgt || '';
+  const ctx = window._sftkRunRecs || {};
+  const srcId = btn.dataset.runSrc || (ctx.srcOf instanceof Map && ctx.srcOf.get(tgtId)) || '';
+  const p = (typeof _reconcileProfile !== 'undefined' && _reconcileProfile && ctx.profile && _reconcileProfile.id === ctx.profile.id) ? _reconcileProfile : ctx.profile;
+  const at = p && sftkRunNodeOf(p.tree, obj);
+  if (!p || !at) { showToast(`The record window could not be opened: ${obj || 'this object'} is not in the deployment any more. Use the record's link to open it in the org.`, 'warning', 7000); return; }
+  if (!srcId) { showToast('The source record of this row is not known on this page, so its record window cannot be opened. Use the link to open the record in the org.', 'warning', 7000); return; }
+  const prof = at.pathKey === '' ? p : { ...p, tree: at.node, lastScan: (p.lastScan && p.lastScan.children && p.lastScan.children[at.pathKey]) || {}, _full: p };
+  sftkOpenValueEditor(prof, obj, at.node, [srcId], tgtId || null, btn.dataset.runLabel || srcId, tgtId ? 'chg' : 'ins', null);
+}
+if (typeof document !== 'undefined' && typeof window !== 'undefined' && !window._sftkRunRecViewBound) {
+  window._sftkRunRecViewBound = true;
+  document.addEventListener('click', e => { const b = e.target && e.target.closest && e.target.closest('.ds-run-rec-view'); if (b) { e.preventDefault(); _recRunRecView(b); } });
+}
 // o (a dry run, 2026-11-23): { table: sftkProbeTable(), notes: [sentence], fold: true — the lines of the run go
 // under a closed "Step by step" so the result is what the eye meets }
 function _recRunVerdictTop(prog, status, verdictText, o) {
@@ -6117,12 +6221,13 @@ function _recRunVerdictTop(prog, status, verdictText, o) {
   o = o || {};
   prog.querySelector('.ds-prog-cat')?.remove();
   const cards = [...prog.querySelectorAll('.ds-prog-refusal')];   // moved up, not copied
-  if (!verdictText && !cards.length) return;
+  if (!verdictText && !cards.length && !o.drawersHtml) return;
   const hdr = prog.querySelector('.ds-prog-hdr');
   const top = document.createElement('div');
   top.className = `ds-prog-verdict ds-prog-verdict-${status === 'success' ? 'ok' : status === 'partial' ? 'warn' : 'bad'}`;
   top.innerHTML = (verdictText ? `<div class="ds-prog-verdict-hd">${esc(verdictText)}</div>` : '')
     + _recProbeTableHtml(o.table)
+    + (o.drawersHtml || '')
     + (o.notes || []).map(n => `<div class="ds-prog-verdict-note">${esc(n)}</div>`).join('')
     + (cards.length ? `<div class="ds-prog-verdict-why">${cards.length === 1 ? 'Why:' : `Why — ${cards.length} reasons:`}</div>` : '');
   for (const c of cards) top.appendChild(c);
@@ -6134,7 +6239,8 @@ function _recRunVerdictTop(prog, status, verdictText, o) {
   if (o.fold) {
     const rest = []; for (let n = top.nextSibling; n; n = n.nextSibling) rest.push(n);
     // an error line of the run is never folded away: it is said again under the table (the headline's own line is not)
-    const errs = [...new Set(rest.filter(n => n.nodeType === 1 && n.classList.contains('ds-prog-err') && /^\s*❌/.test(n.textContent) && !/🧪 Dry run (complete|stopped before it finished):/.test(n.textContent)).map(n => n.textContent.replace(/^\s*❌\s*/, '').trim()))];
+    const errs = [...new Set(rest.filter(n => n.nodeType === 1 && n.classList.contains('ds-prog-err') && /^\s*❌/.test(n.textContent) && !/🧪 Dry run (complete|stopped before it finished):/.test(n.textContent) && !(o.real && verdictText && verdictText.includes(n.textContent.replace(/^\s*❌\s*/, '').trim()))).map(n => n.textContent.replace(/^\s*❌\s*/, '').trim()))];
+    if (o.real && cards.length) { const told = cards.map(c => c.textContent || '').join(' '); for (let i = errs.length - 1; i >= 0; i--) { const tail = errs[i].replace(/^[^:]{1,80}:\s*/, ''); if (tail && told.includes(tail)) errs.splice(i, 1); } }
     if (errs.length) {
       const h = document.createElement('div'); h.className = 'ds-prog-verdict-why'; h.textContent = errs.length === 1 ? 'Error:' : `Errors (${errs.length}):`; top.appendChild(h);
       for (const t of errs.slice(0, 6)) { const e = document.createElement('div'); e.className = 'ds-prog-verdict-err'; e.textContent = t; top.appendChild(e); }
@@ -6144,7 +6250,7 @@ function _recRunVerdictTop(prog, status, verdictText, o) {
       const d = document.createElement('details'); d.className = 'ds-prog-steps';
       const s = document.createElement('summary');
       const lines = rest.reduce((t, n) => t + (n.nodeType === 1 && n.classList.contains('ds-prog-row') ? 1 : 0), 0);
-      s.textContent = `Step by step: what the dry run did, and the engine's notes${lines ? ` (${lines} lines)` : ''}`;
+      s.textContent = o.real ? 'Step by step: what the run did, and the engine\'s notes' : `Step by step: what the dry run did, and the engine's notes${lines ? ` (${lines} lines)` : ''}`;
       d.appendChild(s); for (const n of rest) d.appendChild(n);
       prog.appendChild(d);
     }

@@ -52,9 +52,12 @@ describe('one board for the deployment: every object, the source and the target 
 
 describe('the card', () => {
   const html = F._depDupBoardHtml({ sourceOrg: 'SRC', targetOrg: 'TGT' }, board, pk => (pk ? '' : '<div class="ds-rec-dup-fix">ways</div>'));
-  it('says to handle them first, and names every object in its head', () => {
-    expect(html).toContain('Duplicate records — handle these first');
-    expect(html).toContain('6 names in Account, Contact');
+  it('says that duplicates were found and how many, names every object in its head, and is closed until opened (2026-12-03)', () => {
+    expect(html).toContain('Duplicate records found');
+    expect(html).toMatch(/6 names held more than once, [\d,]+ records, in Account, Contact — open to see them and merge/);
+    expect(read('studio-deploy.js')).toContain("<details${_depFoldOpen('dups', false)} class=");
+    expect(read('studio-deploy.js')).toContain('delete _settings.deployFolds.dups;');
+    expect(read('studio.css')).toContain('.ds-dep-fold.ds-dupb:not([open]) > summary .ds-rec-card-hint.ds-dupb-sum { display: inline; }');
     expect(html).toContain('Merge the copies <b>before you deploy</b>, in the source and in the target, one object at a time');
   });
   it('a section per object, and in it the source and the target each under their own head with the org named', () => {

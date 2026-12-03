@@ -7139,3 +7139,37 @@ a.ds-dep-open:hover { text-decoration: underline; }
 .ds-dupb-t th:first-child { width: 30%; }
 .ds-dupb-t thead th:last-child, .ds-dupb-t td.ds-dupt-act { width: 132px; text-align: right; }
 .ds-dep-objdup { color: var(--warning); font-weight: 600; }
+
+/* the result of a real run: one closed drawer per object, its records inside (2026-12-03) */
+.ds-run-drawers { margin-top: 12px; display: grid; gap: 8px; }
+.ds-run-drawer { border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+.ds-run-drawer > summary { cursor: pointer; list-style: none; padding: 10px 14px 9px; display: block; }
+.ds-run-drawer > summary::-webkit-details-marker { display: none; }
+.ds-run-drawer > summary:hover { background: var(--surface2); border-radius: 10px; }
+.ds-run-drawer > summary:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; border-radius: 10px; }
+.ds-run-drawer-hd { display: flex; align-items: baseline; gap: 10px; font-size: 13.5px; }
+.ds-run-drawer-state { color: var(--success); font-weight: 600; }
+.ds-run-drawer-bad .ds-run-drawer-state { color: var(--warning); }
+.ds-run-drawer-hint { margin-left: auto; font-size: 12px; color: var(--brand); font-weight: 600; }
+.ds-run-drawer-hint::before { content: 'Show '; }
+.ds-run-drawer[open] .ds-run-drawer-hint::before { content: 'Hide '; }
+.ds-run-drawer-hint::after { content: ' ▸'; }
+.ds-run-drawer[open] .ds-run-drawer-hint::after { content: ' ▾'; }
+.ds-run-drawer .ds-prog-bar-fill { background: var(--success); }
+.ds-run-drawer-nums { display: block; color: var(--subtext); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.ds-run-drawer[open] > summary { border-bottom: 1px solid var(--border); }
+.ds-run-drawer-body { padding: 6px 14px 12px; max-height: 420px; overflow: auto; }
+.ds-run-grp-hd { margin: 10px 0 4px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--subtext); }
+.ds-run-grp-failed .ds-run-grp-hd { color: var(--danger); }
+.ds-run-rec { border-bottom: 1px solid var(--border); padding: 5px 0; font-size: 13px; }
+.ds-run-rec:last-child { border-bottom: none; }
+.ds-run-rec-line { display: flex; align-items: center; gap: 10px; }
+.ds-run-rec-line a { color: var(--brand); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ds-run-rec-line a:hover { text-decoration: underline; }
+.ds-run-rec-org { color: var(--subtext); font-size: 11.5px; white-space: nowrap; }
+.ds-run-rec-view { margin-left: auto; flex: 0 0 auto; background: transparent; border: 1px solid var(--border); color: var(--brand); font-weight: 600; }
+.ds-run-rec-view:hover { background: var(--surface2); }
+.ds-run-rec-err { color: var(--danger); font-size: 12px; margin-top: 2px; }
+/* the duplicate board's head: the count sits next to the title, not at the far right where a narrow page cut it */
+.ds-dupb > summary .ds-dupb-sum { margin-left: 10px; margin-right: auto; text-align: left; }
+.ds-dep-fold.ds-dupb:not([open]) > summary .ds-rec-card-hint.ds-dupb-sum { display: inline; }
