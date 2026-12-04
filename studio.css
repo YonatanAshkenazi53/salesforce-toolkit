@@ -7188,3 +7188,38 @@ a.ds-dep-open:hover { text-decoration: underline; }
 .ds-rec-drift-blend { color: var(--subtext); }
 .ds-rec-drift-real, .ds-rec-drift-mixed { color: var(--text); font-weight: 600; }
 .ds-dep-chgwhy { line-height: 1.5; }
+/* the Deploy page in order (2026-12-04): the next-step line, the options on one line */
+.ds-dep-next { position: sticky; top: calc(6px - var(--main-pad-y)); z-index: 6; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; max-width: none; margin: 0; padding: 9px 14px; border: 1px solid var(--border); border-left: 4px solid var(--brand); border-radius: 8px; background: var(--surface); font-size: 13px; box-shadow: var(--shadow-sm, none); }
+.ds-dep-next:empty { display: none; }
+.ds-dep-next-step { flex: 0 0 auto; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--brand); }
+.ds-dep-next-text { flex: 1 1 320px; }
+.ds-dep-next[data-step="4"] { border-left-color: var(--success); }
+.ds-dep-next[data-step="4"] .ds-dep-next-step { color: var(--success); }
+.ds-dep-next-go { flex: 0 0 auto; }
+.ds-dep-actionbar > .ds-dep-opts { flex: 1 1 100%; }
+.ds-dep-opts > summary { cursor: pointer; list-style: none; display: flex; align-items: baseline; gap: 10px; padding: 2px 0; font-size: 12.5px; }
+.ds-dep-opts > summary::-webkit-details-marker { display: none; }
+.ds-dep-opts-lbl { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--subtext); }
+.ds-dep-opts-line { color: var(--text); }
+.ds-dep-opts-hint { color: var(--brand); font-weight: 600; font-size: 12px; }
+.ds-dep-opts-hint::after { content: ' ▸'; }
+.ds-dep-opts[open] .ds-dep-opts-hint::after { content: ' ▾'; }
+.ds-dep-opts[open] > summary { margin-bottom: 10px; }
+.ds-dep-opts > .ds-dep-ab-row { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: flex-end; margin-bottom: 8px; }
+/* scheduled flows under a heading of their own in the Automation panel (2026-12-04) */
+.ds-dep-pause-kindsub { margin-left: 10px; font-weight: 400; text-transform: none; letter-spacing: 0; font-size: 12px; color: var(--subtext); }
+.ds-dep-pause-kindhd[data-kind="sched"] { --k: var(--subtext); }
+/* a refusal card offers its fix (2026-12-04) */
+.ds-refuse-acts { margin-top: 8px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ds-refuse-or { font-size: 12px; color: var(--subtext); }
+.ds-refuse-recs a { color: var(--brand); text-decoration: none; border-bottom: 1px dotted currentColor; }
+.ds-refuse-recs a:hover { border-bottom-style: solid; }
+/* the notes above a record list as chips (2026-12-04) */
+.ds-dep-chips { display: flex; flex-wrap: wrap; gap: 6px 8px; padding: 8px 12px; border-bottom: 1px solid var(--border-light, var(--border)); }
+.ds-dep-chip > summary { cursor: pointer; list-style: none; display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border: 1px solid var(--c-warn-fg, var(--border)); border-radius: 999px; font-size: 12px; color: var(--c-warn-fg, var(--text)); background: color-mix(in srgb, var(--c-warn-fg, var(--border)) 9%, transparent); }
+.ds-dep-chip > summary::-webkit-details-marker { display: none; }
+.ds-dep-chip > summary::after { content: '▸'; font-size: 10px; }
+.ds-dep-chip[open] > summary::after { content: '▾'; }
+.ds-dep-chip-info > summary { border-color: var(--border); color: var(--subtext); background: transparent; }
+.ds-dep-chip[open] { flex: 1 1 100%; }
+.ds-dep-chip > .ds-dep-note { border-bottom: none; padding: 6px 2px 2px; line-height: 1.5; }

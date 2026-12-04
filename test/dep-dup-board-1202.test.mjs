@@ -103,7 +103,7 @@ describe('the page', () => {
   });
   it('wires the merges, folds with the rest, and marks the object buttons that hold duplicates', () => {
     expect(src).toContain('_depDupBoardWire(p, dupBoard);');
-    expect(src).toContain("'lastlog', 'dups'];");
+    expect(src).toContain("'lastlog', 'dups', 'opts'];");
     expect(src).toContain('duplicate name${d.names === 1 ? \'\' : \'s\'}</small>');
     expect(src).toContain("const r = await _depMergeCopies(p, side, lbl(g.key), g.ids, { ...opt(hit.b), rescan: false, walk: `${i} of ${plan.length}` });");
   });

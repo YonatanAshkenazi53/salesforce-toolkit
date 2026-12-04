@@ -122,7 +122,10 @@ describe('the wiring', () => {
     expect(DEP).toContain('class="ds-dep-pause-tab" data-pause-tab="${esc(r.object)}"');
     expect(DEP).not.toContain('data-pause-kindtab');
     expect(DEP).not.toContain("const active = kinds.filter(k => k.on);");
-    expect(DEP).toContain("${secs.map(({ k, items }) => `<div class=\"ds-dep-pause-kindhd\" data-kind=\"${k.kind}\">${k.title}");
+    expect(DEP).toContain("${secs.map(({ k, items }) => `<div class=\"ds-dep-pause-kindhd${k.sched ? ' ds-dep-pause-kindhd-sched' : ''}\" data-kind=\"${k.sched ? 'sched' : k.kind}\">${k.title}");
+    // a scheduled flow stands under a heading of its own (owner 2026-12-04: "why do we show scheduled flows here?")
+    expect(DEP).toContain("title: 'Scheduled flows', sub: 'do not run when a record is written, so they are left as they are.");
+    expect(DEP).toContain("items: all.filter(x => !x.scheduled) }");
     expect(DEP).toContain('Automation in ${esc(tgt)} on the objects of this deployment');
     // QA 1.1 #55: a failed read is tried again on the next render
     expect(DEP).toContain("if (sftkDepPauseNeedsRead(_depFlowPause, key)) load(); else paint();");

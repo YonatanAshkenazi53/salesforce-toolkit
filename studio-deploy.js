@@ -213,6 +213,118 @@ function sftkDepChangedSummary(kinds, tgtLabel) {
     + ' only in fields data blending covers: the source holds the real value and ' + tgtLabel + ' the blended one, so they are listed as changed although the difference is most likely the blending itself. Updating them writes the same blended values again; leaving them is safe.'
     + (other ? ' ' + rec(other) + ' ' + (other === 1 ? 'differs' : 'differ') + ' in other fields: those hold different values in the two orgs, and each row names the fields.' : '');
 }
+// ── The page in order (owner 2026-12-04: "we have so many features it feels off when doing dry run and a
+// deployment. how can we improve it and make it feel more fluid and in order?" then "do all ur suggestions"). ──
+// PURE. What to do next, in words. st: { running, dupNames, selected, probe: '' | 'passed' | 'refused' | 'stopped',
+// out (records the dry run says would be left out), tgt (the target's label) } → { step (0 = none), text, go, goLabel }
+function sftkDeployNextStep(st) {
+  st = st || {};
+  const f = v => Number(v || 0).toLocaleString('en-US'), n = Number(st.selected) || 0, d = Number(st.dupNames) || 0, out = Number(st.out) || 0;
+  if (st.running) return { step: 0, text: 'A run is on. Its progress is at the bottom of the page.', go: 'result', goLabel: 'Show it' };
+  if (!n && d) return { step: 1, text: f(d) + ' name' + (d === 1 ? ' is' : 's are') + ' held by more than one record. Merge the copies first, so each record is deployed once, or go on and pick records.', go: 'dups', goLabel: 'Show the duplicates' };
+  if (!n) return { step: 2, text: 'Pick what to deploy: tick records in the lists below.', go: 'records', goLabel: 'Go to the records' };
+  const rec = f(n) + ' record' + (n === 1 ? '' : 's');
+  if (st.probe === 'passed') return { step: 4, text: 'The dry run passed. Deploy the ' + rec + ' into ' + (st.tgt || 'the target') + '.', go: 'run', goLabel: 'Go to Deploy' };
+  if (st.probe === 'refused') return { step: 3, text: 'The dry run says ' + f(out) + ' of the ' + rec + ' would be left out. Fix ' + (out === 1 ? 'it' : 'them') + ' from the result, or deploy the other ' + f(Math.max(0, n - out)) + '.', go: 'result', goLabel: 'Show the result' };
+  if (st.probe === 'stopped') return { step: 3, text: 'The dry run stopped before it finished, so it says nothing yet. Run it again.', go: 'run', goLabel: 'Go to Dry run' };
+  return { step: 3, text: rec + ' selected. Run a dry run first: Salesforce checks every record and nothing is written.', go: 'run', goLabel: 'Go to Dry run' };
+}
+// PURE. How the last dry run of exactly this selection ended, for the line above and the button below.
+function sftkDeployProbeKind(last) {
+  if (!last) return { kind: '', out: 0, refused: 0, cascade: 0 };
+  const t = last.totals || {}, n = k => Number(t[k]) || 0;
+  if (last.incomplete || n('unreached')) return { kind: 'stopped', out: 0, refused: n('refused'), cascade: n('cascade') };
+  if (last.status === 'success') return { kind: 'passed', out: 0, refused: 0, cascade: 0 };
+  if (!n('probed')) return { kind: 'stopped', out: 0, refused: 0, cascade: 0 };
+  return { kind: 'refused', out: n('refused') + n('cascade'), refused: n('refused'), cascade: n('cascade') };
+}
+// PURE. The words on the Deploy button: after a dry run that refused records it says how many will be left out.
+function sftkDeployRunLabel(total, tgt, pk) {
+  const f = v => Number(v || 0).toLocaleString('en-US');
+  if (!total) return { text: '▶ Deploy', title: '' };
+  const base = '▶ Deploy ' + f(total) + ' selected into ' + tgt;
+  if (!pk || pk.kind !== 'refused' || !pk.out) return { text: base, title: '' };
+  return { text: base + ' — ' + f(pk.out) + ' will be left out',
+    title: 'The dry run of exactly this selection: Salesforce would refuse ' + f(pk.refused) + (pk.cascade ? ', and ' + f(pk.cascade) + ' more would be left out because the parent would be refused' : '') + '. Deploy writes the other ' + f(Math.max(0, total - pk.out)) + '. The reasons are in the dry run result below.' };
+}
+// PURE. The options of a run on one line. o: { apiMode, bulkThreshold, batch, threads, dup, del, restore, flows, rules }
+function sftkDeployOptsLine(o) {
+  o = o || {};
+  const f = v => Number(v || 0).toLocaleString('en-US');
+  const bulk = o.apiMode === 'bulk';
+  const parts = [bulk ? 'Bulk API 2.0' : o.apiMode === 'sync' ? 'Collections' : 'Auto (Bulk at ' + f(o.bulkThreshold || 2000) + ' or more)'];
+  if (o.batch != null && o.batch !== '') parts.push('batch ' + f(o.batch));
+  if (o.threads != null && o.threads !== '') parts.push(f(o.threads) + ' thread' + (Number(o.threads) === 1 ? '' : 's'));
+  parts.push(o.dup === 'bypass' ? 'duplicate rules bypassed' : 'duplicate rules respected');
+  parts.push(o.del === 'hard' ? 'hard delete' : 'Recycle Bin');
+  parts.push(o.restore ? 'restore point on' : 'no restore point');
+  if (o.flows) parts.push('flows paused');
+  if (o.rules) parts.push('validation rules paused');
+  return parts.join(' · ');
+}
+function _depOptsLinePaint() {
+  const el = eid('dsDepOptsLine'); if (!el) return;
+  const v = id => { const x = eid(id); return x ? x.value : null; }, c = id => { const x = eid(id); return !!(x && x.checked); };
+  el.textContent = sftkDeployOptsLine({ apiMode: v('dsDepApiMode') || 'auto', bulkThreshold: Number((_reconcileProfile || {}).bulkThreshold) || 2000, batch: v('dsDepBatch'), threads: v('dsDepThreads'), dup: v('dsDepDupRules'), del: v('dsDepDeleteMode'), restore: c('dsDepUndoCapture'), flows: c('dsDepFlowPause'), rules: c('dsDepRulePause') });
+}
+// A refusal card's "Switch … off for the run": ticks the rule or flow in the Automation list (2026-12-04).
+function _depPauseTickByName(kind, obj, name) {
+  const st = kind === 'rule' ? _depRulePause : _depFlowPause;
+  const items = (st && st.list && (kind === 'rule' ? st.list.rules : st.list.flows)) || [];
+  const x = items.find(i => i.object === obj && (kind === 'rule' ? i.name === name : (i.label === name || i.apiName === name)));
+  if (!x) { showToast(name + ' is not in the Automation list of this run: it comes from an installed package, or the list was not read. Change the value in the record instead: its name on the card opens it in the source org.', 'warning', 9000); return false; }
+  _depPauseSkip.delete(sftkPauseKey(kind, x));
+  _depPauseTab = obj;
+  _depPausePaint(_reconcileProfile);
+  _depOptsLinePaint();
+  const host = eid('dsDepPausePanel');
+  if (host) { const d = host.querySelector('details'); if (d) d.open = true; try { host.scrollIntoView({ block: 'center', behavior: 'auto' }); } catch (_) { /* no view */ } }
+  showToast(name + ' is ticked: it is switched off before the first write of the run and back on when the run ends. A dry run switches nothing off, so a dry run still reports this refusal. The run itself will not meet it.', 'success', 9000);
+  return true;
+}
+if (typeof document !== 'undefined' && document.addEventListener) document.addEventListener('click', e => {
+  const b = e.target && e.target.closest && e.target.closest('[data-refuse-fix]');
+  if (b && _depPauseTickByName(b.dataset.refuseFix, b.dataset.refuseObj, b.dataset.refuseName)) {
+    // the card now says what was chosen: its note that the item is not ticked is no longer true
+    b.disabled = true; b.textContent = b.dataset.refuseName + ' will be off for the run';
+    const card = b.closest('.ds-refuse'); if (card) { const n = card.querySelector('.ds-refuse-note'); if (n) n.remove(); const o = card.querySelector('.ds-refuse-or'); if (o) o.remove(); }
+  }
+});
+// PURE. The few words a note above a record list is folded into (owner 2026-12-04, "do all ur suggestions": the
+// warnings above the list as short chips that open their explanation). text: the note's own words.
+function sftkDepNoteLabel(text) {
+  const t = String(text || '').replace(/\s+/g, ' ').trim().replace(/^[^A-Za-z0-9]+/, '');
+  if (!t) return '';
+  let m = /^(?:All )?([\d,]+) records?(?: of [\d,]+)? differs? only in fields data blending covers/.exec(t);
+  if (m) return m[1] + ' differ' + (m[1] === '1' ? 's' : '') + ' only in blended fields';
+  if (/^This record differs only in fields data blending covers/.test(t)) return '1 differs only in blended fields';
+  if (/^This list is truncated/.test(t)) return 'This list is truncated';
+  const first = t.split(/(?<=[.:;])\s| — /)[0].replace(/[.:;]$/, '');
+  return first.length > 64 ? first.slice(0, 61).replace(/\s+\S*$/, '') + '…' : first;
+}
+// The notes above a record list become chips: a few words each, the whole note one click away.
+function _depNotesToChips(host) {
+  if (!host || !host.querySelectorAll) return;
+  const list = host.querySelector('.ds-dep-list'); if (!list) return;
+  const notes = [...host.children].filter(n => n.classList && n.classList.contains('ds-dep-note') && !n.classList.contains('ds-dep-amb-intro') && !n.classList.contains('ds-dep-more') && (n.compareDocumentPosition(list) & 4));
+  if (!notes.length) return;
+  const row = document.createElement('div'); row.className = 'ds-dep-chips';
+  host.insertBefore(row, notes[0]);
+  for (const n of notes) {
+    const d = document.createElement('details'); d.className = 'ds-dep-chip' + (n.classList.contains('ds-dep-chgwhy') ? ' ds-dep-chip-info' : '');
+    const s = document.createElement('summary'); s.textContent = sftkDepNoteLabel(n.textContent) || 'Note'; s.title = 'Open to read the whole note';
+    d.appendChild(s); d.appendChild(n); row.appendChild(d);
+  }
+}
+// the "next" button of the line: brings the part it names into view
+function _depGo(where) {
+  const el = where === 'dups' ? eid('dsDepDupBoard') : where === 'records' ? eid('dsDepList') : where === 'run' ? document.querySelector('.ds-dep-actionbar')
+    : (document.querySelector('.ds-dep-lastlog .ds-prog-verdict') || document.querySelector('.ds-dep-lastlog') || eid('dsRecProgress'));
+  if (!el) return;
+  if (where === 'dups' && el.tagName === 'DETAILS') el.open = true;
+  const fold = el.closest('details'); if (fold && fold !== el && !fold.open) fold.open = true;
+  try { el.scrollIntoView({ block: where === 'run' ? 'center' : 'start', behavior: 'auto' }); } catch (_) { /* a view without it */ }
+}
 function sftkDeployPiiCovered(policy, objects) {
   const want = new Set((objects || []).map(o => String(o).toLowerCase()));
   let n = 0;
@@ -294,6 +406,7 @@ let _depFilter  = '';
 let _depHow = '';
 let _depForProfile = null;
 let _depAutoScanFor = null;   // the deployment whose objects were read on open (once per opening)
+let _depDupNames = 0;   // names held more than once in this deployment's scan (the duplicate board), for the next-step line
 // PURE. Does opening a deployment read every object again? Yes, unless its scan is under a minute old.
 function sftkDeployOpenRescan(runAt, now) {
   const t = new Date(runAt).getTime();
@@ -750,6 +863,7 @@ async function renderDeploy() {
   // 2026-12-02: names held by more than one record are no longer notes here — one board for the whole deployment,
   // every object with its source and its target, above the page (sftkDepDupBoard)
   const dupBoard = sftkDepDupBoard(scan, objects);
+  _depDupNames = dupBoard.reduce((t, b) => t + (Number(b.names) || 0), 0);
   const dupFix = pk => {
     const cut = h => (/<div class="ds-rec-dup-fix">[\s\S]*?<\/ol>\s*<\/div>/.exec(h) || [''])[0];
     if (!pk) return cut(sftkRecDupsHtml(scan, p));
@@ -785,6 +899,7 @@ async function renderDeploy() {
     </div>`;
 
   setMain(`${header}<div class="ds-dep-page">
+    <div id="dsDepNext" class="ds-dep-next" role="status" aria-live="polite"></div>
     <div class="ds-dep-foldbar"><button class="ds-btn ds-btn-xs" id="dsDepFoldAll" title="Fold every section of this page — each keeps its one-line summary">▸ Fold all</button><button class="ds-btn ds-btn-xs" id="dsDepUnfoldAll" title="Open every section of this page">▾ Unfold all</button></div>
     ${p._parentOf?.objType ? `<div class="ds-rec-card ds-dep-journey"><div class="ds-rec-card-line">⛓ Parents-first step: you opened this to align <b>${esc(objType)}</b> before deploying <b>${esc(p._parentOf.objType)}</b>. When it reads in sync — or when there is nothing to align — go back. <button class="ds-btn ds-btn-sm ds-btn-primary" id="dsDepJourneyBack">‹ Back to ${esc(origin ? (origin.name || p._parentOf.objType) : p._parentOf.objType)}</button></div></div>` : ''}
     ${_depRetryNote ? `<div class="ds-rec-card"><div class="ds-rec-card-line">${esc(_depRetryNote)}</div></div>` : ''}
@@ -807,6 +922,8 @@ async function renderDeploy() {
         <button class="ds-btn ds-btn-lg" id="dsRecProbeBtn" disabled title="A real write that Salesforce rolls back: the selected inserts and updates go to the target in one transaction together with a record that always fails, so every validation rule, trigger, flow and duplicate rule runs on your real records — and nothing is kept. Every selected record is checked, up to 5,000 of each object, 200 of an object in each transaction. Deletes, updates and relinks are not part of it.">${dsIcon('flask')} Dry run</button>
         <button class="ds-btn ds-btn-lg ds-btn-primary" id="dsRecRunBtn" disabled>▶ Deploy</button>
       </div>
+      <details class="ds-dep-opts ds-dep-fold" data-fold="opts"${_depFoldOpen('opts', false)}>
+      <summary class="ds-dep-opts-sum" title="How the run writes: engine, batch size, duplicate rules, delete mode, restore point. Open to change them."><span class="ds-dep-opts-lbl">Options</span><span id="dsDepOptsLine" class="ds-dep-opts-line"></span><span class="ds-dep-opts-hint">change</span></summary>
       <div class="ds-dep-ab-row ds-dep-ab-fields">
         <label class="ds-dep-field" title="How records are written. Auto: synchronous Collections calls below the threshold, one async Bulk API 2.0 job at or above it. Saved on the deployment — the classic pages use the same setting."><span class="ds-dep-field-lbl">Engine</span>
           <select id="dsDepApiMode" class="ds-select ds-select-sm">
@@ -836,6 +953,7 @@ async function renderDeploy() {
         <label class="ds-dep-toggle" title="Off (the default): the run writes with every flow active, as usual. On: the record-triggered flows on this deployment's objects in the target are switched off after the confirmation, and back on at their exact versions when the run ends — even if it fails. Records written while they are off are never processed by them."><input type="checkbox" id="dsDepFlowPause" ${_depFlowPause.all ? 'checked' : ''}> ⏸ pause record-triggered flows</label>
         <label class="ds-dep-toggle" title="Off (the default): the run writes with every validation rule active, as usual — a record a rule rejects is refused and named. On: the active validation rules on this deployment's objects in the target org are switched off after you confirm and back on as soon as the run ends (finished, failed or stopped). While they are off they are off for EVERY user of that org, and records written meanwhile are never validated later."><input type="checkbox" id="dsDepRulePause" ${_depRulePause.all ? 'checked' : ''}> ⏸ pause validation rules</label>
       </div>
+      </details>
       <span id="dsDepHardNote" class="ds-dep-hardnote" style="${_recDeleteMode === 'hard' ? '' : 'display:none'}">🔥 Hard-deleted records skip the Recycle Bin — <strong>↩ Roll back cannot bring them back</strong>. Only the Recycle Bin mode can be undone.</span>
       ${(() => { const n = sftkEngineNote(p); return n ? `<span id="dsDepEngineNote" class="ds-dep-enginenote${n.kind === 'warn' ? ' ds-dep-enginenote-warn' : ''}">${esc(n.text)}</span>` : ''; })()}
       <!-- owner 2026-12-04, the Automation card marked under this one: "this card should be embedded with the card above it" - it is the last part of the run's own card: what to deploy, how, and what is switched off meanwhile -->
@@ -968,7 +1086,7 @@ window.sftkDeployIdentityChanged = function () { _depIdKey = ''; _depIdData = nu
 
 // ── folding sections (user 2026-10-17: "can we do the whole sections collapsable? the deployment tree,
 // deploy parents, worth reading") — <details> cards; what is folded is remembered in the settings ──
-const SFTK_DEP_FOLDS = ['info', 'plan', 'parents', 'notes', 'tree', 'pause', 'lastlog', 'dups'];   // + the automation card and the last run's log (2026-11-14)   // the two sections and the three cards inside About (2026-10-24: "minimize every card")
+const SFTK_DEP_FOLDS = ['info', 'plan', 'parents', 'notes', 'tree', 'pause', 'lastlog', 'dups', 'opts'];   // + the automation card and the last run's log (2026-11-14)   // the two sections and the three cards inside About (2026-10-24: "minimize every card")
 function _depFoldOpen(key, dflt = true) {
   const f = (typeof _settings === 'object' && _settings && _settings.deployFolds) || {};
   if (typeof f[key] === 'boolean') return f[key] ? ' open' : '';
@@ -2539,6 +2657,7 @@ function _depPaintList(p, scan, cur, s, tabDef, opts) {
     ${rows.length > shown.length ? `<div class="ds-dep-note ds-dep-more">Showing ${shown.length.toLocaleString('en-US')} of ${rows.length.toLocaleString('en-US')}
       <button class="ds-btn ds-btn-xs" data-dep-more="step">Show ${Math.min(SFTK_DEPLOY_WINDOW, rows.length - shown.length).toLocaleString('en-US')} more</button>
       <button class="ds-btn ds-btn-xs" data-dep-more="all">Show all ${rows.length.toLocaleString('en-US')}</button></div>` : ''}`;
+  _depNotesToChips(host);
   // Show more / all: grow the window for THIS list and repaint in place,
   // keeping the scroll position.
   host.querySelectorAll('[data-dep-more]').forEach(b => b.addEventListener('click', () => {
@@ -2889,14 +3008,16 @@ function _depPausePaint(p) {
     return `<label class="ds-dep-pause-row${ticked ? '' : ' ds-dep-pause-off'}" title="${esc(kind === 'flow' && x.scheduled ? tipSched : kind === 'dupe' && !bypass ? tipDupeLocked : tip(kind))}"><input type="checkbox" class="ds-dep-pause-cb" data-key="${esc(x.key)}" data-obj="${esc(x.object)}" data-kind="${kind}" ${ticked ? 'checked' : ''} ${kind === 'dupe' && !bypass ? 'disabled' : ''}><span class="ds-dep-pause-name">${esc(itemName(kind, x))}</span><span class="ds-dep-pause-meta">${pkgBadge(x)}${meta(kind, x)}</span><span class="ds-dep-pause-state ds-dep-pause-state-${st.cls}">${esc(st.text)}</span></label>`;
   };
   const card = r => {
-    const secs = kinds.map(k => ({ k, items: r[k.field] || [] })).filter(x => x.items.length);
+    // A schedule-triggered flow is not a record-triggered one: it stands under a heading of its own, which says why
+    // it is listed at all (owner 2026-12-04, on a scheduled flow under "Record-triggered flows": "why do we show scheduled flows here?").
+    const secs = kinds.flatMap(k => { const all = r[k.field] || []; return k.kind !== 'flow' ? [{ k, items: all }] : [{ k, items: all.filter(x => !x.scheduled) }, { k: { ...k, title: 'Scheduled flows', sub: 'do not run when a record is written, so they are left as they are. Tick one only to keep its schedule from firing while this run writes.', sched: true }, items: all.filter(x => x.scheduled) }]; }).filter(x => x.items.length);
     const n = secs.reduce((a, x) => a + x.items.length, 0);
     const off = secs.reduce((a, x) => a + (x.k.kind === 'dupe' ? 0 : x.items.filter(i => i.on).length), 0);
     return `
       <div class="ds-dep-pause-obj${r.written ? '' : ' ds-dep-pause-unwritten'}">
         <div class="ds-dep-pause-objhd"><strong>${esc(r.object)}</strong><span class="ds-dep-pause-count">${n} automation${n === 1 ? '' : 's'}${r.written ? ` · ${off ? `${off} switched off for this run` : 'all stay on'}` : ' · no record of it is selected in this run'}</span>
           <span class="ds-dep-pause-acts"><button type="button" class="ds-dep-pause-all" data-obj="${esc(r.object)}" data-want="on" title="Tick every flow and validation rule on ${esc(r.object)} — switched off for this run">pause all</button><button type="button" class="ds-dep-pause-all" data-obj="${esc(r.object)}" data-want="off" title="Untick everything on ${esc(r.object)} — it all stays on">none</button></span></div>
-        ${secs.map(({ k, items }) => `<div class="ds-dep-pause-kindhd" data-kind="${k.kind}">${k.title} <span class="ds-dep-pause-tabn">${items.length}</span></div><div class="ds-dep-pause-rows">${items.map(x => item(k.kind, x, r.written)).join('')}</div>`).join('')}
+        ${secs.map(({ k, items }) => `<div class="ds-dep-pause-kindhd${k.sched ? ' ds-dep-pause-kindhd-sched' : ''}" data-kind="${k.sched ? 'sched' : k.kind}">${k.title} <span class="ds-dep-pause-tabn">${items.length}</span>${k.sub ? `<span class="ds-dep-pause-kindsub">${esc(k.sub)}</span>` : ''}</div><div class="ds-dep-pause-rows">${items.map(x => item(k.kind, x, r.written)).join('')}</div>`).join('')}
       </div>`;
   };
   const withItems = rows.filter(r => r.total > 0), without = rows.filter(r => !r.total).map(r => r.object);
@@ -3280,7 +3401,18 @@ function _depSummary(p, objTypeOrNull, objByPathOrNull) {
   const ph = (last && s.total && typeof sftkProbeSelKey === 'function' && last.key === sftkProbeSelKey(p.id, _recSel, _recChildSel)) ? sftkProbeHint(last) : null;
   const probeHint = ph ? `<span class="ds-rec-tag ${ph.cls} ds-dep-probe-hint" title="${esc(ph.title)}">${esc(ph.text)}</span>` : '';
   if (el) el.innerHTML = s.total ? s.parts.map(x => `<span class="ds-diff-chip">${esc(x)}</span>`).join(' ') + probeHint : '<span class="ds-dep-muted">Nothing selected — tick records above. ▶ Deploy writes only what you select.</span>';
-  if (run) { run.disabled = !s.total || !!window._sftkRunActive; run.textContent = s.total ? `▶ Deploy ${s.total.toLocaleString('en-US')} selected into ${orgLabel(p.targetOrg)}` : '▶ Deploy'; }
+  const pk = sftkDeployProbeKind(ph ? last : null);
+  if (run) { const rl = sftkDeployRunLabel(s.total, orgLabel(p.targetOrg), pk); run.disabled = !s.total || !!window._sftkRunActive; run.textContent = rl.text; run.title = rl.title; }
+  // the line at the top: what to do next
+  const nx = eid('dsDepNext');
+  if (nx) {
+    const st = sftkDeployNextStep({ running: !!window._sftkRunActive, dupNames: _depDupNames, selected: s.total, probe: pk.kind, out: pk.out, tgt: orgLabel(p.targetOrg) });
+    nx.innerHTML = `${st.step ? `<span class="ds-dep-next-step">Step ${st.step} of 4</span>` : ''}<span class="ds-dep-next-text">${esc(st.text)}</span>${st.go ? `<button type="button" class="ds-btn ds-btn-xs ds-dep-next-go" data-dep-go="${esc(st.go)}">${esc(st.goLabel)}</button>` : ''}`;
+    nx.dataset.step = String(st.step);
+    nx.onclick = e => { const b = e.target.closest('[data-dep-go]'); if (b) _depGo(b.dataset.depGo); };
+  }
+  _depOptsLinePaint();
+  { const od = document.querySelector('.ds-dep-opts'); if (od && !od._sftkOpts) { od._sftkOpts = true; od.addEventListener('change', () => setTimeout(_depOptsLinePaint, 0)); } }
   const probe = eid('dsRecProbeBtn'); if (probe) probe.disabled = !s.total || !!window._sftkRunActive;
   // 🎭 one action for every selected record of every object (owner 2026-11-13). The button speaks for the records
   // the run writes into the target; the chip says what the policy already does to their objects.

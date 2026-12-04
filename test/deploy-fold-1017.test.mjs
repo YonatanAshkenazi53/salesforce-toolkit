@@ -12,7 +12,7 @@ describe('Deploy page: the tree, parents-first and notes cards fold', () => {
     expect(DV).toContain('<details${_depFoldOpen(\'info\')} class="ds-rec-card ds-dep-fold ds-dep-info" data-fold="info">');
     expect(DV).toContain('<details${_depFoldOpen(\'plan\')} class="ds-rec-card ds-dep-fold" data-fold="plan">');
     expect(DV).toContain('<summary class="ds-rec-card-hd"><span class="ds-rec-card-ico">📦</span><span class="ds-rec-card-title">This deployment</span>');
-    expect(DV).toContain("const SFTK_DEP_FOLDS = ['info', 'plan', 'parents', 'notes', 'tree', 'pause', 'lastlog', 'dups'];");
+    expect(DV).toContain("const SFTK_DEP_FOLDS = ['info', 'plan', 'parents', 'notes', 'tree', 'pause', 'lastlog', 'dups', 'opts'];");
     for (const k of ['notes', 'tree', 'parents']) expect(DV).toContain(`data-fold="${k}"`);
     expect(CSS).toContain('.ds-dep-subfold > summary { list-style: none; cursor: pointer; }');
     // About holds the parents, the notes and the tree
