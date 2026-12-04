@@ -19,6 +19,7 @@
 // ctx = { orgUrl, orgKey, input }. `lines` are plain text (escaped when painted),
 // at most OH_MAX_LINES shown. `fix.popupTab` opens the Toolkit on that tab as a
 // page (popup.html?tab=…), `fix.view` switches Data Studio to that view.
+//   `fix.setup` opens a page of the org's own Setup (a path under the org's URL).
 // Optional:
 //   input: { label, placeholder, default }  a one-line text input on the card
 //          (e.g. the object to check); its value is ctx.input, kept with the
@@ -445,6 +446,59 @@ function sftkOhFieldsVerdict(inp) {
 
 // Page types with no assignment concept in the Lightning Pages tool (its
 // LP_TYPES_NO_ACTIVATION): they live in their own assignment worlds.
+// ── What a visitor who is not logged in can reach (owner 2026-12-04: "we need to check the community user permissions
+// things and how communities were hacked", "i remember some permissions allowed hackers to exploite community users").
+// The 2026 data thefts from Experience Cloud sites used no flaw: a scanner asked the site's public Aura endpoint for
+// every object, and got whatever the site's GUEST USER profile was allowed to read. Salesforce's own list of what to
+// close (its advisory of 2026-03-07) is what this verdict checks, each line with where to change it.
+// PURE. inp: { sites: [{ name, status, selfReg, guestMembers, guestApi }], profiles: [name],
+//   sys: [{ name, api, viewAllUsers, viewAllData, modifyAllData }],
+//   objs: [{ obj, read, create, edit, del, viewAll, modifyAll, ext }]   ext = the object's Default External Access
+//   sharing: { secureGuest, siteUserVis, portalUserVis } | null (could not be read) }
+function sftkOhGuestVerdict(inp) {
+  inp = inp || {};
+  const sites = inp.sites || [], sys = inp.sys || [], objs = inp.objs || [], sh = inp.sharing;
+  if (!sites.length) return { tone: 'good', headline: 'No Experience Cloud site in this org: there is no guest user to read data', lines: [] };
+  const f = v => Number(v || 0).toLocaleString('en-US');
+  const list = (a, n) => a.slice(0, n || 6).join(', ') + (a.length > (n || 6) ? ' +' + (a.length - (n || 6)) : '');
+  const uniq = a => [...new Set(a)];
+  const bad = [], warn = [];
+  const prof = uniq(inp.profiles || []);
+  if (!prof.length) return { tone: 'good', headline: f(sites.length) + ' site' + (sites.length === 1 ? '' : 's') + ', no active guest user: nobody reaches data without logging in', lines: sites.slice(0, 6).map(s => s.name + ' (' + (s.status || 'unknown') + ')') };
+  const where = 'Setup > Digital Experiences > All Sites > Builder > Settings > General > Guest User Profile';
+  const api = uniq(sys.filter(x => x.api).map(x => x.name));
+  if (api.length) bad.push('API Enabled is on for ' + list(api) + ': a visitor who is not logged in can query every object the profile can read. Switch it off in the System Permissions of each one named. The guest profile is at ' + where + '.');
+  const allData = uniq(sys.filter(x => x.viewAllData || x.modifyAllData).map(x => x.name));
+  if (allData.length) bad.push('View All Data or Modify All Data is on for ' + list(allData) + ': the guest user reaches every record of the org. Remove it.');
+  const va = uniq(objs.filter(o => o.viewAll || o.modifyAll).map(o => o.obj));
+  if (va.length) bad.push('The guest user has View All or Modify All on ' + list(va) + ': every record of ' + (va.length === 1 ? 'it' : 'them') + ' is readable without logging in, whatever the sharing says. Remove it in the guest profile > Object Settings.');
+  const ed = uniq(objs.filter(o => o.edit || o.del).map(o => o.obj));
+  if (ed.length) bad.push('The guest user can edit or delete ' + list(ed) + '. A guest should at most create. Remove Edit and Delete in the guest profile > Object Settings.');
+  if (sh && sh.secureGuest === false) bad.push('"Secure guest user record access" is off: guests follow the ordinary sharing of the org instead of seeing only what a guest sharing rule shares. Switch it on: Setup > Sharing Settings.');
+  const readable = objs.filter(o => o.read);
+  const open = readable.filter(o => o.ext && !/^(Private|ControlledByParent|None)$/i.test(o.ext));
+  if (open.length) (sh && sh.secureGuest === false ? bad : warn).push('Guests can read ' + f(open.length) + ' object' + (open.length === 1 ? '' : 's') + ' whose Default External Access is not Private: ' + list(open.map(o => o.obj + ' (' + o.ext + ')')) + '. Set it to Private in Setup > Sharing Settings, or remove Read from the guest profile.');
+  const priv = readable.filter(o => !open.includes(o));
+  if (priv.length) warn.push('The guest profile can read ' + f(priv.length) + ' object' + (priv.length === 1 ? '' : 's') + ': ' + list(priv.map(o => o.obj), 8) + '. Each is data a scanner can ask for: keep only what the public pages show, and check that no field of them holds personal data (field-level security of the guest profile).');
+  const cr = uniq(objs.filter(o => o.create && !o.edit && !o.del).map(o => o.obj));
+  if (cr.length) warn.push('Guests can create ' + list(cr) + '. Right for a public form, and a way to flood the org otherwise: keep it only where a page needs it.');
+  const vau = uniq(sys.filter(x => x.viewAllUsers).map(x => x.name));
+  if (vau.length) warn.push('View All Users is on for ' + list(vau) + ': a visitor can list the users of the org, staff included. Remove it in the guest profile > System Permissions.');
+  if (sh && (sh.siteUserVis || sh.portalUserVis)) warn.push([sh.siteUserVis ? 'Site User Visibility' : '', sh.portalUserVis ? 'Portal User Visibility' : ''].filter(Boolean).join(' and ') + ' ' + (sh.siteUserVis && sh.portalUserVis ? 'are' : 'is') + ' on: site users can see each other, which helps a visitor list people. Switch off unless the site needs it: Setup > Sharing Settings.');
+  const gm = sites.filter(s => s.guestMembers).map(s => s.name);
+  if (gm.length) warn.push('"Let guest users see other members of this site" is on for ' + list(gm) + ': member names and profile fields show without logging in. Switch it off in the site\'s Administration > Preferences.');
+  const ga = sites.filter(s => s.guestApi).map(s => s.name);
+  if (ga.length) warn.push('Guest access to public API requests (Chatter) is on for ' + list(ga) + '. Switch it off in the site\'s Administration > Preferences unless a public page needs it.');
+  const sr = sites.filter(s => s.selfReg).map(s => s.name);
+  if (sr.length) warn.push('Self-registration is on for ' + list(sr) + ': anyone can make a member account, and a member sees more than a guest. Keep it only if the site needs it, with the most limited profile and email verification.');
+  if (!sh) warn.push('Sharing Settings could not be read, so "Secure guest user record access" and the user visibility switches were not checked. Look at them in Setup > Sharing Settings.');
+  const n = sites.length, on = f(n) + ' site' + (n === 1 ? '' : 's');
+  if (!bad.length && !warn.length) return { tone: 'good', headline: on + ': the guest user reads no object and holds no risky permission', lines: ['Checked: ' + list(prof) + '. What a page shows through Apex that runs without sharing is not seen by this check.'] };
+  return { tone: bad.length ? 'bad' : 'warn',
+    headline: on + ': ' + [bad.length ? f(bad.length) + ' to close now' : '', warn.length ? f(warn.length) + ' to review' : ''].filter(Boolean).join(', ') + ' for visitors who are not logged in',
+    lines: [...bad, ...warn] };
+}
+
 const OH_PAGES_NOT_JUDGED = new Set(['FlowPage', 'LoginPage']);
 
 // N reads in one round-trip per `chunk` (SF_COMPOSITE_BATCH), the Lightning Pages
@@ -711,6 +765,54 @@ const OH_CARDS = [
       return { ...sftkOhFieldsVerdict({ obj, records, custom: customs.length, fields: list, hidden }), fix };
     },
   },
+  {
+    id: 'guest', icon: '🛡', title: 'What a visitor who is not logged in can reach',
+    what: 'Experience Cloud sites: the permissions of each site\'s guest user, the objects it can read, their Default External Access and the guest switches of Sharing Settings. These settings are what the 2026 data thefts from public sites read through. Read only: nothing is changed.',
+    calls: () => 6,
+    async run(sess) {
+      const q = async (query, tooling) => sendBg({ type: 'SF_QUERY_ALL', orgUrl: sess.orgUrl, sid: sess.sid, tooling: !!tooling, _silentError: true, query });
+      const fix = { label: 'Open Sharing Settings', setup: '/lightning/setup/SecuritySharing/home' };
+      const net = await q('SELECT Id, Name, Status, OptionsSelfRegistrationEnabled, OptionsGuestMemberVisibility, OptionsGuestChatterEnabled FROM Network');
+      // an org without Digital Experiences has no Network object: that is the answer, not a failure
+      if (net && net.error && /Network.*not supported|sObject type .Network./i.test(String(net.error))) return sftkOhGuestVerdict({ sites: [] });
+      if (!net || net.error) throw new Error(net?.error || 'no answer');
+      const sites = (net.records || []).map(n => ({ name: n.Name, status: n.Status, selfReg: !!n.OptionsSelfRegistrationEnabled, guestMembers: !!n.OptionsGuestMemberVisibility, guestApi: !!n.OptionsGuestChatterEnabled }));
+      if (!sites.length) return sftkOhGuestVerdict({ sites: [] });
+      const gu = await q("SELECT Id, Profile.Name FROM User WHERE UserType = 'Guest' AND IsActive = true");
+      if (!gu || gu.error) throw new Error(gu?.error || 'no answer');
+      const guests = gu.records || [];
+      if (!guests.length) return sftkOhGuestVerdict({ sites, profiles: [] });
+      const ids = guests.map(u => soqlStrLit(u.Id)).join(',');
+      const ps = await q(`SELECT Id, Label, IsOwnedByProfile, Profile.Name, PermissionsApiEnabled, PermissionsViewAllUsers, PermissionsViewAllData, PermissionsModifyAllData FROM PermissionSet WHERE Id IN (SELECT PermissionSetId FROM PermissionSetAssignment WHERE AssigneeId IN (${ids}))`);
+      if (!ps || ps.error) throw new Error(ps?.error || 'no answer');
+      const sets = ps.records || [];
+      const nameOf = new Map(sets.map(x => [x.Id, x.IsOwnedByProfile && x.Profile ? `the profile ${x.Profile.Name}` : `the permission set ${x.Label}`]));
+      const sys = sets.map(x => ({ name: nameOf.get(x.Id), api: !!x.PermissionsApiEnabled, viewAllUsers: !!x.PermissionsViewAllUsers, viewAllData: !!x.PermissionsViewAllData, modifyAllData: !!x.PermissionsModifyAllData }));
+      let objs = [];
+      if (sets.length) {
+        const op = await q(`SELECT SobjectType, PermissionsRead, PermissionsCreate, PermissionsEdit, PermissionsDelete, PermissionsViewAllRecords, PermissionsModifyAllRecords FROM ObjectPermissions WHERE ParentId IN (${sets.map(x => soqlStrLit(x.Id)).join(',')})`);
+        if (!op || op.error) throw new Error(op?.error || 'no answer');
+        const by = new Map();
+        for (const r of (op.records || [])) {
+          const o = by.get(r.SobjectType) || { obj: r.SobjectType, read: false, create: false, edit: false, del: false, viewAll: false, modifyAll: false, ext: '' };
+          o.read = o.read || !!r.PermissionsRead; o.create = o.create || !!r.PermissionsCreate; o.edit = o.edit || !!r.PermissionsEdit; o.del = o.del || !!r.PermissionsDelete;
+          o.viewAll = o.viewAll || !!r.PermissionsViewAllRecords; o.modifyAll = o.modifyAll || !!r.PermissionsModifyAllRecords;
+          by.set(r.SobjectType, o);
+        }
+        objs = [...by.values()].sort((a, b) => a.obj.localeCompare(b.obj));
+        const names = objs.filter(o => o.read).map(o => o.obj).slice(0, 200);
+        if (names.length) {
+          const ed = await q(`SELECT QualifiedApiName, ExternalSharingModel FROM EntityDefinition WHERE QualifiedApiName IN (${names.map(soqlStrLit).join(',')})`);
+          if (ed && !ed.error) { const m = new Map((ed.records || []).map(r => [r.QualifiedApiName, r.ExternalSharingModel || ''])); for (const o of objs) o.ext = m.get(o.obj) || ''; }
+        }
+      }
+      let sharing = null;
+      const ss = await q('SELECT Metadata FROM SharingSettings', true);
+      const md = ss && !ss.error && ss.records && ss.records[0] && ss.records[0].Metadata;
+      if (md) sharing = { secureGuest: md.enableSecureGuestAccess !== false ? !!md.enableSecureGuestAccess : false, siteUserVis: !!md.enableCommunityUserVisibility, portalUserVis: !!md.enablePortalUserVisibility };
+      return { ...sftkOhGuestVerdict({ sites, profiles: guests.map(u => (u.Profile && u.Profile.Name) || 'guest profile'), sys, objs, sharing }), fix };
+    },
+  },
 ].filter(c => !c.needs || typeof window[c.needs] === 'function');
 
 async function _ohLoad() {
@@ -791,7 +893,8 @@ function _ohWire(ctx, total, plus, plusN) {
     const res = ((await _ohLoad())[ctx.orgKey] || {})[b.dataset.ohFix];
     const fix = res && res.fix;
     if (!fix) return;
-    if (fix.view) navigateToView(fix.view);
+    if (fix.setup) chrome.tabs.create({ url: String(ctx.orgUrl || '').replace(/\/+$/, '') + fix.setup });   // a page of the org's own Setup
+    else if (fix.view) navigateToView(fix.view);
     else if (fix.popupTab) chrome.tabs.create({ url: chrome.runtime.getURL(`popup.html?tab=${encodeURIComponent(fix.popupTab)}`) });
   }));
   // the budget meter, after the estimate is already on screen
@@ -840,7 +943,8 @@ async function _ohRepaint(card, ctx, result) {
   fresh?.querySelector('[data-oh-fix]')?.addEventListener('click', () => {
     const fix = res && res.fix;
     if (!fix) return;
-    if (fix.view) navigateToView(fix.view);
+    if (fix.setup) chrome.tabs.create({ url: String(ctx.orgUrl || '').replace(/\/+$/, '') + fix.setup });
+    else if (fix.view) navigateToView(fix.view);
     else if (fix.popupTab) chrome.tabs.create({ url: chrome.runtime.getURL(`popup.html?tab=${encodeURIComponent(fix.popupTab)}`) });
   });
   const all = eid('dsOhAll');
