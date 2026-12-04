@@ -4265,6 +4265,9 @@ async function runReconcile(profile, objType, buckets, opts) {
     window._sftkProbeLast = { id: runId, key: sftkProbeSelKey(profile.id, _recSel, _recChildSel), status: runStatus, totals: pt, at: Date.now(), ...(pv.incomplete ? { incomplete: true } : {}), ...(netStop ? { net: true } : {}) };
     try { recPort?.disconnect(); } catch (_) {}
     // the selections stay — the point of a dry run is the ▶ Deploy that follows
+    // the result comes into view by itself when it is not on the screen (owner 2026-12-04: "when dry run is finished,
+    // scroll down to show the reasults automatically if needed" / "the table thing = reasults") — after the paint below
+    setTimeout(_recShowResult, 80);
     renderReconcile();
     return;
   }
@@ -6182,6 +6185,31 @@ function sftkRunNodeOf(tree, obj) {
   })(tree, '');
   return hit;
 }
+// PURE. Does the result have to be scrolled to? top/bottom: its box on the screen; vh: the height of the window.
+// Yes when it starts below the fold or above the top, or when less than 160 px of it shows.
+function sftkResultNeedsScroll(top, bottom, vh) {
+  if (!(vh > 0)) return false;
+  if (top < 0 || top >= vh) return true;
+  return Math.min(bottom, vh) - top < Math.min(160, bottom - top);
+}
+function _recShowResult() {
+  try {
+    const v = document.querySelector('.ds-dep-lastlog .ds-prog-verdict, #dsRecProgress .ds-prog-verdict');
+    if (!v) return;
+    const fold = v.closest('details.ds-dep-lastlog'); if (fold && !fold.open) fold.open = true;
+    const r = v.getBoundingClientRect();
+    if (sftkResultNeedsScroll(r.top, r.bottom, window.innerHeight)) v.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    // a smooth scroll does not run in every window (a background tab, live 2026-12-04): if the result is still out of
+    // sight a moment later, it is put in view at once
+    setTimeout(() => { try { const q = v.getBoundingClientRect(); if (v.isConnected && sftkResultNeedsScroll(q.top, q.bottom, window.innerHeight)) v.scrollIntoView({ block: 'start', behavior: 'auto' }); } catch (_) { /* the page moved on */ } }, 700);
+  } catch (_) { /* a view without the log */ }
+}
+// PURE. Is a line of the run log a note of the engine (an i line), not a step or an error?
+function sftkRunLineIsNote(cls, text) {
+  const c = ` ${cls || ''} `;
+  if (c.includes(' ds-prog-err ') || c.includes(' ds-prog-warn ') || c.includes(' ds-prog-card ')) return false;
+  return c.includes(' ds-prog-note ') || /^\s*ℹ/.test(String(text || ''));
+}
 function _recRunDrawersHtml(drawers, tgtUrl, srcUrl) {
   if (!drawers || !drawers.length) return '';
   const base = side => String((side === 'src' ? srcUrl : tgtUrl) || '').replace(/\/+$/, '');
@@ -6246,12 +6274,33 @@ function _recRunVerdictTop(prog, status, verdictText, o) {
       for (const t of errs.slice(0, 6)) { const e = document.createElement('div'); e.className = 'ds-prog-verdict-err'; e.textContent = t; top.appendChild(e); }
       if (errs.length > 6) { const e = document.createElement('div'); e.className = 'ds-prog-verdict-note'; e.textContent = `and ${errs.length - 6} more, in the step-by-step log below`; top.appendChild(e); }
     }
-    if (rest.length) {
+    // a dry run: the bars of its objects sit above the table, not in the fold (owner 2026-12-04, the bars marked:
+    // "the marked section ... should be on top of the dry run table")
+    if (!o.real) {
+      const bars = rest.filter(n => n.nodeType === 1 && n.classList.contains('ds-prog-card'));
+      if (bars.length) {
+        const box = document.createElement('div'); box.className = 'ds-prog-verdict-bars';
+        for (const n of bars) { rest.splice(rest.indexOf(n), 1); box.appendChild(n); }
+        const tbl = top.querySelector('.ds-probe-table');
+        if (tbl) top.insertBefore(box, tbl); else top.appendChild(box);
+      }
+    }
+    // the engine's notes (the i lines) go one fold deeper: they are read when something is asked, not every run
+    // (owner 2026-12-04, the notes marked: "i dont think we need all of this")
+    const notes = rest.filter(n => n.nodeType === 1 && sftkRunLineIsNote(n.className, n.textContent));
+    for (const n of notes) rest.splice(rest.indexOf(n), 1);
+    if (rest.length || notes.length) {
       const d = document.createElement('details'); d.className = 'ds-prog-steps';
       const s = document.createElement('summary');
       const lines = rest.reduce((t, n) => t + (n.nodeType === 1 && n.classList.contains('ds-prog-row') ? 1 : 0), 0);
-      s.textContent = o.real ? 'Step by step: what the run did, and the engine\'s notes' : `Step by step: what the dry run did, and the engine's notes${lines ? ` (${lines} lines)` : ''}`;
+      s.textContent = o.real ? 'Step by step: what the run did, and the engine\'s notes' : `Step by step: what the dry run did, and the engine's notes${lines ? ` (${lines} lines${notes.length ? ` + ${notes.length} notes` : ''})` : ''}`;
       d.appendChild(s); for (const n of rest) d.appendChild(n);
+      if (notes.length) {
+        const nd = document.createElement('details'); nd.className = 'ds-prog-notes';
+        const ns = document.createElement('summary'); ns.textContent = `Notes of the engine (${notes.length}): lookups, skipped fields, data blending`;
+        nd.appendChild(ns); for (const n of notes) nd.appendChild(n);
+        d.appendChild(nd);
+      }
       prog.appendChild(d);
     }
   }

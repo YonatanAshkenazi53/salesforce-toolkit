@@ -7173,3 +7173,13 @@ a.ds-dep-open:hover { text-decoration: underline; }
 /* the duplicate board's head: the count sits next to the title, not at the far right where a narrow page cut it */
 .ds-dupb > summary .ds-dupb-sum { margin-left: 10px; margin-right: auto; text-align: left; }
 .ds-dep-fold.ds-dupb:not([open]) > summary .ds-rec-card-hint.ds-dupb-sum { display: inline; }
+/* a finished dry run: the bars of its objects above the table; the engine's notes one fold deeper (2026-12-04) */
+.ds-prog-verdict-bars { margin: 10px 0 2px; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.ds-prog-verdict-bars .ds-prog-row.ds-prog-card + .ds-prog-row.ds-prog-card { border-top: 1px solid var(--border); }
+.ds-prog-notes { margin: 6px 12px 10px; border: 1px dashed var(--border); border-radius: 8px; }
+.ds-prog-notes > summary { cursor: pointer; padding: 7px 12px; font-size: 12px; color: var(--subtext); }
+/* the Automation panel is the last part of the run's own card (2026-12-04) */
+.ds-dep-actionbar > #dsDepPausePanel { flex: 1 1 100%; max-width: none; margin: 2px 0 0; padding-top: 10px; border-top: 1px solid var(--border); }
+.ds-dep-actionbar > #dsDepPausePanel:empty { display: none; }
+.ds-dep-actionbar .ds-dep-pause { border: none; padding: 0; background: transparent; }
+.ds-prog-verdict { scroll-margin-top: 76px; }

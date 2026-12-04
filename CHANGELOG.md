@@ -13,7 +13,7 @@ lives in `CHANGELOG_HISTORY.md` (repo only, never shipped — the packer only sh
 `CHANGELOG.md` itself; no leading underscore, Chrome refuses to load unpacked
 extensions containing root files that start with `_`).
 
-## 1.1.0 — 2026-12-02
+## 1.1.0 — 2026-12-03
 
 - **The result of a deploy, in drawers** (2026-12-03). A finished run now ends on one headline and one closed drawer per object, with its bar and its numbers: created, updated, failed. Open a drawer to see the records of the run, the failed ones first with the reason. Every record has a link that opens it in its org and View, which opens the record window of the Deploy page: for a record that was refused, fix the value there and deploy it again. The lines of the run are still there, folded under "Step by step".
 - **A deployment is read again when you open it** (2026-12-03). Opening a deployment that was read before now reads every object of it again, so the numbers on the page are the orgs as they are now and not as they were on the last visit. A scan made in the last minute is kept as it is.

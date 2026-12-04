@@ -810,10 +810,11 @@ async function renderDeploy() {
       </div>
       <span id="dsDepHardNote" class="ds-dep-hardnote" style="${_recDeleteMode === 'hard' ? '' : 'display:none'}">🔥 Hard-deleted records skip the Recycle Bin — <strong>↩ Roll back cannot bring them back</strong>. Only the Recycle Bin mode can be undone.</span>
       ${(() => { const n = sftkEngineNote(p); return n ? `<span id="dsDepEngineNote" class="ds-dep-enginenote${n.kind === 'warn' ? ' ds-dep-enginenote-warn' : ''}">${esc(n.text)}</span>` : ''; })()}
+      <!-- owner 2026-12-04, the Automation card marked under this one: "this card should be embedded with the card above it" - it is the last part of the run's own card: what to deploy, how, and what is switched off meanwhile -->
+      <div id="dsDepPausePanel" class="ds-dep-foot"></div>
     </div>
     <!-- owner 2026-11-29: the Automation panel sits ABOVE the run's log and results — it is what you tick before the
          next run, and a long dry run result pushed it off the screen. (Until then: under the log, 2026-11-13.) -->
-    <div id="dsDepPausePanel" class="ds-dep-foot"></div>
     <div id="dsRecProgress" class="ds-rec-progress"></div>
     ${_depLastRunLog ? `<details${_depFoldOpen('lastlog')} class="ds-rec-card ds-dep-lastlog ds-dep-fold" data-fold="lastlog"><summary class="ds-rec-card-title">📜 Last run on this page — the numbers above are already refreshed; History keeps this run too</summary><div class="ds-rec-progress">${_depLastRunLog.html}</div></details>` : ''}
     </div>`);
