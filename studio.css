@@ -7183,3 +7183,8 @@ a.ds-dep-open:hover { text-decoration: underline; }
 .ds-dep-actionbar > #dsDepPausePanel:empty { display: none; }
 .ds-dep-actionbar .ds-dep-pause { border: none; padding: 0; background: transparent; }
 .ds-prog-verdict { scroll-margin-top: 76px; }
+/* a Changed row says why it is changed (2026-12-04) */
+.ds-rec-drift-why { font-size: 11.5px; font-style: normal; max-width: 52%; }
+.ds-rec-drift-blend { color: var(--subtext); }
+.ds-rec-drift-real, .ds-rec-drift-mixed { color: var(--text); font-weight: 600; }
+.ds-dep-chgwhy { line-height: 1.5; }

@@ -185,6 +185,34 @@ function sftkDeployPiiScope(recSel, recChildSel, rootObj, objByPath) {
   return { byObj, total, objects: Object.keys(byObj).length };
 }
 // PURE. How many fields of these objects the policy already disguises.
+// ── Why a pair is on Changed, in words (owner 2026-12-04, on 117 rows that read "from earlier runs · Phone, Fax":
+// "we need to explain these records better"). ──
+// PURE. fields: the compared fields that differ; isBlended(field): data blending covers it in this deployment.
+// kind: 'blend' = every differing field is a blended one (nothing real changed: the source holds the real value, the
+// target the blended one this deployment wrote) · 'mixed' · 'real' · 'none' (the scan kept no field names).
+function sftkDepChangedWhy(fields, isBlended) {
+  const all = [...new Set((fields || []).filter(Boolean).map(String))];
+  if (!all.length) return { kind: 'none', real: [], blended: [], text: 'differs', title: 'The scan did not keep which fields differ. Open the record to see both orgs side by side.' };
+  const blended = all.filter(x => { try { return !!isBlended(x); } catch (_) { return false; } });
+  const real = all.filter(x => !blended.includes(x));
+  const list = a => a.slice(0, 3).join(', ') + (a.length > 3 ? ' +' + (a.length - 3) : '');
+  if (!real.length) return { kind: 'blend', real, blended, text: 'differs only in blended ' + list(blended),
+    title: 'Differs only in: ' + blended.join(', ') + '. Data blending covers ' + (blended.length === 1 ? 'this field' : 'these fields') + ': the source holds the real value and the target the blended value this deployment wrote, so the two never read equal. The difference is most likely the blending itself. An update writes the same blended value again.' };
+  if (!blended.length) return { kind: 'real', real, blended, text: 'differs in ' + list(real),
+    title: 'Differs in: ' + real.join(', ') + '. The source and the target hold different values. An update writes the source value to the target.' };
+  return { kind: 'mixed', real, blended, text: 'differs in ' + list(real) + ' · and in blended ' + list(blended),
+    title: 'Differs in: ' + real.join(', ') + ' (different values in the two orgs: an update writes the source value). Also in: ' + blended.join(', ') + ' (covered by data blending: the target holds the blended value, which an update writes again).' };
+}
+// PURE. The line above a Changed list: how many rows differ only in blended fields, and what that means.
+function sftkDepChangedSummary(kinds, tgtLabel) {
+  const n = k => (kinds || []).filter(x => x === k).length, f = v => Number(v).toLocaleString('en-US');
+  const blend = n('blend'), other = (kinds || []).length - blend;
+  if (!blend) return '';
+  const rec = v => f(v) + ' record' + (v === 1 ? '' : 's');
+  return (other ? rec(blend) + ' of ' + f(blend + other) + ' differ' + (blend === 1 ? 's' : '') : (blend === 1 ? 'This record differs' : 'All ' + f(blend) + ' records differ'))
+    + ' only in fields data blending covers: the source holds the real value and ' + tgtLabel + ' the blended one, so they are listed as changed although the difference is most likely the blending itself. Updating them writes the same blended values again; leaving them is safe.'
+    + (other ? ' ' + rec(other) + ' ' + (other === 1 ? 'differs' : 'differ') + ' in other fields: those hold different values in the two orgs, and each row names the fields.' : '');
+}
 function sftkDeployPiiCovered(policy, objects) {
   const want = new Set((objects || []).map(o => String(o).toLowerCase()));
   let n = 0;
@@ -2421,12 +2449,15 @@ function _depPaintList(p, scan, cur, s, tabDef, opts) {
   const valBtn = (id, tgtId) => id ? `<button class="ds-dep-link${editN(id) ? ' ds-lkp-on' : ''}" data-dep-vals="${esc(id)}"${tgtId ? ` data-dep-vals-tgt="${esc(tgtId)}"` : ''} title="The whole record — every writable field and lookup, with what it is written with on ▶ Deploy: type a value in place of the source's, pick the target record a lookup points at.">▸ record<span class="ds-lkp-count">${editN(id) ? ` ✏ ${editN(id)}` : ''}</span></button>` : '';
   const srcLockTip = `🔒 Writes to ${orgLabel(p.sourceOrg)} are locked (Connected Orgs → Unlock writes)`;
 
+  // why a pair is on Changed: which fields differ, and whether data blending explains it
+  const _piiPol = (p._full || p).piiPolicy || p.piiPolicy || {};
+  const chgWhy = r => sftkDepChangedWhy(r.fields, x => typeof sftkPiiRuleFor === 'function' && !!sftkPiiRuleFor(_piiPol, cur.obj, x));
   const rowHtml = r => {
     const k = esc(key(r));
     const near = r.nearMiss ? `<span class="ds-rec-pnote ds-rec-pnote-missing" title="A record on the other side has the same key except for ${esc(r.nearMiss.reason || 'spacing/case')} — acting on it as-is would duplicate or delete the wrong thing.">≈ near match</span>` : '';
     const links = `${r.sourceId ? `<a href="${recUrl(p.sourceOrg, r.sourceId)}" target="_blank" rel="noopener">src ↗</a>` : ''}${r.sourceId && r.targetId ? ' · ' : ''}${r.targetId ? `<a href="${recUrl(p.targetOrg, r.targetId)}" target="_blank" rel="noopener">tgt ↗</a>` : ''}`;
     let ctl = '', extra = '', tail = '';
-    const howTag = r.viaMemory ? '<span class="ds-rec-pnote ds-dep-how" title="Paired by the pairs this deployment kept from its earlier runs and scans: this target record was written from, or matched to, this source record before. The names do not have to be equal.">🧠 from earlier runs</span>' : r.viaStamp ? '<span class="ds-rec-pnote ds-dep-how" title="Paired by the identity field: the target record holds this source record\'s Id.">🪪 identity field</span>' : '';
+    const howTag = r.viaMemory ? '<span class="ds-rec-pnote ds-dep-how" title="How this record was matched to its record in the target: this deployment remembers the pair from an earlier run or scan (this target record was written from, or matched to, this source record before). The names do not have to be equal.">🧠 paired in an earlier run</span>' : r.viaStamp ? '<span class="ds-rec-pnote ds-dep-how" title="Paired by the identity field: the target record holds this source record\'s Id.">🪪 identity field</span>' : '';
     if (tabDef.k === 'ins') {
       const st = isRoot ? 'ok' : sftkRecChildRowState(r, cur.depth, pMissing, pExists);
       const blocked = st === 'deepblock' || st === 'untracked';
@@ -2444,7 +2475,7 @@ function _depPaintList(p, scan, cur, s, tabDef, opts) {
       ctl = `<span class="ds-rec-extra-actions">
         <button class="ds-rec-extra-btn ${push ? 'ds-rec-extra-on-push' : ''}" data-dep-dir="overwrite" data-dep-id="${esc(r.sourceId)}" title="Update the TARGET record with the source's values">→</button>
         ${isRoot ? `<button class="ds-rec-extra-btn ${pull ? 'ds-rec-extra-on-pull' : ''}" data-dep-dir="updSrc" data-dep-id="${esc(r.sourceId)}" ${opts.srcLocked ? 'disabled' : ''} title="${opts.srcLocked ? esc(srcLockTip) : 'Update the SOURCE record with the target\'s values'}">←</button>` : ''}</span>`;
-      extra = (r.fields || []).length ? `<span class="ds-rec-drift-why" title="Differs on: ${esc(r.fields.join(', '))}">${esc(r.fields.slice(0, 3).join(', '))}${r.fields.length > 3 ? ` +${r.fields.length - 3}` : ''}</span>` : '';
+      { const w = chgWhy(r); extra = `<span class="ds-rec-drift-why ds-rec-drift-${w.kind}" title="${esc(w.title)}">${esc(w.text)}</span>`; }
       // one link for the record (user 2026-10-27: "why do i have values and record. they are the same functionality"):
       // it compares, updates now, and opens the values editor — the typed count rides on it
       tail = `<button class="ds-dep-link${editN(r.sourceId) ? ' ds-lkp-on' : ''}" data-dep-fields="${esc(r.sourceId)}|${esc(r.targetId)}" title="The whole record, both orgs side by side — tick fields to update on the target now, or ✏ type the values and pick the lookups it is written with on ▶ Deploy">▸ record<span class="ds-lkp-count">${editN(r.sourceId) ? ` ✏ ${editN(r.sourceId)}` : ''}</span></button>`;
@@ -2494,6 +2525,7 @@ function _depPaintList(p, scan, cur, s, tabDef, opts) {
       ${[['', 'all', all.length], ['key', 'the matching rule', howN.key], ['mem', '🧠 earlier runs', howN.mem], ['stamp', '🪪 the identity field', howN.stamp]].filter(c => c[0] === '' || c[2]).map(c => `<button class="ds-dep-howchip${howN.how === c[0] ? ' on' : ''}" data-dep-how="${c[0]}" aria-pressed="${howN.how === c[0]}">${c[1]} <b>${c[2].toLocaleString('en-US')}</b></button>`).join('')}
       <span class="ds-dep-howhelp">Every record on this list is paired with a record in the target. ${tabDef.k === 'same' ? 'Synced: every compared field holds the same value in both orgs.' : tabDef.k === 'chg' ? 'Changed: at least one compared field holds a different value — also when the difference is a value that data blending wrote.' : 'Link differs: the pair hangs under a different parent in each org.'} How a pair was found does not decide which list it is on.</span>
     </div>` : ''}
+    ${tabDef.k === 'chg' ? (t => t ? `<div class="ds-dep-note ds-dep-chgwhy">🎭 ${esc(t)}</div>` : '')(sftkDepChangedSummary(all.map(r => chgWhy(r).kind), orgLabel(p.targetOrg))) : ''}
     ${info.capped ? `<div class="ds-dep-note">⚠ This list is truncated — ${tabDef.k === 'same'
       ? `${info.shown.toLocaleString('en-US')} of the synced records are listed; the rest exist and are in sync, they were just not loaded into this result.`
       : `only the ${info.shown.toLocaleString('en-US')} listed record(s) exist in this result, so “all listed” means those, not every record. Run what is listed, 🔄 Refresh state, and repeat — or narrow the deployment.`}</div>` : ''}

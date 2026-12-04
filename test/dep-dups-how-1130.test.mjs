@@ -107,7 +107,7 @@ describe('the paired lists say how each pair was found', () => {
   it('the chips are on the paired lists only, each row says how, and the lists say what they mean', () => {
     expect(DP).toContain("const paired = ['chg', 'same', 'link'].includes(tabDef.k);");
     expect(DP).toContain('data-dep-how="${c[0]}"');
-    expect(DP).toContain('🧠 from earlier runs</span>');
+    expect(DP).toContain('🧠 paired in an earlier run</span>');
     expect(DP).toContain('🪪 identity field</span>');
     expect(DP).toContain('Synced: every compared field holds the same value in both orgs.');
     expect(DP).toContain('How a pair was found does not decide which list it is on.');
