@@ -70,7 +70,7 @@ describe('duplicate rules: respect by default, bypass by choice', () => {
     const e = sftkFriendlyError('insert: Account: Use one of these records? (×100)');
     expect(e.kind).toBe('error');
     expect(e.type).toBe('duplicate');
-    expect(e.hint).toContain('Bypass for this deployment');
+    expect(e.hint).toContain('tick "bypass duplicate rules" under Options');
     expect(e.count).toBe(100);
   });
 });

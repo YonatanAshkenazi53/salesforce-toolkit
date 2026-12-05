@@ -937,8 +937,9 @@ async function renderDeploy() {
           <input id="dsDepBatch" class="ds-input ds-input-sm" type="number" min="1" max="200" step="1" style="width:68px;text-align:right" value="${Math.max(1, Math.min(200, Number(p.batchSize) || 200))}"></label>
         <label class="ds-dep-field" title="How many Collections batches run in parallel (1–6). Faster at scale, but parallel writes can hit row locks when records share a parent — lower it if you see UNABLE_TO_LOCK_ROW.${(p.apiMode || 'auto') === 'auto' ? ' In Auto, used below the Bulk threshold.' : ''}"><span class="ds-dep-field-lbl">Threads</span>
           <input id="dsDepThreads" class="ds-input ds-input-sm" type="number" min="1" max="6" step="1" style="width:52px;text-align:right" value="${Math.max(1, Math.min(6, Number(p.threads) || 1))}"></label>`}
-        <label class="ds-dep-field" title="Duplicate rules in the target org. Respect: a record a rule flags is NOT written and the run says so. Bypass: the records are written with Salesforce's duplicate-rule header (they are copies of existing records — a fuzzy name rule would block most of a migration). Bulk API 2.0 cannot bypass rules, so a bypass run uses synchronous Collections calls whatever the Engine setting says. Saved on the deployment."><span class="ds-dep-field-lbl">Duplicate rules</span>
-          <select id="dsDepDupRules" class="ds-select ds-select-sm">
+        <!-- owner 2026-12-06, on the greyed-out box of a duplicate rule: "i need a way to tick specific duplication rules, why is it greyed out? when i tick some it should act like the pause record triggered flows that shows -". The choice is now the box "bypass duplicate rules" beside the two pause boxes; this select is its stored value and is not shown. -->
+        <label hidden>
+          <select id="dsDepDupRules" class="ds-select ds-select-sm" hidden>
             <option value="respect" ${p.duplicateRules === 'bypass' ? '' : 'selected'}>Respect — blocked records fail</option>
           <option value="bypass" ${p.duplicateRules === 'bypass' ? 'selected' : ''}>Bypass for this deployment</option>
           </select></label>
@@ -952,6 +953,7 @@ async function renderDeploy() {
         <label class="ds-dep-toggle" title="Before anything is written, every object this run can touch is read from the target and kept on this PC as a restore point (the newest 10 runs). History then offers ↩ Roll back. One setting for every deployment."><input type="checkbox" id="dsDepUndoCapture" ${_settings.undoCapture === false ? '' : 'checked'}> 📸 restore point</label>
         <label class="ds-dep-toggle" title="Off (the default): the run writes with every flow active, as usual. On: the record-triggered flows on this deployment's objects in the target are switched off after the confirmation, and back on at their exact versions when the run ends — even if it fails. Records written while they are off are never processed by them."><input type="checkbox" id="dsDepFlowPause" ${_depFlowPause.all ? 'checked' : ''}> ⏸ pause record-triggered flows</label>
         <label class="ds-dep-toggle" title="Off (the default): the run writes with every validation rule active, as usual — a record a rule rejects is refused and named. On: the active validation rules on this deployment's objects in the target org are switched off after you confirm and back on as soon as the run ends (finished, failed or stopped). While they are off they are off for EVERY user of that org, and records written meanwhile are never validated later."><input type="checkbox" id="dsDepRulePause" ${_depRulePause.all ? 'checked' : ''}> ⏸ pause validation rules</label>
+        <label class="ds-dep-toggle" title="Off (the default): duplicate rules are respected, and a record a rule flags is refused and named. On: the writes carry Salesforce's duplicate-rule header, so a rule set to Alert lets the records through; a rule set to Block still blocks. No rule is ever switched off. A dash means some rules are ticked in the Automation list below and others are not. Bulk API 2.0 cannot bypass rules, so such a run uses synchronous Collections calls whatever the Engine setting says. Saved on the deployment."><input type="checkbox" id="dsDepDupeBypass" ${p.duplicateRules === 'bypass' ? 'checked' : ''}> 🔁 bypass duplicate rules</label>
       </div>
       </details>
       <span id="dsDepHardNote" class="ds-dep-hardnote" style="${_recDeleteMode === 'hard' ? '' : 'display:none'}">🔥 Hard-deleted records skip the Recycle Bin — <strong>↩ Roll back cannot bring them back</strong>. Only the Recycle Bin mode can be undone.</span>
@@ -1050,6 +1052,11 @@ async function renderDeploy() {
   eid('dsDepBatch')?.addEventListener('change', async e => { e.target.value = await sftkRecSetEngine(p, 'batchSize', e.target.value); });
   eid('dsDepThreads')?.addEventListener('change', async e => { e.target.value = await sftkRecSetEngine(p, 'threads', e.target.value); });
   eid('dsDepDupRules')?.addEventListener('change', async e => { await sftkRecSetEngine(p, 'duplicateRules', e.target.value); renderDeploy(); });
+  // the box = every duplicate rule of the list, bypassed or respected at once
+  eid('dsDepDupeBypass')?.addEventListener('change', async e => {
+    for (const k of _depDupeKeys()) _depPauseSkip.delete(k);
+    await sftkRecSetEngine(p, 'duplicateRules', e.target.checked ? 'bypass' : 'respect'); renderDeploy();
+  });
   eid('dsDepUndoCapture')?.addEventListener('change', async e => {
     _settings.undoCapture = !!e.target.checked;
     await storageSaveSettings();
@@ -2941,6 +2948,29 @@ function _depPauseSyncBoxes() {
   };
   set('dsDepFlowPause', (_depFlowPause.list && _depFlowPause.list.flows) || [], 'flow');
   set('dsDepRulePause', (_depRulePause.list && _depRulePause.list.rules) || [], 'rule');
+  const dbox = eid('dsDepDupeBypass');
+  if (dbox) { const st = sftkDupeBoxState(_depDupeKeys(), _depPauseSkip, (_reconcileProfile || {}).duplicateRules === 'bypass'); dbox.checked = st.checked; dbox.indeterminate = st.half; }
+}
+// PURE. What the box "bypass duplicate rules" shows. keys: one per object that has a duplicate rule; skip: the keys
+// left respected; bypass: the deployment's choice. With no rule listed the box is simply the choice.
+function sftkDupeBoxState(keys, skip, bypass) {
+  const K = keys || [];
+  if (!bypass) return { checked: false, half: false };
+  if (!K.length) return { checked: true, half: false };
+  const on = K.filter(k => !skip.has(k)).length;
+  return { checked: on === K.length, half: on > 0 && on < K.length };
+}
+function _depDupeKeys() { return [...new Set(((_depDupePause.list && _depDupePause.list.rules) || []).map(x => sftkPauseKey('dupe', x)))]; }
+// A tick on a duplicate rule. While the deployment respects duplicate rules none of them counts as ticked, so every
+// key is first marked respected; the change is applied; then the deployment's choice follows the ticks: any rule
+// ticked = bypass (for the ticked objects only), none = respect.
+async function _depDupeTick(p, change) {
+  const keys = _depDupeKeys(), was = p.duplicateRules === 'bypass';
+  if (!was) for (const k of keys) _depPauseSkip.add(k);
+  change(keys);
+  const any = keys.some(k => !_depPauseSkip.has(k));
+  if (any !== was) { await sftkRecSetEngine(p, 'duplicateRules', any ? 'bypass' : 'respect'); renderDeploy(); }
+  else _depPausePaint(p);
 }
 // is anything ticked to be switched off? (the dry run's dialog asks)
 function _depAnyPauseTicked() {
@@ -2987,12 +3017,11 @@ function _depPausePaint(p) {
   const written = sftkDeployWrittenObjects(sftkDeployObjects(p.tree), _recSel, _recChildSel);
   const rows = sftkPauseRows(objects, lists, _depPauseSkip, written);
   const tipSched = 'A schedule-triggered flow that starts on this object. It does not run when a record is written — it runs on its clock. Ticked: switched off before the first write and back on when the run ends, so it cannot fire mid-run. Unticked (the default): left as it is.';
-  const tipDupeLocked = 'Greyed out because this deployment respects duplicate rules: the "Duplicate rules" box beside the ▶ Deploy button is set to "Respect", so a record this rule flags is refused. To change that, choose "Bypass for this deployment" in that box — this tick then decides, object by object, whether an Alert rule lets the records through. A rule set to Block still blocks, and the rule itself is never switched off.';
   const tip = kind => kind === 'dupe'
     ? 'Ticked: the writes on this object carry the duplicate-rule header, so a rule set to Alert lets the records through (a rule set to Block still blocks). Unticked: the rule is respected and a record it flags is refused. The rule itself is never switched off.'
     : 'Ticked: switched off before the first write and back on when the run ends — also when it fails or is cancelled. Unticked: stays on for this run, and can refuse or change the records.';
   const state = (kind, x, w) => {
-    if (kind === 'dupe') return !bypass ? { cls: 'on', text: 'Respected · the box is locked while Duplicate rules is set to “Respect” — choose “Bypass” there (beside ▶ Deploy) to unlock it' } : !w ? { cls: 'idle', text: 'Not written in this run' } : x.on ? { cls: 'off', text: 'Bypassed — an Alert lets records through' } : { cls: 'on', text: 'Respected' };
+    if (kind === 'dupe') return !bypass ? { cls: 'on', text: 'Respected — a record it flags is refused' } : !w ? { cls: 'idle', text: 'Not written in this run' } : x.on ? { cls: 'off', text: 'Bypassed — an Alert lets records through' } : { cls: 'on', text: 'Respected' };
     if (!w) return { cls: 'idle', text: x.on ? 'Ticked — but no record of this object is selected, so it stays as it is' : 'Stays on' };
     if (x.on) return { cls: 'off', text: '⏸ Off during the run, back on after' };
     return { cls: 'on', text: kind === 'flow' && x.scheduled ? 'Left as it is (runs on its clock, not on a write)' : '▶ Stays on — can refuse or change these records' };
@@ -3005,7 +3034,7 @@ function _depPausePaint(p) {
   const item = (kind, x, w) => {
     const st = state(kind, x, w);
     const ticked = kind === 'dupe' ? (bypass && x.on) : x.on;
-    return `<label class="ds-dep-pause-row${ticked ? '' : ' ds-dep-pause-off'}" title="${esc(kind === 'flow' && x.scheduled ? tipSched : kind === 'dupe' && !bypass ? tipDupeLocked : tip(kind))}"><input type="checkbox" class="ds-dep-pause-cb" data-key="${esc(x.key)}" data-obj="${esc(x.object)}" data-kind="${kind}" ${ticked ? 'checked' : ''} ${kind === 'dupe' && !bypass ? 'disabled' : ''}><span class="ds-dep-pause-name">${esc(itemName(kind, x))}</span><span class="ds-dep-pause-meta">${pkgBadge(x)}${meta(kind, x)}</span><span class="ds-dep-pause-state ds-dep-pause-state-${st.cls}">${esc(st.text)}</span></label>`;
+    return `<label class="ds-dep-pause-row${ticked ? '' : ' ds-dep-pause-off'}" title="${esc(kind === 'flow' && x.scheduled ? tipSched : tip(kind))}"><input type="checkbox" class="ds-dep-pause-cb" data-key="${esc(x.key)}" data-obj="${esc(x.object)}" data-kind="${kind}" ${ticked ? 'checked' : ''}><span class="ds-dep-pause-name">${esc(itemName(kind, x))}</span><span class="ds-dep-pause-meta">${pkgBadge(x)}${meta(kind, x)}</span><span class="ds-dep-pause-state ds-dep-pause-state-${st.cls}">${esc(st.text)}</span></label>`;
   };
   const card = r => {
     // A schedule-triggered flow is not a record-triggered one: it stands under a heading of its own, which says why
@@ -3043,16 +3072,20 @@ function _depPausePaint(p) {
     </details>`;
   _depWireFolds(host);
   host.querySelectorAll('.ds-dep-pause-cb').forEach(cb => cb.addEventListener('change', () => {
+    if (cb.dataset.kind === 'dupe') { const k = cb.dataset.key, on = cb.checked; _depDupeTick(p, () => { if (on) _depPauseSkip.delete(k); else _depPauseSkip.add(k); }); return; }
     if (cb.checked) _depPauseSkip.delete(cb.dataset.key); else _depPauseSkip.add(cb.dataset.key);
     _depPausePaint(p);
   }));
   host.querySelectorAll('[data-pause-tab]').forEach(b => b.addEventListener('click', () => { _depPauseTab = b.dataset.pauseTab; _depPausePaint(p); }));
   host.querySelectorAll('.ds-dep-pause-all').forEach(b => b.addEventListener('click', () => {
     const want = b.dataset.want === 'on';
-    for (const cb of host.querySelectorAll(`.ds-dep-pause-cb[data-obj="${CSS.escape(b.dataset.obj)}"]:not([disabled])`)) {
+    // "pause all" and "none" reach the duplicate rules only while the deployment bypasses them: a rule is bypassed by its own tick
+    const byp = p.duplicateRules === 'bypass';
+    for (const cb of host.querySelectorAll(`.ds-dep-pause-cb[data-obj="${CSS.escape(b.dataset.obj)}"]`)) {
+      if (cb.dataset.kind === 'dupe' && !byp) continue;
       if (want) _depPauseSkip.delete(cb.dataset.key); else _depPauseSkip.add(cb.dataset.key);
     }
-    _depPausePaint(p);
+    if (byp) _depDupeTick(p, () => {}); else _depPausePaint(p);
   }));
   _depPauseSyncBoxes();
 }

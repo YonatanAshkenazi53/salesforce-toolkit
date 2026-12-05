@@ -1,8 +1,24 @@
 [
- { "format": "sftk-profile", "schema": 1, "exportedBy": "fixture", "exportedAt": "2026-12-05T00:00:00.000Z",
+ { "format": "sftk-profile", "schema": 1, "exportedBy": "fixture", "exportedAt": "2026-12-06T00:00:00.000Z",
    "profile": { "name": "SFTK Managed - Breeds and animals",
      "sourceOrg": "https://fun-customer-723.scratch.my.salesforce.com",
      "targetOrg": "https://saas-java-1781.scratch.my.salesforce.com",
      "tree": { "objectType": "animalshelters__Breed__c", "matchField": "animalshelters__External_Id__c", "where": "animalshelters__External_Id__c LIKE 'SFTK-%'",
-       "children": [ { "childSObject": "animalshelters__Animal__c", "relationshipName": "animalshelters__Animals__r", "field": "animalshelters__Breed_Lookup__c", "matchField": "animalshelters__External_Id__c", "where": "", "children": [] } ] } } }
+       "children": [ { "childSObject": "animalshelters__Animal__c", "relationshipName": "animalshelters__Animals__r", "field": "animalshelters__Breed_Lookup__c", "matchField": "animalshelters__External_Id__c", "where": "",
+         "children": [
+           { "childSObject": "animalshelters__Animal_Action__c", "relationshipName": "animalshelters__Animal_Actions__r", "field": "animalshelters__Animal__c", "matchField": "animalshelters__External_Id__c", "where": "", "children": [] },
+           { "childSObject": "animalshelters__Animal_Alert__c", "relationshipName": "animalshelters__Animal_Alerts__r", "field": "animalshelters__Animal__c", "matchField": "animalshelters__External_Id__c", "where": "", "children": [] },
+           { "childSObject": "animalshelters__Animal_Relationship__c", "relationshipName": "animalshelters__Animal_Relationships__r", "field": "animalshelters__Animal__c", "matchField": "animalshelters__External_Id__c", "where": "", "children": [] }
+         ] } ] } } },
+ { "format": "sftk-profile", "schema": 1, "exportedBy": "fixture", "exportedAt": "2026-12-06T00:00:00.000Z",
+   "profile": { "name": "SFTK Managed - Adopter profiles",
+     "sourceOrg": "https://fun-customer-723.scratch.my.salesforce.com",
+     "targetOrg": "https://saas-java-1781.scratch.my.salesforce.com",
+     "tree": { "objectType": "animalshelters__Adopter_Profile__c", "matchField": "animalshelters__External_Id__c", "where": "animalshelters__External_Id__c LIKE 'SFTK-%'", "children": [] } } },
+ { "format": "sftk-profile", "schema": 1, "exportedBy": "fixture", "exportedAt": "2026-12-06T00:00:00.000Z",
+   "profile": { "name": "SFTK Managed - Locations",
+     "sourceOrg": "https://fun-customer-723.scratch.my.salesforce.com",
+     "targetOrg": "https://saas-java-1781.scratch.my.salesforce.com",
+     "tree": { "objectType": "animalshelters__Locations__c", "matchField": "animalshelters__External_Id__c", "where": "animalshelters__External_Id__c LIKE 'SFTK-S%'",
+       "children": [ { "childSObject": "animalshelters__Locations__c", "relationshipName": "animalshelters__Locations__r", "field": "animalshelters__Parent_Block__c", "matchField": "animalshelters__External_Id__c", "where": "", "children": [] } ] } } }
 ]

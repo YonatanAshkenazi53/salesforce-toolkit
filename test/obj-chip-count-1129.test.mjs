@@ -67,16 +67,16 @@ describe('a refusal card says what its red number counts', () => {
 describe('the duplicate rule in the automation panel and in the dry run result', () => {
   const RC = readFileSync(new URL('../studio-reconcile.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
   const g2 = name => { const a = RC.indexOf('function ' + name + '('); let d = 0, i = RC.indexOf('{', a); for (; i < RC.length; i++) { if (RC[i] === '{') d++; else if (RC[i] === '}' && --d === 0) break; } return new Function('return ' + RC.slice(a, i + 1))(); };
-  it('a locked box says why it is locked and where to unlock it', () => {
-    expect(DV).toContain("kind === 'dupe' && !bypass ? tipDupeLocked : tip(kind)");
-    expect(DV).toContain('Greyed out because this deployment respects duplicate rules');
-    expect(DV).toContain('the box is locked while Duplicate rules is set to “Respect”');
+  it('the box of a duplicate rule is never locked (owner 2026-12-06: "why is it greyed out?")', () => {
+    expect(DV).not.toContain('tipDupeLocked');
+    expect(DV).not.toContain("kind === 'dupe' && !bypass ? 'disabled'");
+    expect(DV).toContain("if (kind === 'dupe') return !bypass ? { cls: 'on', text: 'Respected — a record it flags is refused' }");
   });
   it('a duplicate-rule refusal comes with what to do; rules and flows keep their own notes', () => {
     const note = g2('sftkProbePauseNote');
     const t = note({ what: 'a duplicate rule', by: '' }, 'Thing__c', { rules: [], flows: [] });
     expect(t).toContain('Duplicate rules are respected on Thing__c');
-    expect(t).toContain('choose “Bypass” under Duplicate rules');
+    expect(t).toContain('tick the rule in the ⏸ Automation list, or “bypass duplicate rules” under Options');
     expect(t).toContain('The rule itself is never switched off.');
     expect(note({ what: 'a validation rule', by: 'R1' }, 'Thing__c', { rules: [], flows: [] })).toContain('R1 is not ticked');
     expect(note({ what: 'a required field', by: '' }, 'Thing__c', { rules: [], flows: [] })).toBe('');

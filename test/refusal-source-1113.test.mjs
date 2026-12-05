@@ -57,7 +57,7 @@ describe('a dry run says which refusals the ⏸ pauses would remove', () => {
   it('nothing to say for other causes, or outside a dry run', () => {
     expect(N({ what: 'a required field', by: '' }, 'O', { rules: [], flows: [] })).toBe('');
     // a duplicate rule has its own way out since 2026-11-29 (owner: "if we show an issue we also show a solution")
-    expect(N({ what: 'a duplicate rule', by: '' }, 'O', { rules: [], flows: [] })).toContain('choose “Bypass” under Duplicate rules');
+    expect(N({ what: 'a duplicate rule', by: '' }, 'O', { rules: [], flows: [] })).toContain('tick the rule in the ⏸ Automation list, or “bypass duplicate rules” under Options');
     expect(N(rule, 'O', null)).toBe('');
   });
   it('the dry run button passes what would be paused', () => {

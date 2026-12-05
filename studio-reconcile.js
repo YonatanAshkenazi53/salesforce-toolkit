@@ -6094,7 +6094,7 @@ function sftkProbePauseNote(src, obj, paused) {
     return `⏸ No record-triggered flow on ${obj} is ticked in the ⏸ Automation panel. If a flow raises this, tick it there and a real ▶ Deploy switches it off while it writes — Salesforce does not say which flow raised it.`;
   }
   // a refusal with no way out named (owner 2026-11-29: "if we show an issue we also show a solution")
-  if (/duplicate rule/.test(src.what)) return `⏸ Duplicate rules are respected on ${obj} in this run, so a real ▶ Deploy would be refused the same way. If the record really is a copy of one the target holds, leave it out, or fix the matching so the two are seen as one record. To write it anyway, choose “Bypass” under Duplicate rules beside ▶ Deploy: a rule set to Alert then lets it through, a rule set to Block never does. The rule itself is never switched off.`;
+  if (/duplicate rule/.test(src.what)) return `⏸ Duplicate rules are respected on ${obj} in this run, so a real ▶ Deploy would be refused the same way. If the record really is a copy of one the target holds, leave it out, or fix the matching so the two are seen as one record. To write it anyway, tick the rule in the ⏸ Automation list, or “bypass duplicate rules” under Options: a rule set to Alert then lets it through, a rule set to Block never does. The rule itself is never switched off.`;
   return '';
 }
 // PURE. Tooling ValidationRule rows → [{ name, message }], each named as the ⏸ panel names it (sftkVrPauseSelect): a
