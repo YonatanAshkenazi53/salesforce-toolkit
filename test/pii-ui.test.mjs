@@ -316,7 +316,7 @@ describe('export / import boundary (source)', () => {
   });
 
   it('the import flow mints a fresh salt BEFORE saving and the summary says values will differ', () => {
-    expect(BUILDER).toMatch(/if \(nMaskRules\) bldPiiEnsureSalt\(prof\);[\s\S]{0,200}_profiles\.push\(prof\)/);
+    expect(BUILDER).toMatch(/if \(nMaskRules\) bldPiiEnsureSalt\(prof\);[\s\S]{0,200}_profiles\.unshift\(prof\)/);   // first on the page since 2026-12-06
     expect(BUILDER).toContain('a fresh one was generated here');
     expect(BUILDER).toMatch(/masked values on this machine will differ from the exporter's/);
   });
