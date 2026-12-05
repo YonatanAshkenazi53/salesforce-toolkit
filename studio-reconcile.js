@@ -5924,10 +5924,19 @@ const _recRefusedShown = new Set();
 // say its a validation rule?" · "there can be many different scenarios of failure" · "we need to show the error from
 // salesforce somehow"). PURE. rules: [{ name, message }] — the target's active validation rules on this object.
 //   → { what, by } — what kind of thing refused, and its name when Salesforce or the org's rules give one
+// PURE. A message of Salesforce as its author wrote it: the API returns " ' < > & HTML-escaped (2026-12-06).
+function sftkUnescapeSf(x) {
+  const ENT = { '&quot;': '"', '&#34;': '"', '&#39;': "'", '&apos;': "'", '&lt;': '<', '&gt;': '>', '&amp;': '&' };
+  return String(x == null ? '' : x).replace(/&(?:quot|apos|lt|gt|amp|#34|#39);/g, m => ENT[m]);
+}
 function sftkRefusalSource(code, why, rules) {
   const c = String(code || ''), w = String(why || '');
   const is = (re) => re.test(c) || re.test(w);
-  const norm = x => String(x || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  // Salesforce returns a rule's message HTML-escaped (a quote mark comes back as &quot;), the rule's own metadata does
+  // not: both sides are read unescaped, or a rule whose message holds " < > & ' is taken for a flow's error (found
+  // 2026-12-06 on Animal Shelter Starter's Check_that_only_one_lookup_is_populated, whose message ends in a quote mark)
+  const ENT = { '&quot;': '"', '&#34;': '"', '&#39;': "'", '&apos;': "'", '&lt;': '<', '&gt;': '>', '&amp;': '&' };
+  const norm = x => String(x || '').replace(/&(?:quot|apos|lt|gt|amp|#34|#39);/g, m => ENT[m]).replace(/\s+/g, ' ').trim().toLowerCase();
   if (is(/DUPLICATES_DETECTED/)) return { what: 'a duplicate rule', by: '' };
   if (is(/CANNOT_EXECUTE_FLOW_TRIGGER/)) { const m = /[“"]([^”"]+)[”"] (?:process|flow)/i.exec(w); return { what: 'a record-triggered flow that failed', by: m ? m[1] : '' }; }
   if (is(/CANNOT_INSERT_UPDATE_ACTIVATE_ENTITY/) || /Apex trigger (\S+) caused/i.test(w)) { const m = /Apex trigger (\S+) caused/i.exec(w) || /^(\w+): execution of/i.exec(w); return { what: 'an Apex trigger that failed', by: m ? m[1] : '' }; }
@@ -6380,7 +6389,7 @@ async function _recLogRefused(log, summary, probe, tgtSess, op) {
       // ONE card per reason (owner 2026-11-14: "kinda hard to see whats going on") — it was four full-width red lines
       if (typeof log.html === 'function') {
         const card = `<div class="ds-refuse"><div class="ds-refuse-hd"><span class="ds-refuse-n" title="How many records this reason refused — the cards add up to the Refused total above">✗ ${esc(Number(n).toLocaleString('en-US'))} ${n === 1 ? 'record' : 'records'}</span> ${opName ? `<span class="ds-refuse-op">${esc(opName)}</span> ` : ''}${esc(head.replace(/^\d+ /, ''))}</div>`
-          + `<div class="ds-refuse-msg">“${esc(why)}”${g.code ? ` <span class="ds-refuse-code">${esc(g.code)}</span>` : ''}</div>`
+          + `<div class="ds-refuse-msg">“${esc(sftkUnescapeSf(why))}”${g.code ? ` <span class="ds-refuse-code">${esc(g.code)}</span>` : ''}</div>`
           + `<div class="ds-refuse-recs">${n === 1 ? 'Record' : 'Records'}: ${recsHtml}</div>`
           + (fix ? `<div class="ds-refuse-acts"><button type="button" class="ds-btn ds-btn-xs" data-refuse-fix="${esc(fix.kind)}" data-refuse-name="${esc(fix.name)}" data-refuse-obj="${esc(obj)}" title="Ticks it in the Automation list above: it is switched off before the first write of the run and back on when the run ends.">${esc(fix.label)}</button><span class="ds-refuse-or">or open a record above and change its value in the source</span></div>` : '')
           + (note ? `<div class="ds-refuse-note">${esc(note)}</div>` : '') + '</div>';
