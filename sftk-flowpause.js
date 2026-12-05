@@ -3,8 +3,9 @@
 // switch them on when you are done" — "this or just deploy regularly with
 // flows active". An OPTION on the Deploy page, off by default:
 //   1. list the ACTIVE record-triggered flows on the objects the deployment
-//      writes, in the TARGET org (installed-package flows cannot be switched —
-//      named, left alone);
+//      writes, in the TARGET org. A flow of an installed managed package is listed with the others, marked with
+//      its package: FlowDefinition accepts activeVersionNumber 0 for it and takes its version back (read live
+//      2026-12-05 on Animal Shelter Starter, namespace animalshelters: 204, ActiveVersion null, then v32 again);
 //   2. after the run's one confirmation, switch them OFF (FlowDefinition
 //      activeVersionNumber 0), each re-read before it counts, and remember
 //      them on this PC (`sftk_flow_run_paused`) BEFORE the run writes;
@@ -31,15 +32,20 @@ function _sftkFpLit(v) { return `'${String(v).replace(/\\/g, '\\\\').replace(/'/
 // PURE. Which listed flows run on the objects this deployment writes.
 // defs: FlowDefinitionView rows; objIds: Set of accepted TriggerObjectOrEventId
 // values (API names, plus entity Ids of custom objects) → object API name via
-// idToObj (Map). Returns { own: [{ apiName, label, defId, verId, object }], managed: [label] }.
+// idToObj (Map). Returns { own: [{ apiName, label, defId, verId, object, pkg? }], managed: [label] }.
+// A flow of an installed package carries its namespace in apiName (ns__Name: FlowDefinitionView.ApiName has none, and
+// the org's own flow may bear the same name) and in pkg. Installed with no namespace to name it by: named, left on.
 function sftkFlowPauseSelect(defs, idToObj) {
   const own = [], managed = [];
   for (const d of (defs || [])) {
     if (!d || !d.ApiName || !['RecordAfterSave', 'RecordBeforeSave', 'RecordBeforeDelete', 'Scheduled'].includes(String(d.TriggerType || ''))) continue;   // = SFTK_PAUSE_TRIGGERS (pure: no file constant)
     const obj = idToObj.get(String(d.TriggerObjectOrEventId || ''));
     if (!obj) continue;
-    if (d.ManageableState === 'installed') { managed.push(`${d.Label || d.ApiName} (${obj})`); continue; }
-    own.push({ apiName: d.ApiName, label: d.Label || d.ApiName, defId: d.DurableId, verId: d.ActiveVersionId, object: obj, scheduled: d.TriggerType === 'Scheduled' });
+    const ns = String(d.NamespacePrefix || '');
+    if (d.ManageableState === 'installed' && !ns) { managed.push(`${d.Label || d.ApiName} (${obj})`); continue; }
+    const f = { apiName: ns ? `${ns}__${d.ApiName}` : d.ApiName, label: d.Label || d.ApiName, defId: d.DurableId, verId: d.ActiveVersionId, object: obj, scheduled: d.TriggerType === 'Scheduled' };
+    if (ns) f.pkg = ns;
+    own.push(f);
   }
   own.sort((a, b) => a.object.localeCompare(b.object) || a.label.localeCompare(b.label));
   return { own, managed };
@@ -63,7 +69,7 @@ async function sftkFlowPauseList(sess, objects, send) {
   }
   calls++;
   const defs = await bg({ type: 'SF_QUERY_ALL', orgUrl: sess.orgUrl, sid: sess.sid, tooling: false, _silentError: true,
-    query: `SELECT DurableId, ApiName, Label, TriggerType, TriggerObjectOrEventId, ActiveVersionId, ManageableState FROM FlowDefinitionView WHERE IsActive = true AND TriggerType IN (${SFTK_PAUSE_TRIGGERS.map(_sftkFpLit).join(',')})` });
+    query: `SELECT DurableId, ApiName, NamespacePrefix, Label, TriggerType, TriggerObjectOrEventId, ActiveVersionId, ManageableState FROM FlowDefinitionView WHERE IsActive = true AND TriggerType IN (${SFTK_PAUSE_TRIGGERS.map(_sftkFpLit).join(',')})` });
   if (!defs || defs.error) throw new Error(`the org's record-triggered flows could not be listed (${(defs && defs.error) || 'no answer'})`);
   const { own, managed } = sftkFlowPauseSelect(defs.records || [], idToObj);
   if (!own.length) return { flows: [], managed, calls };
@@ -72,7 +78,7 @@ async function sftkFlowPauseList(sess, objects, send) {
     query: `SELECT Id, VersionNumber FROM Flow WHERE Id IN (${own.map(f => _sftkFpLit(f.verId)).join(',')})` });
   if (!vers || vers.error) throw new Error(`the active versions could not be read (${(vers && vers.error) || 'no answer'})`);
   const vOf = new Map((vers.records || []).map(v => [v.Id, Number(v.VersionNumber) || 0]));
-  const flows = own.map(f => ({ apiName: f.apiName, label: f.label, defId: f.defId, object: f.object, version: vOf.get(f.verId) || 0, scheduled: !!f.scheduled }));
+  const flows = own.map(f => ({ apiName: f.apiName, label: f.label, defId: f.defId, object: f.object, version: vOf.get(f.verId) || 0, scheduled: !!f.scheduled, ...(f.pkg ? { pkg: f.pkg } : {}) }));
   const noVer = flows.filter(f => !f.version);
   if (noVer.length) throw new Error(`the active version of ${noVer.map(f => f.label).join(', ')} could not be read — nothing would bring it back`);
   return { flows, managed, calls };
@@ -107,14 +113,15 @@ async function _sftkFpSwitch(sess, flows, wantOn, journal, send) {
   })), {
     journal,
     verifyAll: async results => {
-      const names = flows.filter((f, k) => results[k] && results[k].accepted).map(f => f.apiName);
+      // read back by the definition's Id: a package flow and the org's own may bear one ApiName (2026-12-05)
+      const names = flows.filter((f, k) => results[k] && results[k].accepted).map(f => f.defId);
       if (!names.length) return [];
       const q = await bg({ type: 'SF_QUERY_ALL', orgUrl: sess.orgUrl, sid: sess.sid, tooling: false, _silentError: true,
-        query: `SELECT ApiName, ActiveVersionId FROM FlowDefinitionView WHERE ApiName IN (${names.map(_sftkFpLit).join(',')})` });
+        query: `SELECT DurableId, ActiveVersionId FROM FlowDefinitionView WHERE DurableId IN (${names.map(_sftkFpLit).join(',')})` });
       if (!q || q.error) throw new Error((q && q.error) || 'no answer');
-      const on = new Map((q.records || []).map(r => [r.ApiName, !!r.ActiveVersionId]));
+      const on = new Map((q.records || []).map(r => [r.DurableId, !!r.ActiveVersionId]));
       return flows.map(f => {
-        const isOn = on.get(f.apiName);
+        const isOn = on.get(f.defId);
         return { ok: isOn === wantOn, text: isOn === wantOn
           ? `${f.label} (${f.object}): switched ${wantOn ? `back ON at v${f.version}` : 'OFF'} — verified by re-reading the org`
           : `${f.label} (${f.object}): accepted, but the org still reads it ${isOn === undefined ? 'unknown' : isOn ? 'ON' : 'OFF'}` };
@@ -140,7 +147,7 @@ async function sftkFlowPauseOff(sess, flows, send) {
         describe: `${f.label} (${f.object}): switch back ON at v${f.version}`,
         // verified-by: sftkHistoryUndo runs this step through sftkWriteVerified with the re-read below
         msg: { type: 'SF_PATCH', path: `services/data/v62.0/tooling/sobjects/FlowDefinition/${f.defId}`, body: { Metadata: { activeVersionNumber: f.version } } },
-        verify: { query: `SELECT ActiveVersionId FROM FlowDefinitionView WHERE ApiName = ${_sftkFpLit(f.apiName)}`, tooling: false, pick: 'records.0', field: 'ActiveVersionId', notNull: true,
+        verify: { query: `SELECT ActiveVersionId FROM FlowDefinitionView WHERE DurableId = ${_sftkFpLit(f.defId)}`, tooling: false, pick: 'records.0', field: 'ActiveVersionId', notNull: true,
           text: { ok: `${f.label}: back ON at v${f.version} — verified by re-reading the org`, bad: `${f.label}: accepted, but the org still reads it OFF` } },
       })), note: 'the run switches them back on by itself when it ends — use this only if that did not happen' } : { none: 'no flow was confirmed switched off' },
     });
@@ -161,7 +168,7 @@ async function sftkFlowPauseOn(sess, flows, send) {
   let unread = [];
   if (need.length) {
     const q = await bg({ type: 'SF_QUERY_ALL', orgUrl: sess.orgUrl, sid: sess.sid, tooling: true, _silentError: true,
-      query: `SELECT Id, DeveloperName FROM FlowDefinition WHERE DeveloperName IN (${need.map(f => _sftkFpLit(f.apiName)).join(',')})` });
+      query: `SELECT Id, DeveloperName, NamespacePrefix FROM FlowDefinition WHERE DeveloperName IN (${need.map(f => _sftkFpLit(f.pkg && String(f.apiName).startsWith(f.pkg + '__') ? String(f.apiName).slice(f.pkg.length + 2) : f.apiName)).join(',')})` });
     // A failed read is NOT "the flow is gone" (audit 2026-11-11): the lines below would call it "not found in the org
     // any more" and FORGET it, leaving it switched off with no record. They are reported as NOT switched on and stay
     // in the memory for the next try; the flows that need no lookup still go back on.
@@ -169,7 +176,7 @@ async function sftkFlowPauseOn(sess, flows, send) {
       unread = need.map(f => `${f.label || f.apiName}: still OFF and still remembered — it could not be looked up (${(q && q.error) || 'no answer'})`);
       flows = flows.filter(f => f.defId);
     } else {
-      const idOf = new Map((q.records || []).map(r => [r.DeveloperName, r.Id]));
+      const idOf = new Map((q.records || []).map(r => [(r.NamespacePrefix ? r.NamespacePrefix + '__' : '') + r.DeveloperName, r.Id]));
       for (const f of need) f.defId = idOf.get(f.apiName) || '';
     }
   }

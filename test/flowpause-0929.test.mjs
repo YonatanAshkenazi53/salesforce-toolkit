@@ -59,7 +59,7 @@ describe('list → off → on, through the write discipline', () => {
       if (v === 0 && failOff === api) return {};            // accepted, but the org keeps it on
       org.set(api, v !== 0); return {};
     }
-    if (/FROM FlowDefinitionView WHERE ApiName IN/.test(q)) return { records: [...org].map(([ApiName, on]) => ({ ApiName, ActiveVersionId: on ? '301x' : null })) };
+    if (/FROM FlowDefinitionView WHERE DurableId IN/.test(q)) return { records: [...org].map(([ApiName, on]) => ({ DurableId: ApiName === 'Acc1' ? '300A1' : '300C1', ActiveVersionId: on ? '301x' : null })) };
     return { error: 'unexpected ' + m.type + ' ' + q };
   };
   const sess = { orgUrl: ORG, sid: 'S' };
