@@ -1,0 +1,8 @@
+[
+ { "format": "sftk-profile", "schema": 1, "exportedBy": "fixture", "exportedAt": "2026-12-05T00:00:00.000Z",
+   "profile": { "name": "SFTK Managed - Breeds and animals",
+     "sourceOrg": "https://fun-customer-723.scratch.my.salesforce.com",
+     "targetOrg": "https://saas-java-1781.scratch.my.salesforce.com",
+     "tree": { "objectType": "animalshelters__Breed__c", "matchField": "animalshelters__External_Id__c", "where": "animalshelters__External_Id__c LIKE 'SFTK-%'",
+       "children": [ { "childSObject": "animalshelters__Animal__c", "relationshipName": "animalshelters__Animals__r", "field": "animalshelters__Breed_Lookup__c", "matchField": "animalshelters__External_Id__c", "where": "", "children": [] } ] } } }
+]

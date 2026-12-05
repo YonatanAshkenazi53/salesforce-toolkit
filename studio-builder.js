@@ -2106,6 +2106,8 @@ window.exportProfile = function (profileId) {
   showToast(`Exported “${p.name}” — config only (orgs, tree, mappings, owner rules). Scan state and learned matches are machine-local and stay here.${nMaskRules ? ` ${nMaskRules} PII mask rule(s) travelled; the pseudonymization salt did NOT — it never leaves this machine.` : ''}`, 'success', nMaskRules ? 7000 : 5500);
 };
 
+// After an import the page shows its first card: the one(s) just imported.
+function _bldImportedToTop() { const m = document.getElementById('dsMain'); if (m) m.scrollTop = 0; }
 window.importProfileFromFile = function () {
   const inp = document.createElement('input');
   inp.type = 'file';
@@ -2135,10 +2137,12 @@ window.importProfileFromFile = function () {
       for (const prof of got) {
         if (!sftkShips('pii')) delete prof.piiPolicy;   // PII masking is not in this build (cut 2026-10-31) — the policy does not travel in
         if (prof.piiPolicy && typeof prof.piiPolicy === 'object' && Object.keys(prof.piiPolicy).length) bldPiiEnsureSalt(prof);
-        _profiles.push(prof);
       }
+      // an imported deployment stands first on the page, a bundle in the order of its file (owner 2026-12-06, on one
+      // that landed under every older card: "when something is imported it should apear on top of the page.")
+      _profiles.unshift(...got);
       await storageSaveProfiles();
-      if (_currentView === 'profiles') renderProfiles();
+      if (_currentView === 'profiles') { renderProfiles(); _bldImportedToTop(); }
       showModal(`
         <div class="ds-modal-header">⬆ Imported ${got.length} deployment${got.length === 1 ? '' : 's'} from ${esc(file.name)}</div>
         <div class="ds-modal-body" style="font-size:12.5px">
@@ -2159,9 +2163,9 @@ window.importProfileFromFile = function () {
     if (!sftkShips('pii')) delete prof.piiPolicy;   // PII masking is not in this build (cut 2026-10-31)
     const nMaskRules = prof.piiPolicy && typeof prof.piiPolicy === 'object' ? Object.keys(prof.piiPolicy).length : 0;
     if (nMaskRules) bldPiiEnsureSalt(prof);
-    _profiles.push(prof);
+    _profiles.unshift(prof);   // first on the page (2026-12-06)
     await storageSaveProfiles();
-    if (_currentView === 'profiles') renderProfiles();
+    if (_currentView === 'profiles') { renderProfiles(); _bldImportedToTop(); }
     // The file was written against the EXPORTER's orgs . Say plainly
     // that nothing has been validated against this machine's targets, and
     // offer the existing schema-gap check right here — an import is exactly
