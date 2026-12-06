@@ -57,7 +57,7 @@ describe('the scan, the Deploy page and the ring are wired to the bucket', () =>
     expect(MT).toContain("const SFTK_MEM_NEW = '__insert_as_new__';");
     // 2026-11-26: the pre-pass is sftkIdentityPrepass (sftk-matching.js), every scan — the stamp first, then the memory
     expect(MT).toContain('if (NEW && tgtId === NEW) { out.srcIds.add(sr.Id); out.forcedNew.push(sr); continue; }');
-    expect(SC).toContain('const pre = sftkIdentityPrepass(srcRes.records || [], tgtRes.records || [], mem, _stampF, SFTK_MEM_NEW);');
+    expect(SC).toContain('const pre = sftkIdentityPrepass(srcRes.records || [], identityExtra.length ? (tgtRes.records || []).concat(identityExtra) : (tgtRes.records || []), mem, _stampF, SFTK_MEM_NEW);');   // 2026-12-07: plus the children outside the tracked parents
     expect(SC).toContain("for (const sr of forcedNew) missingInTarget.push({ ..._srcRow(sftkMatchKey(sr, srcMatching) || '(insert as new)', sr), forcedNew: true });");
   });
   it('Deploy: a ⚠ Ambiguous tab after Synced, a plan column, pair / insert-as-new buttons that remember and rescan', () => {

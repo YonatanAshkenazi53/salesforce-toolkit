@@ -2821,7 +2821,7 @@ async function runReconcile(profile, objType, buckets, opts) {
     _opNodes[k] = {
       missing: new Map((cs.missingInTarget || []).map(r => [r.sourceId, r.parentSrcId || null])),
       parentMissing: new Set((ps.missingInTarget || []).map(r => r.sourceId)),
-      parentExists: new Set([...(ps.changed || []), ...(ps.identical || [])].map(r => r.sourceId)),
+      parentExists: new Set([...(ps.changed || []), ...(ps.identical || []), ...(ps.linkMismatch || [])].map(r => r.sourceId)),   // 2026-12-07: a parent whose own link differs is in the target too
     };
   }
   const onePass = sftkRecOnePassPlan({ rootSel: pushIds, rootMissing: rootMissingSrc, nodes: _opNodes,
@@ -3648,7 +3648,7 @@ async function runReconcile(profile, objType, buckets, opts) {
     // Attach by the parent's scanned identity (exact); the key bridge below is
     // only the fallback for a row whose parent pair the scan did not record.
     const _pScan = a.parentScan || rootScan;
-    const _pairs = new Map([...(_pScan.changed || []), ...(_pScan.identical || [])].filter(r => r && r.sourceId && r.targetId).map(r => [r.sourceId, r.targetId]));
+    const _pairs = new Map([...(_pScan.changed || []), ...(_pScan.identical || []), ...(_pScan.linkMismatch || [])].filter(r => r && r.sourceId && r.targetId).map(r => [r.sourceId, r.targetId]));
     const _att = sftkRecParentOverrides(a.groupB, a.cs.missingInTarget || [], _pairs, a.node.field, a.node.lookupOverrides || {}, profile.targetOrg);
     if (_att.exact) log('🔗', `${obj}: ${_att.exact} of ${a.groupB.length} attached to their existing ${pObj} by the scan's own pairing${_att.missing ? ` — ${_att.missing} fall back to matching by ${pMatch}` : ''}`);
     if (_att.missing && pScanM && ((pScanM.fields || []).length > 1 || Object.values(pScanM.normalize || {}).some(Boolean))) {

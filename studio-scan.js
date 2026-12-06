@@ -535,7 +535,7 @@ function sftkCappedWriteNote(scan, kinds, objType) {
 function sftkParentScopeCap(basis) {
   const b = basis || {};
   // The buckets scanReconcileChild reads to build srcParentIds / tgtParentIds.
-  const feeds = ['missingInTarget', 'changed', 'identical', 'onlyInTarget'];
+  const feeds = ['missingInTarget', 'changed', 'identical', 'onlyInTarget', 'linkMismatch'];
   const buckets = [];
   let parentsMissed = 0;
   let exact = true;
@@ -1345,7 +1345,27 @@ async function runDiffScan(profile, node = null, scope = null) {
     try {
       const mem = (profile.matchMemory && typeof profile.matchMemory === 'object'
         ? profile.matchMemory[_orgKey(profile.targetOrg)] : null) || {};
-      const pre = sftkIdentityPrepass(srcRes.records || [], tgtRes.records || [], mem, _stampF, SFTK_MEM_NEW);
+      // 2026-12-07 (owner, on a Contact written without its Account and then listed under Insert again, with its
+      // own copy under In target only: "why the contact didn't match"). A child scan reads the target children of
+      // the parents it tracks, so a child under NO parent, or under another one, was outside the identity check.
+      // Identity is exact (the stamp on the record, the pair this deployment kept), so those records join the
+      // check: the ones the no-parent read above already holds, and the remembered ones asked for by Id. They
+      // take no part in key matching. A pair found this way lands under Link differs.
+      const identityExtra = [];
+      if (scope) {
+        const have = new Set((tgtRes.records || []).map(r => r.Id));
+        const add = tr => { if (tr && tr.Id && !have.has(tr.Id)) { have.add(tr.Id); identityExtra.push(tr); if (tr.IsPersonAccount === true) _paTgt.add(tr.Id); } };
+        for (const tr of _orphanRecs) add(tr);
+        const stray = sftkIdentityStrays(srcRes.records || [], have, mem, SFTK_MEM_NEW, 2000);
+        for (let i = 0; i < stray.ids.length; i += 200) {
+          const q = await sendBg({ type: 'SF_QUERY', orgUrl: tgtSess.orgUrl, sid: tgtSess.sid, tooling: false, _suppressError: true,
+            query: `SELECT ${fieldList(comparePlan, 'tgt')} FROM ${objType} WHERE Id IN (${stray.ids.slice(i, i + 200).map(x => `'${x}'`).join(',')})` });
+          if (q && !q.error) for (const tr of (q.records || [])) add(tr);
+          else memWarnings.push(`${objType}: the records this deployment remembers outside the tracked parents could not be read (${String(q?.error || 'no response').slice(0, 160)}) — a record written earlier and moved since may be listed under Insert. Press 🔄 Rescan; if it stays, pair it by hand in Match Review.`);
+        }
+        if (stray.more) memWarnings.push(`${objType}: ${stray.more} more remembered record(s) sit outside the tracked parents than one scan reads (2,000) — they may be listed under Insert though the target holds them. Deploy the parents first and rescan, or narrow the record filter.`);
+      }
+      const pre = sftkIdentityPrepass(srcRes.records || [], identityExtra.length ? (tgtRes.records || []).concat(identityExtra) : (tgtRes.records || []), mem, _stampF, SFTK_MEM_NEW);
       for (const id of pre.srcIds) memPairedSrc.add(id);
       for (const id of pre.tgtIds) memPairedTgt.add(id);
       memRows = pre.pairs; forcedNew = pre.forcedNew;
@@ -1600,7 +1620,7 @@ async function runDiffScan(profile, node = null, scope = null) {
     try {
       const seenTgt = new Set((tgtRes.records || []).map(r => r.Id));
       for (const tr of _orphanRecs) {
-        if (!tr?.Id || seenTgt.has(tr.Id)) continue;
+        if (!tr?.Id || seenTgt.has(tr.Id) || memPairedTgt.has(tr.Id)) continue;   // paired by identity: it is under Link differs
         seenTgt.add(tr.Id);
         const k = sftkMatchKey(tr, tgtMatching);
         onlyInTarget.push({ matchKey: k || '(no key)', targetId: tr.Id, orphan: true });
@@ -1986,11 +2006,13 @@ async function scanReconcileChild(profile, pathKey) {
   const srcParentIds = [...new Set([
     ...(scanBasis.missingInTarget || []).map(r => r.sourceId),
     ...(scanBasis.changed         || []).map(r => r.sourceId),
-    ...(scanBasis.identical       || []).map(r => r.sourceId)
+    ...(scanBasis.identical       || []).map(r => r.sourceId),
+    ...(scanBasis.linkMismatch    || []).map(r => r.sourceId)   // 2026-12-07: a parent whose only difference is ITS parent is a pair too; its children were in no list
   ].filter(Boolean))];
   const tgtParentIds = [...new Set([
     ...(scanBasis.changed      || []).map(r => r.targetId),
     ...(scanBasis.identical    || []).map(r => r.targetId),
+    ...(scanBasis.linkMismatch || []).map(r => r.targetId),
     ...(scanBasis.onlyInTarget || []).map(r => r.targetId)
   ].filter(Boolean))];
 

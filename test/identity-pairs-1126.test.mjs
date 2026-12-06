@@ -49,7 +49,7 @@ describe('who is paired before any key is looked at', () => {
 
 describe('the scan', () => {
   it('runs the pre-pass on EVERY scan, a child\'s too, and reads the stamp with the target rows', () => {
-    expect(SC).toContain('const pre = sftkIdentityPrepass(srcRes.records || [], tgtRes.records || [], mem, _stampF, SFTK_MEM_NEW);');
+    expect(SC).toContain('const pre = sftkIdentityPrepass(srcRes.records || [], identityExtra.length ? (tgtRes.records || []).concat(identityExtra) : (tgtRes.records || []), mem, _stampF, SFTK_MEM_NEW);');   // 2026-12-07: plus the children outside the tracked parents
     const at = SC.indexOf('const pre = sftkIdentityPrepass(');
     expect(SC.slice(at - 700, at)).not.toContain('if (isRootScan) {');
     expect(SC).toContain("const _stampF = (typeof sftkIdFieldName === 'function' && tgtTypes.has(sftkIdFieldName())) ? sftkIdFieldName() : null;");

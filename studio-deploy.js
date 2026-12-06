@@ -570,7 +570,7 @@ function sftkDeployRetryPicks(scan, byPath, rowState) {
       const pk = depth > 1 ? pathKey.split('.').slice(0, -1).join('.') : null;
       const ps = pk === null ? scan : ((scan.children && scan.children[pk]) || {});
       pMissing = new Set((ps.missingInTarget || []).map(r => r.sourceId));
-      pExists  = new Set([...(ps.changed || []).map(r => r.sourceId), ...(ps.identical || []).map(r => r.sourceId)]);
+      pExists  = new Set([...(ps.changed || []).map(r => r.sourceId), ...(ps.identical || []).map(r => r.sourceId), ...(ps.linkMismatch || []).map(r => r.sourceId)]);   // 2026-12-07: a parent whose own link differs is in the target too
     }
     const ok = r => {
       if (isRoot || typeof rowState !== 'function') return isRoot;
@@ -2591,7 +2591,7 @@ function _depPaintList(p, scan, cur, s, tabDef, opts) {
     const parentKey = cur.depth > 1 ? cur.pathKey.split('.').slice(0, -1).join('.') : null;
     const ps = parentKey === null ? scan : (scan.children?.[parentKey] || {});
     pMissing = new Set((ps.missingInTarget || []).map(r => r.sourceId));
-    pExists  = new Set([...(ps.changed || []).map(r => r.sourceId), ...(ps.identical || []).map(r => r.sourceId)]);
+    pExists  = new Set([...(ps.changed || []).map(r => r.sourceId), ...(ps.identical || []).map(r => r.sourceId), ...(ps.linkMismatch || []).map(r => r.sourceId)]);   // 2026-12-07: a parent whose own link differs is in the target too
   }
   const relinkBlocked = !isRoot && !!(s.linkMasterDetail && s.linkUpdateable === false);
   const lkpN = id => Object.keys(sftkLkpOvGet(node, p.targetOrg, id)).length;

@@ -392,6 +392,22 @@ function sftkIdentityPrepass(srcRecs, tgtRecs, mem, stampField, NEW) {
   return out;
 }
 
+// PURE. The target records a deployment REMEMBERS as the pair of a source record of this scan, which the scan did
+// not read (2026-12-07, owner, on a Contact written without its Account and listed under Insert again). A child scan
+// reads the children of the parents it tracks; a remembered child under no parent, or under another one, is outside
+// that read and has to be asked for by Id. have = Set of the target Ids already read. → { ids, more }
+function sftkIdentityStrays(srcRecs, have, mem, NEW, cap) {
+  const out = { ids: [], more: 0 };
+  const m = (mem && typeof mem === 'object') ? mem : {}, seen = new Set(), max = cap > 0 ? cap : 2000;
+  for (const sr of (Array.isArray(srcRecs) ? srcRecs : [])) {
+    const t = sr && typeof sr.Id === 'string' ? m[sr.Id] : null;
+    if (typeof t !== 'string' || t === NEW || !/^[a-zA-Z0-9]{15,18}$/.test(t) || seen.has(t) || (have && have.has(t))) continue;
+    seen.add(t);
+    if (out.ids.length < max) out.ids.push(t); else out.more++;
+  }
+  return out;
+}
+
 // PURE. Every [srcId, tgtId] pair an engine answer carries, of every object — and they are taken OUT of the
 // summary (they live in the deployment's match memory, never in History). Mutates summary; returns the pairs.
 function sftkTakeIdPairs(summary) {
@@ -884,6 +900,7 @@ if (typeof globalThis !== 'undefined') {
   globalThis.sftkMemoryMerge         = sftkMemoryMerge;
   globalThis.sftkIdentityPrepass     = sftkIdentityPrepass;
   globalThis.sftkTakeIdPairs         = sftkTakeIdPairs;
+  globalThis.sftkIdentityStrays      = sftkIdentityStrays;
   globalThis.sftkPairSimilarityParts = sftkPairSimilarityParts;
   globalThis.sftkPairSimilarity      = sftkPairSimilarity;
   globalThis.sftkScanAccuracy        = sftkScanAccuracy;
