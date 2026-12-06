@@ -2721,7 +2721,7 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
             errors.push(treeObjSet.has(res.matchObject)
               ? `ℹ ${objType}.${fieldName}: ${matched}/${total} lookups resolved via ${res.matchObject}.${mLabel} in the target — the other ${total - matched} are inserted with an empty ${fieldName} and connected after insert if this run creates the ${res.matchObject} they point at`
               : `${objType}.${fieldName}: ${matched}/${total} lookups resolved via ` +
-                `${res.matchObject}.${mLabel} — ${total - matched} record(s) will have null ${fieldName}`);
+                `${res.matchObject}.${mLabel} — ${total - matched} record(s) will have null ${fieldName}: the target holds no ${res.matchObject} with the same ${mLabel}, and ${res.matchObject} is not part of this run. To connect them, tick the ${res.matchObject} record(s) in the deployment too and run again (or create them in the target first). ↩ Roll back in History takes back what this run wrote.`);
           }
           // ⛔ PRE-FLIGHT ABORT (user 2026-08-10, after 401 × "Required field
           // missing": "the recommendation … is not strong enough"). A bridge
