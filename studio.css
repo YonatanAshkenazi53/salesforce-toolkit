@@ -7189,7 +7189,8 @@ a.ds-dep-open:hover { text-decoration: underline; }
 .ds-rec-drift-real, .ds-rec-drift-mixed { color: var(--text); font-weight: 600; }
 .ds-dep-chgwhy { line-height: 1.5; }
 /* the Deploy page in order (2026-12-04): the next-step line, the options on one line */
-.ds-dep-next { position: sticky; top: calc(6px - var(--main-pad-y)); z-index: 6; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; max-width: none; margin: 0; padding: 9px 14px; border: 1px solid var(--border); border-left: 4px solid var(--brand); border-radius: 8px; background: var(--surface); font-size: 13px; box-shadow: var(--shadow-sm, none); }
+/* owner 2026-12-06, on the line following the scroll over the page: "this line is going down with the screen, which is wierd." It stays where it is, at the top of the page. */
+.ds-dep-next { position: static; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; max-width: none; margin: 0; padding: 9px 14px; border: 1px solid var(--border); border-left: 4px solid var(--brand); border-radius: 8px; background: var(--surface); font-size: 13px; box-shadow: var(--shadow-sm, none); }
 .ds-dep-next:empty { display: none; }
 .ds-dep-next-step { flex: 0 0 auto; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--brand); }
 .ds-dep-next-text { flex: 1 1 320px; }

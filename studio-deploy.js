@@ -272,7 +272,7 @@ function _depPauseTickByName(kind, obj, name) {
   const st = kind === 'rule' ? _depRulePause : _depFlowPause;
   const items = (st && st.list && (kind === 'rule' ? st.list.rules : st.list.flows)) || [];
   const x = items.find(i => i.object === obj && (kind === 'rule' ? i.name === name : (i.label === name || i.apiName === name)));
-  if (!x) { showToast(name + ' is not in the Automation list of this run: it comes from an installed package, or the list was not read. Change the value in the record instead: its name on the card opens it in the source org.', 'warning', 9000); return false; }
+  if (!x) { showToast(name + ' is not in the Automation list of this run: it is not on this object, or the list was not read. Press Rescan to read the list again, or change the value in the record instead: its name on the card opens it in the source org.', 'warning', 9000); return false; }
   _depPauseSkip.delete(sftkPauseKey(kind, x));
   _depPauseTab = obj;
   _depPausePaint(_reconcileProfile);

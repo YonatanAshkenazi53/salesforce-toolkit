@@ -6099,6 +6099,12 @@ function sftkProbePauseNote(src, obj, paused) {
   }
   if (/flow/.test(src.what)) {
     const mine = (paused.flows || []).filter(f => !f.object || f.object === obj);
+    // Salesforce named the flow that failed: the note speaks of that flow, like the note of a rule (2026-12-06, on a
+    // managed flow named in the heading above a note that said "Salesforce does not say which flow raised it")
+    if (src.by) {
+      if (mine.some(f => f.label === src.by || f.apiName === src.by)) return `⏸ You ticked this flow to be paused: a real ▶ Deploy switches ${src.by} off first, so these records would NOT be refused by it. A dry run switches nothing off — that is why it still shows here.`;
+      return `⏸ ${src.by} is not ticked in the ⏸ Automation panel — a real ▶ Deploy would be refused the same way. Tick it there to have the run switch it off while it writes. Records written while it is off are never processed by it.`;
+    }
     if (mine.length) return `⏸ A real ▶ Deploy pauses ${mine.length} record-triggered flow${mine.length === 1 ? '' : 's'} on ${obj} (${mine.slice(0, 4).map(f => f.label).join(', ')}${mine.length > 4 ? '…' : ''}). If this error comes from ${mine.length === 1 ? 'it' : 'one of them'}, the real run would not meet it — Salesforce does not say which flow raised it. A dry run switches nothing off.`;
     return `⏸ No record-triggered flow on ${obj} is ticked in the ⏸ Automation panel. If a flow raises this, tick it there and a real ▶ Deploy switches it off while it writes — Salesforce does not say which flow raised it.`;
   }

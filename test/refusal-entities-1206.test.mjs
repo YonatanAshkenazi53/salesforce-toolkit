@@ -31,3 +31,22 @@ describe('the card shows the message as its author wrote it', () => {
     expect(F.sftkUnescapeSf(null)).toBe('');
   });
 });
+
+// A flow Salesforce names is spoken of by name in the note under the card (2026-12-06: the heading named the managed
+// flow "Animal Action - Create Task for new Actions" and the note below said Salesforce does not say which flow).
+describe('the note under a refusal by a named flow', () => {
+  const N = extractFunctions('studio-reconcile.js', ['sftkProbePauseNote']).sftkProbePauseNote;
+  const src = { what: 'a record-triggered flow that failed', by: 'Animal Action - Create Task for new Actions' };
+  it('not ticked: says so by name, and what to do', () => {
+    const t = N(src, 'Obj__c', { rules: [], flows: [] });
+    expect(t).toContain('Animal Action - Create Task for new Actions is not ticked in the');
+    expect(t).not.toContain('does not say which flow');
+  });
+  it('ticked: the real run would not meet it', () => {
+    const t = N(src, 'Obj__c', { rules: [], flows: [{ label: 'Animal Action - Create Task for new Actions', object: 'Obj__c' }] });
+    expect(t).toContain('You ticked this flow to be paused');
+  });
+  it('a flow error with no name keeps the general note', () => {
+    expect(N({ what: 'a custom error of a flow or an Apex trigger', by: '' }, 'Obj__c', { rules: [], flows: [] })).toContain('Salesforce does not say which flow raised it');
+  });
+});
