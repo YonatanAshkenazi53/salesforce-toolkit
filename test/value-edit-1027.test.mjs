@@ -125,8 +125,8 @@ describe('the Deploy page', () => {
     expect(VE).toContain('async function sftkOpenValueEditor(p, obj, node, srcIds, tgtId, label, mode, onSaved, opts)');
     // 2026-10-27 "also here": the record compare opens it — on the whole record, or on one row's field
     const RC2 = read('studio-reconcile.js'), SC = read('studio-scan.js');
-    expect(RC2).toContain('async function sftkOpenDriftCompare(prof, obj, srcId, tgtId, srcFields, tgtFields, keyLabel, fallbackFields, editable)');
-    expect(RC2).toContain("const openEditor = focus => sftkOpenValueEditor(prof, obj, prof.tree, [srcId], tgtId, keyLabel || srcId, 'chg', null, { focus });");
+    expect(RC2).toContain('async function sftkOpenDriftCompare(prof, obj, srcId, tgtId, srcFields, tgtFields, keyLabel, fallbackFields, editable, sideBySide)');
+    expect(RC2).toContain("const openEditor = focus => sftkOpenValueEditor(prof, obj, prof.tree, [srcId], tgtId, keyLabel || srcId, 'chg', null, { focus,");
     expect(RC2).toContain("body.querySelectorAll('[data-dc-edit]').forEach(b => b.addEventListener('click', () => openEditor(b.dataset.dcEdit)));");
     expect(SC).toContain('${editable ? ` <button class="ds-dc-edit" data-dc-edit="${esc(p.srcField)}"');
     expect(DV).toContain("row?.fields || [], tabDef.k === 'chg');");

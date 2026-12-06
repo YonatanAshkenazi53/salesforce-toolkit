@@ -5537,11 +5537,17 @@ async function sftkOwnerLineFetch(prof, obj, srcId, tgtId) {
 // small"). Root and child rows share it. `prof` is the profile — or, for a
 // child row, a view of it whose tree is the child node — so field mapping,
 // lookups and the per-field push all read the right node.
-async function sftkOpenDriftCompare(prof, obj, srcId, tgtId, srcFields, tgtFields, keyLabel, fallbackFields, editable) {
+async function sftkOpenDriftCompare(prof, obj, srcId, tgtId, srcFields, tgtFields, keyLabel, fallbackFields, editable, sideBySide) {
   // editable (2026-10-27, user: "also here. i want all the fields to be editable"): the whole record's
   // values editor from the header, and from any row's ✏ on that field — written by ▶ Deploy as an update
   const canEdit = !!editable && typeof sftkOpenValueEditor === 'function' && prof && prof.tree;
-  const openEditor = focus => sftkOpenValueEditor(prof, obj, prof.tree, [srcId], tgtId, keyLabel || srcId, 'chg', null, { focus });
+  // the side-by-side window is one button away from the record window, and back
+  const openEditor = focus => sftkOpenValueEditor(prof, obj, prof.tree, [srcId], tgtId, keyLabel || srcId, 'chg', null, { focus,
+    compare: () => sftkOpenDriftCompare(prof, obj, srcId, tgtId, srcFields, tgtFields, keyLabel, fallbackFields, editable, true) });
+  // A record that can be edited opens in the SAME window as a record to insert: every writable field, the source's
+  // and the target's value, and the box it is written with; the differing fields first (owner 2026-12-06: "why i
+  // can't see all the values and change them here? like when i click record on insert. it looks different").
+  if (canEdit && !sideBySide) return openEditor('');
   showModal(`
     <div class="ds-modal-header">▸ ${esc(obj)} · ${esc(keyLabel || srcId)}
       <span class="ds-dc-modal-sub">${esc(orgLabel(prof.sourceOrg || ''))} (source) vs ${esc(orgLabel(prof.targetOrg || ''))} (target)</span>

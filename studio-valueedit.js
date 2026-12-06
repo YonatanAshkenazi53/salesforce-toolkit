@@ -120,6 +120,11 @@ function sftkVeSavedProfile(p, profiles) {
   if (!p || !Array.isArray(profiles)) return p;
   return profiles.find(x => x && x.id === p.id) || p;
 }
+// PURE. Do the source's and the target's value of one field differ? Empty is empty, whatever it is stored as.
+function sftkVeDiffers(srcVal, tgtVal) {
+  const t = v => (v === null || v === undefined) ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v);
+  return t(srcVal) !== t(tgtVal);
+}
 async function sftkOpenValueEditor(p, obj, node, srcIds, tgtId, label, mode, onSaved, opts) {
   const ids = [...new Set((Array.isArray(srcIds) ? srcIds : [srcIds]).filter(Boolean))];
   if (!ids.length || !node) return;
@@ -231,6 +236,15 @@ async function sftkOpenValueEditor(p, obj, node, srcIds, tgtId, label, mode, onS
   // of the record that will be created and change any field"). Many records: the box is the one value for all.
   const asText = v => (v === null || v === undefined) ? '' : typeof v === 'boolean' ? String(v) : typeof v === 'object' ? JSON.stringify(v) : String(v);
   const srcText = f => (!many && srcRec) ? asText(srcRec[f.name]) : '';
+  // one record that the target holds too: which fields differ between the two orgs. They are listed first and marked,
+  // so this window says what the compare window said (owner 2026-12-06, on the compare window of a changed record:
+  // "why i can't see all the values and change them here? like when i click record on insert. it looks different").
+  // A lookup is compared by the NAME of the record it points at: the ids of two orgs are never the same.
+  const differs = f => {
+    if (many || !tgtId || !srcRec || !tgtRec) return false;
+    if (f.reference) return sftkVeDiffers(relName(f) != null ? relName(f) : (srcRec[f.name] ? 'set' : ''), tgtRel(f) != null ? tgtRel(f) : (tgtRec[tf(f.name)] ? 'set' : ''));
+    return sftkVeDiffers(srcRec[f.name] === '' ? null : srcRec[f.name], tgtRec[tf(f.name)] === '' ? null : tgtRec[tf(f.name)]);
+  };
   const row = f => {
     const cur = f.reference ? sameLkp(f) : sameOv(f);
     const mixed = mixedOv(f);
@@ -242,7 +256,7 @@ async function sftkOpenValueEditor(p, obj, node, srcIds, tgtId, label, mode, onS
     const unread = !many && isUnread(f.name);   // the org refused this column for the running user: not "empty", unknown
     const dflEmpty = !many && !f.reference && !isNull && cur === undefined && !!srcRec && srcText(f) === '' && !unread;
     const boxHint = isNull ? 'written empty' : dflEmpty ? 'empty' : unread ? 'could not be read for your user — type a value, or leave it' : mixed ? 'different values per record — each keeps its own unless you type one for all' : many ? esc(f.picklist ? 'pick a value (API name is written)…' : hint(f.type)) : (srcText(f) ? '' : 'type a value, or leave it empty');
-    const cls = `ds-ve-row${edited ? ' ds-ve-row-on' : ''}${isNull ? ' ds-ve-null-on' : ''}${dflEmpty ? ' ds-ve-empty-dfl' : ''}`;
+    const cls = `ds-ve-row${edited ? ' ds-ve-row-on' : ''}${isNull ? ' ds-ve-null-on' : ''}${dflEmpty ? ' ds-ve-empty-dfl' : ''}${differs(f) ? ' ds-ve-row-diff' : ''}`;
     const srcCell = many ? '' : `<td class="ds-ve-src">${unread ? '<span class="ds-dc-empty" title="The org refused this column for your user — the value is unknown, not empty">not readable</span>' : f.reference ? (relName(f) != null ? `${val(relName(f))}<div class="ds-dep-muted">${esc(String(srcRec[f.name] || ''))}</div>` : val(srcRec ? srcRec[f.name] : null)) : val(srcRec ? srcRec[f.name] : null)}</td>`;
     const tgtCell = many || !tgtId ? '' : `<td class="ds-ve-tgt">${f.reference ? (tgtRel(f) != null ? val(tgtRel(f)) : val(tgtRec ? tgtRec[tf(f.name)] : null)) : val(tgtRec ? tgtRec[tf(f.name)] : null)}</td>`;
     const refObj = f.reference ? ((lkpCfg[f.name] && lkpCfg[f.name].matchObject) || f.refTo[0] || '') : '';
@@ -257,11 +271,12 @@ async function sftkOpenValueEditor(p, obj, node, srcIds, tgtId, label, mode, onS
           <button class="ds-btn ds-btn-xs ds-ve-null${isNull || dflEmpty ? ' ds-btn-primary' : ''}" data-ve-null="${esc(f.name)}" title="${isNull ? 'Written empty — click to type a value instead' : dflEmpty ? 'Empty in the source, written empty — type a value instead' : 'Write this field empty'}">∅</button>
           <button class="ds-btn ds-btn-xs ds-ve-clear" data-ve-clear="${esc(f.name)}" title="${mixed ? 'Forget every record\'s own typed value for this field — the source\'s values are written' : many ? 'Keep each record\'s own value' : 'Back to the source\'s value'}" ${edited ? '' : 'style="visibility:hidden"'}>✕</button>
           <div class="ds-ve-err" data-ve-err="${esc(f.name)}"></div></div>`;
-    return `<tr class="${cls}" data-ve-row="${esc(f.name)}" data-ve-search="${esc((f.label + ' ' + f.name).toLowerCase())}"><th scope="row">${esc(f.label)}<div class="ds-dep-muted">${esc(f.name)}${f.name !== tf(f.name) ? ` → ${esc(tf(f.name))}` : ''} · ${esc(f.reference ? `lookup (${f.refTo.join(' / ')})` : f.type)}</div></th>${srcCell}${tgtCell}<td class="ds-ve-cell">${editor}</td></tr>`;
+    return `<tr class="${cls}" data-ve-row="${esc(f.name)}" data-ve-search="${esc((f.label + ' ' + f.name).toLowerCase())}"><th scope="row">${esc(f.label)}${differs(f) ? ' <span class="ds-ve-diff-chip" title="The source and the target hold different values in this field">differs</span>' : ''}<div class="ds-dep-muted">${esc(f.name)}${f.name !== tf(f.name) ? ` → ${esc(tf(f.name))}` : ''} · ${esc(f.reference ? `lookup (${f.refTo.join(' / ')})` : f.type)}</div></th>${srcCell}${tgtCell}<td class="ds-ve-cell">${editor}</td></tr>`;
   };
   // what a person looks for first: the typed fields, then the fields the source holds a value in, then the rest
   const has = f => { if (f.reference ? !!sameLkp(f) : sameOv(f) !== undefined) return 2; if (!srcRec) return 0; const v = f.reference && f.relationshipName ? (relName(f) != null || srcRec[f.name]) : srcRec[f.name]; return v !== null && v !== undefined && v !== '' ? 1 : 0; };
-  fields.sort((a, b) => (b.nameField - a.nameField) || (has(b) - has(a)) || a.label.localeCompare(b.label));
+  fields.sort((a, b) => (Number(differs(b)) - Number(differs(a))) || (b.nameField - a.nameField) || (has(b) - has(a)) || a.label.localeCompare(b.label));
+  const nDiff = fields.filter(differs).length, showDiff = !many && !!tgtId && !!srcRec && !!tgtRec;
   const nEdited = fields.filter(f => f.reference ? !!sameLkp(f) : (sameOv(f) !== undefined || mixedOv(f))).length;
   // the Record Type row: the source's type by name; a pick among the target's types, else the type of the same API name
   const rtRow = () => {
@@ -342,7 +357,7 @@ async function sftkOpenValueEditor(p, obj, node, srcIds, tgtId, label, mode, onS
   };
   const piiNote = p.piiPolicy && Object.values(p.piiPolicy).some(Boolean) ? ' A field the PII policy covers keeps its masked value — the policy wins.' : '';
   host.innerHTML = `
-    <div class="ds-ve-tools"><input type="search" id="dsVeFilter" class="ds-input ds-input-sm" placeholder="🔍 find a field…" aria-label="Find a field"><span class="ds-dep-muted">${fields.length.toLocaleString('en-US')} writable field${fields.length === 1 ? '' : 's'}${many ? ` · a value typed here is written for all ${ids.length.toLocaleString('en-US')} records` : ''}</span><span class="ds-dep-sp"></span>${!many && !p.ephemeral && typeof window._depPiiSuggest === 'function' ? '<button class="ds-btn ds-btn-xs" id="dsVePiiSug" title="Suggest a PII treatment per field from the values of this record — you tick what applies; the rules apply to every record of the deployment">🎭 Suggest PII for this record</button>' : ''}<label class="ds-ve-onlyedited"><input type="checkbox" id="dsVeOnly" ${nEdited ? '' : 'disabled'}> only my changed values (${nEdited})</label></div>
+    <div class="ds-ve-tools"><input type="search" id="dsVeFilter" class="ds-input ds-input-sm" placeholder="🔍 find a field…" aria-label="Find a field"><span class="ds-dep-muted">${fields.length.toLocaleString('en-US')} writable field${fields.length === 1 ? '' : 's'}${many ? ` · a value typed here is written for all ${ids.length.toLocaleString('en-US')} records` : ''}</span>${showDiff ? `<span class="ds-ve-diff-sum${nDiff ? '' : ' ds-ve-diff-none'}">${nDiff ? `${nDiff} differ${nDiff === 1 ? 's' : ''} between the orgs` : 'no field differs between the orgs'}</span>${nDiff ? '<label class="ds-ve-diff-only"><input type="checkbox" id="dsVeDiffOnly"> only these</label>' : ''}` : ''}${opts && typeof opts.compare === 'function' ? '<button class="ds-btn ds-btn-xs" id="dsVeCompare" title="The two records side by side, with a tick on each differing field to write only that field">Side-by-side compare</button>' : ''}<span class="ds-dep-sp"></span>${!many && !p.ephemeral && typeof window._depPiiSuggest === 'function' ? '<button class="ds-btn ds-btn-xs" id="dsVePiiSug" title="Suggest a PII treatment per field from the values of this record — you tick what applies; the rules apply to every record of the deployment">🎭 Suggest PII for this record</button>' : ''}<label class="ds-ve-onlyedited"><input type="checkbox" id="dsVeOnly" ${nEdited ? '' : 'disabled'}> only my changed values (${nEdited})</label></div>
     <div class="ds-merge-wrap ds-ve-wrap"><table class="ds-merge-table ds-ve-table"><thead><tr><th>Field</th>${many ? '' : `<th>${esc(srcL)} <span class="ds-dep-muted">source</span></th>`}${many || !tgtId ? '' : `<th>${esc(tgtL)} <span class="ds-dep-muted">target now</span></th>`}<th>written as <span class="ds-dep-muted">${many ? '(empty box = each record keeps its own value)' : '(the source\'s value unless you change it)'}</span></th></tr></thead>
       <tbody>${rtRow()}${ownerRow()}${fields.map(row).join('') || `<tr><td colspan="4" class="ds-dep-muted">No writable field.</td></tr>`}</tbody></table></div>
     ${!many && unreadable.length ? `<div class="ds-dep-muted ds-ve-note">⚠ ${unreadable.length} field${unreadable.length === 1 ? '' : 's'} could not be read for your user — ${esc(unreadable.join(', '))} — so ${unreadable.length === 1 ? 'its box shows' : 'their boxes show'} "not readable", not empty; a value typed there is still written.</div>` : ''}
@@ -377,11 +392,13 @@ async function sftkOpenValueEditor(p, obj, node, srcIds, tgtId, label, mode, onS
   }
   // ── find a field; only the typed ones ──
   const filt = () => {
-    const t = (eid('dsVeFilter')?.value || '').trim().toLowerCase(), only = !!eid('dsVeOnly')?.checked;
-    host.querySelectorAll('tr[data-ve-row]').forEach(tr => { tr.style.display = (t && !tr.dataset.veSearch.includes(t)) || (only && !tr.classList.contains('ds-ve-row-on')) ? 'none' : ''; });
+    const t = (eid('dsVeFilter')?.value || '').trim().toLowerCase(), only = !!eid('dsVeOnly')?.checked, diffOnly = !!eid('dsVeDiffOnly')?.checked;
+    host.querySelectorAll('tr[data-ve-row]').forEach(tr => { tr.style.display = (t && !tr.dataset.veSearch.includes(t)) || (only && !tr.classList.contains('ds-ve-row-on')) || (diffOnly && !tr.classList.contains('ds-ve-row-diff')) ? 'none' : ''; });
   };
   eid('dsVeFilter')?.addEventListener('input', filt);
   eid('dsVeOnly')?.addEventListener('change', filt);
+  eid('dsVeDiffOnly')?.addEventListener('change', filt);
+  eid('dsVeCompare')?.addEventListener('click', () => opts.compare());
   // opened on one field (a row's ✏ in the record compare): find it, and put the cursor in its box
   const focus = opts && opts.focus;
   if (focus) { const fi = eid('dsVeFilter'); if (fi) { fi.value = focus; filt(); } host.querySelector(`input[data-ve-field="${CSS.escape(focus)}"], [data-ve-lkp="${CSS.escape(focus)}"] input`)?.focus(); }

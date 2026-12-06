@@ -6785,6 +6785,13 @@ details[data-fold="plan"] > .ds-dep-rec { border: none; border-top: 1px solid va
 .ds-ve-null { min-width: 26px; }
 .ds-ve-table tbody th { font-weight: 500; white-space: normal; min-width: 150px; max-width: 260px; }
 .ds-ve-row-on > th { border-left: 3px solid var(--brand); }
+/* a field the two orgs hold different values in (the record window of a changed record, 2026-12-06) */
+.ds-ve-row-diff > th, .ds-ve-row-diff > td { background: color-mix(in srgb, var(--warning, #d97706) 9%, transparent); }
+.ds-ve-row-diff:not(.ds-ve-row-on) > th { border-left: 3px solid var(--warning, #d97706); }
+.ds-ve-diff-chip { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 999px; font-size: 10.5px; font-weight: 600; line-height: 16px; color: var(--warning, #d97706); border: 1px solid currentColor; vertical-align: 1px; }
+.ds-ve-diff-sum { padding: 1px 9px; border-radius: 999px; font-weight: 600; color: var(--warning, #d97706); background: color-mix(in srgb, var(--warning, #d97706) 14%, transparent); }
+.ds-ve-diff-sum.ds-ve-diff-none { color: var(--subtext); background: none; font-weight: 400; padding: 0; }
+.ds-ve-diff-only { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
 .ds-ve-src, .ds-ve-tgt { max-width: 220px; word-break: break-word; font-size: 12px; }
 .ds-ve-cell { min-width: 260px; }
 .ds-ve-edit { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
