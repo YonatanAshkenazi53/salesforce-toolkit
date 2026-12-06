@@ -13,8 +13,9 @@ lives in `CHANGELOG_HISTORY.md` (repo only, never shipped — the packer only sh
 `CHANGELOG.md` itself; no leading underscore, Chrome refuses to load unpacked
 extensions containing root files that start with `_`).
 
-## 1.1.0 — 2026-12-05
+## 1.1.0 — 2026-12-06
 
+- **Dry run: it does what you ticked** (2026-12-06). A validation rule or flow ticked in the Automation panel is now switched off for the dry run too, and back on when it ends, so the dry run shows the result the real run would give. The dry run still writes no record. Its confirmation names what is switched off and for how long.
 - **Deploy: flows of an installed package can be switched off for a run** (2026-12-05). The Automation panel of a deployment now lists the record-triggered flows of a managed package beside the org's own, marked with the package name, and a ticked one is switched off before the first write and back on at the same version when the run ends. Until now they were only named as flows that stay on. Example: with Animal Shelter Starter installed, the six flows on Animal and the one on Breed can be ticked together with the package's validation rules.
 - **Org health: what a visitor who is not logged in can reach** (2026-12-04). A new check for orgs with Experience Cloud sites. It reads the permissions of each site's guest user, the objects it can read, their Default External Access and the guest switches of Sharing Settings, the settings that the 2026 data thefts from public sites read through. Each finding says where to change it, for example "API Enabled is on for the guest profile: switch it off in its System Permissions". Read only: nothing is changed.
 - **A Deploy page that says what to do next** (2026-12-04). A line at the top of a deployment names the next step of four: merge duplicate names, pick records, dry run, deploy. Its button takes you there. After a dry run that refuses records, the Deploy button says how many will be left out, for example "Deploy 32 selected into the target — 2 will be left out". The options of a run (engine, batch size, duplicate rules, delete mode, restore point) are one line that opens when you want to change them.

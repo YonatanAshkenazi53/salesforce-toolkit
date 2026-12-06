@@ -40,7 +40,7 @@ describe('a dry run says which refusals the ⏸ pauses would remove', () => {
   const { sftkProbePauseNote: N } = extractFunctions('studio-reconcile.js', ['sftkProbePauseNote']);
   const rule = { what: 'a validation rule', by: 'SFTK_Pkg_Red_Needs_Tag' };
   it('the rule is ticked → a real run would not be refused', () => {
-    expect(N(rule, 'dlrs__LookupChild__c', { rules: [{ name: 'SFTK_Pkg_Red_Needs_Tag', object: 'dlrs__LookupChild__c' }], flows: [], rulesOn: true })).toMatch(/would NOT be refused by it\. A dry run switches nothing off/);
+    expect(N(rule, 'dlrs__LookupChild__c', { rules: [{ name: 'SFTK_Pkg_Red_Needs_Tag', object: 'dlrs__LookupChild__c' }], flows: [], rulesOn: true })).toContain('SFTK_Pkg_Red_Needs_Tag is ticked, yet it refused these records: it was not off during this dry run.');   // 2026-12-06: a dry run switches off what is ticked
   });
   it('the option is on but this rule is not paused → refused the same way', () => {
     expect(N(rule, 'X', { rules: [], flows: [], rulesOn: true })).toMatch(/would be refused the same way/);
@@ -52,7 +52,7 @@ describe('a dry run says which refusals the ⏸ pauses would remove', () => {
     expect(N({ what: 'a custom error of a flow or an Apex trigger (no active validation rule here has this message)', by: '' }, 'O', { rules: [], flows: [], flowsOn: true })).toMatch(/^⏸ No record-triggered flow on O is ticked/);
   });
   it('a flow error with flows paused on the object → may not happen, said as that', () => {
-    expect(N({ what: 'a custom error of a flow or an Apex trigger (no active validation rule here has this message)', by: '' }, 'O', { rules: [], flows: [{ label: 'F1', object: 'O' }], flowsOn: true })).toMatch(/If this error comes from it, the real run would not meet it/);
+    expect(N({ what: 'a custom error of a flow or an Apex trigger (no active validation rule here has this message)', by: '' }, 'O', { rules: [], flows: [{ label: 'F1', object: 'O' }], flowsOn: true })).toContain('The 1 record-triggered flow you ticked on O (F1) was off during this dry run, so this error comes from something else');
   });
   it('nothing to say for other causes, or outside a dry run', () => {
     expect(N({ what: 'a required field', by: '' }, 'O', { rules: [], flows: [] })).toBe('');

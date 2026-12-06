@@ -87,9 +87,12 @@ describe('the live card of a dry run', () => {
 
 describe('the pages', () => {
   const DEPLOY = read('studio-deploy.js'), REC = read('studio-reconcile.js'), HIST = read('studio-history.js'), ENG = read('background.js');
-  it('the Deploy page offers 🧪 Dry run next to ▶ Deploy, enabled with it, and runs runReconcile in probe mode without the pause wrappers', () => {
+  it('the Deploy page offers 🧪 Dry run next to ▶ Deploy, enabled with it, and runs in probe mode through the same pause wrappers as the real run', () => {
     expect(DEPLOY).toMatch(/id="dsRecProbeBtn" disabled title="A real write that Salesforce rolls back/);
-    expect(DEPLOY).toContain(`eid('dsRecProbeBtn')?.addEventListener('click', () => runReconcile(p, objType,`);
+    // 2026-12-06: the dry run goes through the pause wrappers (_depRun), so what is ticked is off for it too
+    expect(DEPLOY).toContain(`eid('dsRecProbeBtn')?.addEventListener('click', () => _depRun(p, objType,`);
+    expect(DEPLOY).toContain('async function _depRun(p, objType, buckets, extra) {');
+    expect(DEPLOY).toContain('{ ...(extra || {}), flowPause: fp, dupePause,');
     // QA 1.1 #44: the options also carry the real run's duplicate-rule choice (_depProbeOpts)
     expect(DEPLOY).toContain("_depProbeOpts(p)));");
     expect(DEPLOY).toContain("return { probe: true, probePaused, dupePause: dupePause || null };");

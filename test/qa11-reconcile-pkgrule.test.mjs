@@ -25,7 +25,8 @@ describe('a packaged rule in a dry run', () => {
     const src = source('FIELD_CUSTOM_VALIDATION_EXCEPTION', 'The answer is not 42!', rows(TOOLING));
     expect(src).toEqual({ what: 'a validation rule', by: 'dlrs__Not_42' });
     const n = note(src, 'dlrs__LookupParent__c', paused);
-    expect(n).toContain('a real ▶ Deploy switches dlrs__Not_42 off first, so these records would NOT be refused by it');
+    // 2026-12-06: the dry run goes through the pause wrappers (_depRun), so what is ticked is off for it too: a ticked rule that still refuses was not off
+    expect(n).toContain('dlrs__Not_42 is ticked, yet it refused these records: it was not off during this dry run.');
     expect(n).not.toContain('refused the same way');
   });
   it('a rule that is not ticked is still said to refuse the real run — without blaming the package', () => {

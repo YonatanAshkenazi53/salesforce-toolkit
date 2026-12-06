@@ -281,7 +281,7 @@ function _depPauseTickByName(kind, obj, name, quiet) {
   _depOptsLinePaint();
   const host = eid('dsDepPausePanel');
   if (host) { const d = host.querySelector('details'); if (d) d.open = true; try { host.scrollIntoView({ block: 'center', behavior: 'auto' }); } catch (_) { /* no view */ } }
-  showToast(name + ' is ticked: it is switched off before the first write of the run and back on when the run ends. A dry run switches nothing off, so a dry run still reports this refusal. The run itself will not meet it.', 'success', 9000);
+  showToast(name + ' is ticked: it is switched off before the first write of the run and back on when the run ends. A 🧪 dry run does the same, so press 🧪 Dry run again to see the result without it.', 'success', 9000);
   return true;
 }
 // the card now says what was chosen: its note that the item is not ticked is no longer true
@@ -305,7 +305,7 @@ if (typeof document !== 'undefined' && document.addEventListener) document.addEv
       if (host) { const d = host.querySelector('details'); if (d) d.open = true; try { host.scrollIntoView({ block: 'center', behavior: 'auto' }); } catch (_) { /* no view */ } }
     }
     if (!missed.length) { all.disabled = true; all.textContent = 'All ' + done + ' will be off for the run'; }
-    showToast((done ? done + (done === 1 ? ' item is' : ' items are') + ' ticked: each is switched off before the first write of the run and back on when the run ends. A dry run switches nothing off, so a dry run still reports these refusals. The run itself will not meet them.' : '')
+    showToast((done ? done + (done === 1 ? ' item is' : ' items are') + ' ticked: each is switched off before the first write of the run and back on when the run ends. A 🧪 dry run does the same, so press 🧪 Dry run again to see the result without them.' : '')
       + (missed.length ? (done ? ' ' : '') + 'Not in the Automation list of this run: ' + missed.join(', ') + '. Press Rescan to read the list again, or change the value in the record instead: its name on the card opens it in the source org.' : ''), missed.length ? 'warning' : 'success', 10000);
     return;
   }
@@ -1094,10 +1094,11 @@ async function renderDeploy() {
   _depDupBoardWire(p, dupBoard);
   eid('dsRecRunBtn')?.addEventListener('click', () => _depRun(p, objType,
     { missing: scan.missingInTarget || [], drift: scan.changed || [], extras: scan.onlyInTarget || [] }));
-  // 🧪 the same run in probe mode — straight to runReconcile: a dry run never pauses flows or rules. What the ⏸
-  // panel WOULD pause goes along by name, so the dry run can say which of its refusals a real run would not meet
-  // (owner 2026-11-13: ticked "pause validation rules", and the dry run still said the rule "blocked records creation").
-  eid('dsRecProbeBtn')?.addEventListener('click', () => runReconcile(p, objType,
+  // 🧪 the same run in probe mode, through the same pause wrappers as the real run: the ticked rules and flows are
+  // switched off for the dry run and back on when it ends (owner 2026-12-06: "it needs to reflect what i selected. if
+  // i selected to ignore a validation rule dry run should also do it"; first raised 2026-11-13). What is paused goes
+  // along by name too, for the notes under the refusals.
+  eid('dsRecProbeBtn')?.addEventListener('click', () => _depRun(p, objType,
     { missing: scan.missingInTarget || [], drift: scan.changed || [], extras: scan.onlyInTarget || [] }, _depProbeOpts(p)));
   _depFlowPauseWire(p);
   _depRulePauseWire(p);
@@ -2896,7 +2897,7 @@ function _depProbePaused(p) {
 }
 // What the 🧪 dry run is started with. It carries the SAME duplicate-rule choice as the real run (QA 1.1 #44): a
 // dry run that bypassed duplicate rules on every object passed records the real run then refused on an object left
-// "Respected" in the ⏸ panel. Nothing is switched by a dry run; this only says which objects' writes take the header.
+// "Respected" in the ⏸ panel. Since 2026-12-06 the dry run goes through _depRun, so the ticked rules and flows are off for it too.
 function _depProbeOpts(p) {
   const written = sftkDeployWrittenObjects(sftkDeployObjects(p.tree), _recSel, _recChildSel);
   return sftkDepProbeOpts(_depProbePaused(p), _depDupePauseOpts(p, written));
@@ -3089,7 +3090,7 @@ function _depPausePaint(p) {
   host.innerHTML = `
     <details class="ds-dep-pause ds-dep-fold" data-fold="pause"${_depFoldOpen('pause')}>
       <summary class="ds-dep-pause-hd"><span class="ds-dep-pause-title">⏸ Automation in ${esc(tgt)} on the objects of this deployment</span><span class="ds-dep-pause-sub">Tick what should be switched off while this run writes. Everything unticked stays on.</span><span class="ds-dep-foldsum" id="dsDepPauseSum">${esc(sftkPauseFoldSummary(rows, { reading, errors: kinds.filter(k => k.st.error).length, bypass }))}</span></summary>
-      <details class="ds-dep-pause-why"><summary>A ticked flow or validation rule is switched off before the first write and back on when the run ends. <span class="ds-dep-pause-morelink">more</span></summary><div class="ds-dep-pause-whybody">They are switched back on when the run ends — also when it fails or is cancelled. A ⏰ scheduled flow that starts on one of these objects is listed too, unticked: it runs on its clock, not on a write. Duplicate rules are never switched off: with “Bypass” chosen, the writes on a ticked object carry the duplicate-rule header — a rule set to Alert lets the records through, a rule set to Block still blocks. Apex triggers are not listed and cannot be switched off from here. A 🧪 dry run switches nothing off; it says under each refusal what your ticks would change.</div></details>
+      <details class="ds-dep-pause-why"><summary>A ticked flow or validation rule is switched off before the first write and back on when the run ends. <span class="ds-dep-pause-morelink">more</span></summary><div class="ds-dep-pause-whybody">They are switched back on when the run ends — also when it fails or is cancelled. A ⏰ scheduled flow that starts on one of these objects is listed too, unticked: it runs on its clock, not on a write. Duplicate rules are never switched off: with “Bypass” chosen, the writes on a ticked object carry the duplicate-rule header — a rule set to Alert lets the records through, a rule set to Block still blocks. Apex triggers are not listed and cannot be switched off from here. A 🧪 dry run does the same as the run: what is ticked is off while it checks, and back on when it ends.</div></details>
       ${lines.map(x => `<div class="ds-dep-pause-line">${x}</div>`).join('')}
       ${tabs}
       ${withItems.filter(r => r.object === _depPauseTab).map(card).join('')}
@@ -3352,7 +3353,7 @@ async function _depReconcile(p, objType, buckets, opts) {
 // ▶ Deploy: as always — or, with ⏸ ticked and flows found, the run pauses them
 // after its confirmation and they are switched back on when it returns, in a
 // finally (a failed or stopped run switches them back too).
-async function _depRun(p, objType, buckets) {
+async function _depRun(p, objType, buckets, extra) {
   const fpAll = _depFlowPause.on && _depFlowPause.list && _depFlowPause.list.flows.length ? _depFlowPause.list : null;
   // only the flows on the objects this run writes (2026-10-03) — a flow on an object with nothing selected stays on
   const writtenF = sftkDeployWrittenObjects(sftkDeployObjects(p.tree), _recSel, _recChildSel);
@@ -3361,7 +3362,7 @@ async function _depRun(p, objType, buckets) {
   const fpNarrow = fpAll ? { ...fpAll, flows: fpKeep.act, kept: fpKeep.kept.map(f => `${f.label} (${f.object})`) } : null;
   const fp = fpNarrow && fpNarrow.flows.length ? fpNarrow : null;
   const dupePause = _depDupePauseOpts(p, writtenF);
-  if (!fp) return _depReconcile(p, objType, buckets, { dupePause });
+  if (!fp) return _depReconcile(p, objType, buckets, { ...(extra || {}), dupePause });
   let paused = null, tgtSess = null, back = null;
   const resume = async () => {
     if (back || !paused || !paused.ok || !paused.off.length) return back;
@@ -3370,7 +3371,7 @@ async function _depRun(p, objType, buckets) {
     return back;
   };
   try {
-    await _depReconcile(p, objType, buckets, { flowPause: fp, dupePause,
+    await _depReconcile(p, objType, buckets, { ...(extra || {}), flowPause: fp, dupePause,
       beforeWrites: async (sess, log) => {
         tgtSess = sess;
         // Read again NOW which of the ticked flows are still active, and at which version (QA 1.1 #43): the list on

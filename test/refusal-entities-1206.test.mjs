@@ -42,9 +42,9 @@ describe('the note under a refusal by a named flow', () => {
     expect(t).toContain('Animal Action - Create Task for new Actions is not ticked in the');
     expect(t).not.toContain('does not say which flow');
   });
-  it('ticked: the real run would not meet it', () => {
+  it('ticked, and it still refused: it was not off during the dry run (2026-12-06: a dry run switches off what is ticked)', () => {
     const t = N(src, 'Obj__c', { rules: [], flows: [{ label: 'Animal Action - Create Task for new Actions', object: 'Obj__c' }] });
-    expect(t).toContain('You ticked this flow to be paused');
+    expect(t).toContain('Animal Action - Create Task for new Actions is ticked, yet it refused these records: it was not off during this dry run.');
   });
   it('a flow error with no name keeps the general note', () => {
     expect(N({ what: 'a custom error of a flow or an Apex trigger', by: '' }, 'Obj__c', { rules: [], flows: [] })).toContain('Salesforce does not say which flow raised it');

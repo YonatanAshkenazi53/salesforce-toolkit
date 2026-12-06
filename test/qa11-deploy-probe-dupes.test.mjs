@@ -18,7 +18,7 @@ describe('the dry run carries the duplicate-rule choice of the real run', () => 
     expect(opts(null, undefined).dupePause).toBeNull();
   });
   it('the button builds it from the same function the real run uses, over the same written objects', () => {
-    expect(DEP).toContain("eid('dsRecProbeBtn')?.addEventListener('click', () => runReconcile(p, objType,");
+    expect(DEP).toContain("eid('dsRecProbeBtn')?.addEventListener('click', () => _depRun(p, objType,");   // 2026-12-06: the dry run goes through the pause wrappers (_depRun), so what is ticked is off for it too
     expect(DEP).toContain('_depProbeOpts(p)));');
     const i = DEP.indexOf('function _depProbeOpts(p) {');
     const fn = DEP.slice(i, DEP.indexOf('\n}\n', i));

@@ -3026,24 +3026,31 @@ async function runReconcile(profile, objType, buckets, opts) {
     const updLines = [];
     if (ovwIds.length) updLines.push(`${ovwIds.length} ${objType}`);
     for (const a of childActs) if (a.ovwIds.length) updLines.push(`${a.ovwIds.length} ${a.node.objectType || a.node.childSObject}`);
-    const pausesOn = typeof _depAnyPauseTicked === 'function' ? _depAnyPauseTicked() : false;   // something is ticked in the ⏸ panel
+    // A dry run does what the ticks say, like the real run (owner 2026-12-06: "it needs to reflect what i selected. if i
+    // selected to ignore a validation rule dry run should also do it"). It writes no record, but the ticked rules and
+    // flows are REALLY off in the target while it runs, so the dialog names them and asks for a tick of its own.
+    const probePauseHtml = sftkProbePauseHtml(_vp, _fp, orgLabel(profile.targetOrg));
+    const probePauseN = ((_vp && _vp.rules.length) || 0) + ((_fp && _fp.flows.length) || 0);
     _recProbeAll = false;   // each dry run starts from the fast choice
     const bodyHtml = `
       <div class="ds-rec-plan">
-        <div class="ds-rec-plan-hdr">Checked — the real records, with every validation rule, trigger, flow and duplicate rule of ${esc(orgLabel(profile.targetOrg))}:</div>
+        <div class="ds-rec-plan-hdr">Checked — the real records, with every validation rule, trigger, flow and duplicate rule of ${esc(orgLabel(profile.targetOrg))}${probePauseN ? ', except the ones you ticked in the ⏸ Automation panel (named below)' : ''}:</div>
         ${(insLines.length || updLines.length) ? insLines.map(l => `<div class="ds-rec-plan-line">Insert ${esc(l)}</div>`).join('') + updLines.map(l => `<div class="ds-rec-plan-line">Update ${esc(l)}</div>`).join('') : '<div class="ds-rec-plan-line">nothing — no insert or update is selected</div>'}
       </div>
       ${sftkProbeScopeHtml(Math.max(onePass.ins[''].size, ovwIds.length, ...childActs.map(a => Math.max(a.groupA.length + a.groupB.length + a.groupC.length, a.ovwIds.length))))}
       ${probeSkipped.length ? `<div class="ds-rec-plan"><div class="ds-rec-plan-hdr">Not part of a dry run — they stay selected for the real run:</div>${probeSkipped.map(l => `<div class="ds-rec-plan-line">${esc(l)}</div>`).join('')}</div>` : ''}
+      ${probePauseHtml}
       <div class="ds-rec-plan ds-dryrun-how">
         <strong>How it works.</strong> The records go to Salesforce in one transaction together with a record that always fails, so every record is evaluated and the whole transaction is rolled back. Triggers and flows really run, and what they did is rolled back with it — the e-mails and queued jobs they started are cancelled too. One exception: a platform event set to “Publish Immediately” is sent for real during a dry run and cannot be taken back, so whatever listens to it still runs.
-        <br><strong>Limits.</strong> Every selected record is checked, up to 5,000 of each object (up to 100,000 when you choose every selected record): 200 of an object go in one transaction, so a large selection takes several, and a record of one transaction is not seen by the rules of another; updates are checked in a transaction of their own, after the inserts; lookups connected after insert (🔗) and 📎 files are not checked; row locks and limits at full volume can differ. <strong>Duplicates inside the run:</strong> a real run writes in batches, and a duplicate rule compares a record with the batches written before it. The dry run sends the records that passed once more, in calls that stand for those batches (this deployment’s batch size), so a record that duplicates another record of the same run is refused here too. Change the batch size and the answer can change with it.${pausesOn ? '<br><strong>⏸ Pauses are not applied</strong> in a dry run: rules and flows stay on, so a refusal here may not happen in the real run with the pause on.' : ''}
+        <br><strong>Limits.</strong> Every selected record is checked, up to 5,000 of each object (up to 100,000 when you choose every selected record): 200 of an object go in one transaction, so a large selection takes several, and a record of one transaction is not seen by the rules of another; updates are checked in a transaction of their own, after the inserts; lookups connected after insert (🔗) and 📎 files are not checked; row locks and limits at full volume can differ. <strong>Duplicates inside the run:</strong> a real run writes in batches, and a duplicate rule compares a record with the batches written before it. The dry run sends the records that passed once more, in calls that stand for those batches (this deployment’s batch size), so a record that duplicates another record of the same run is refused here too. Change the batch size and the answer can change with it.
       </div>`;
     const tgtGate = (tgtGuarded && probeInserts) ? await sftkOrgWriteGate(profile.targetOrg, _orgs) : null;
     const ok = await sftkConfirmDestructive({
       title: 'Dry run — a real write that Salesforce rolls back',   // the icon is the dialog's own (owner 2026-11-11: "we dont need two icons here")
       icon: '🧪',
-      revOverride: { html: '🧪 <strong>Nothing is written.</strong> Salesforce evaluates every record and rolls the transaction back; the run then re-reads the org to confirm.', needsCheckbox: false },
+      revOverride: probePauseN
+        ? { html: `🧪 <strong>No record is written.</strong> Salesforce evaluates every record and rolls the transaction back; the run then re-reads the org to confirm. ⏸ <strong>${probePauseN} ticked rule(s) and flow(s) are really switched off</strong> in ${esc(orgLabel(profile.targetOrg))} while it runs, and back on when it ends.`, needsCheckbox: true, ack: 'I understand the ticked rules and flows are off in the target while the dry run runs' }
+        : { html: '🧪 <strong>Nothing is written.</strong> Salesforce evaluates every record and rolls the transaction back; the run then re-reads the org to confirm.', needsCheckbox: false },
       revWord: 'Rolled back — nothing kept',
       confirmLabel: '🧪 Dry run',   // user 2026-11-07: "this button shuold say only dry run"
       extraHtml: bodyHtml,
@@ -6090,26 +6097,37 @@ function sftkRecOwnerThenTyped(p, o, applyTyped) {
   if (how && p.OwnerId === mapped) out[how] = 1;   // a picked owner replaced it: no "fallback" / "kept" warning for this record
   return out;
 }
+// PURE. The dry run's dialog: what it really switches off for its length. vp: { rules: [{ name, object }] } · fp: { flows: [{ label, object }] }
+function sftkProbePauseHtml(vp, fp, org) {
+  const e = typeof esc === 'function' ? esc : (x => String(x));
+  const rules = (vp && vp.rules) || [], flows = (fp && fp.flows) || [];
+  if (!rules.length && !flows.length) return '';
+  const names = (list, f) => list.slice(0, 12).map(f).join(', ') + (list.length > 12 ? ` and ${list.length - 12} more` : '');
+  return `<div class="ds-rec-plan ds-dryrun-pause"><div class="ds-rec-plan-hdr">⏸ Really switched off in ${e(org)} while this dry run runs — your ticks in the Automation panel:</div>`
+    + (rules.length ? `<div class="ds-rec-plan-line">${rules.length} validation rule${rules.length === 1 ? '' : 's'}: ${names(rules, r => `${e(r.name)} (${e(r.object)})`)}</div>` : '')
+    + (flows.length ? `<div class="ds-rec-plan-line">${flows.length} record-triggered flow${flows.length === 1 ? '' : 's'}: ${names(flows, f => `${e(f.label || f.apiName)} (${e(f.object)})`)}</div>` : '')
+    + `<div class="ds-rec-plan-line">Each is switched back on when the dry run ends, also when it fails or is stopped, and the org is read again to confirm. While they are off, a record that anyone saves in ${e(org)} is not checked by these rules and not processed by these flows. To check with everything on, untick them first.</div></div>`;
+}
 // In a dry run: does the ⏸ panel pause what refused these records? PURE. → a sentence, or ''.
 //   paused: { rules: [{ name, object }], flows: [{ label, object }], rulesOn, flowsOn }
 function sftkProbePauseNote(src, obj, paused) {
   if (!src || !paused) return '';
   if (src.what === 'a validation rule' && src.by) {
-    if ((paused.rules || []).some(r => r.name === src.by && (!r.object || r.object === obj))) return `⏸ You ticked this rule to be paused: a real ▶ Deploy switches ${src.by} off first, so these records would NOT be refused by it. A dry run switches nothing off — that is why it still shows here.`;
+    if ((paused.rules || []).some(r => r.name === src.by && (!r.object || r.object === obj))) return `⏸ ${src.by} is ticked, yet it refused these records: it was not off during this dry run. The log above says why. Press 🧪 Dry run again.`;
     // the sentence speaks of the rule's own tick, never of the “pause validation rules” box: that box only mirrors the
     // ticks, and it read "is on" while it stood unticked (owner 2026-11-28, a screenshot: "its not on")
-    return `⏸ ${src.by} is not ticked in the ⏸ Automation panel — a real ▶ Deploy would be refused the same way. Tick it there to have the run switch it off while it writes.`;
+    return `⏸ ${src.by} is not ticked in the ⏸ Automation panel — a real ▶ Deploy would be refused the same way. Tick it there to have the run, and the next dry run, switch it off while it works.`;
   }
   if (/flow/.test(src.what)) {
     const mine = (paused.flows || []).filter(f => !f.object || f.object === obj);
     // Salesforce named the flow that failed: the note speaks of that flow, like the note of a rule (2026-12-06, on a
     // managed flow named in the heading above a note that said "Salesforce does not say which flow raised it")
     if (src.by) {
-      if (mine.some(f => f.label === src.by || f.apiName === src.by)) return `⏸ You ticked this flow to be paused: a real ▶ Deploy switches ${src.by} off first, so these records would NOT be refused by it. A dry run switches nothing off — that is why it still shows here.`;
-      return `⏸ ${src.by} is not ticked in the ⏸ Automation panel — a real ▶ Deploy would be refused the same way. Tick it there to have the run switch it off while it writes. Records written while it is off are never processed by it.`;
+      if (mine.some(f => f.label === src.by || f.apiName === src.by)) return `⏸ ${src.by} is ticked, yet it refused these records: it was not off during this dry run. The log above says why. Press 🧪 Dry run again.`;
+      return `⏸ ${src.by} is not ticked in the ⏸ Automation panel — a real ▶ Deploy would be refused the same way. Tick it there to have the run, and the next dry run, switch it off while it works. Records written while it is off are never processed by it.`;
     }
-    if (mine.length) return `⏸ A real ▶ Deploy pauses ${mine.length} record-triggered flow${mine.length === 1 ? '' : 's'} on ${obj} (${mine.slice(0, 4).map(f => f.label).join(', ')}${mine.length > 4 ? '…' : ''}). If this error comes from ${mine.length === 1 ? 'it' : 'one of them'}, the real run would not meet it — Salesforce does not say which flow raised it. A dry run switches nothing off.`;
-    return `⏸ No record-triggered flow on ${obj} is ticked in the ⏸ Automation panel. If a flow raises this, tick it there and a real ▶ Deploy switches it off while it writes — Salesforce does not say which flow raised it.`;
+    if (mine.length) return `⏸ The ${mine.length} record-triggered flow${mine.length === 1 ? '' : 's'} you ticked on ${obj} (${mine.slice(0, 4).map(f => f.label).join(', ')}${mine.length > 4 ? '…' : ''}) ${mine.length === 1 ? 'was' : 'were'} off during this dry run, so this error comes from something else: a flow that is not ticked, or an Apex trigger. Salesforce does not say which. Tick the other flows on ${obj} one at a time and press 🧪 Dry run again to find it.`;
+    return `⏸ No record-triggered flow on ${obj} is ticked in the ⏸ Automation panel. If a flow raises this, tick it there and the run, or the next dry run, switches it off while it works — Salesforce does not say which flow raised it.`;
   }
   // a refusal with no way out named (owner 2026-11-29: "if we show an issue we also show a solution")
   if (/duplicate rule/.test(src.what)) return `⏸ Duplicate rules are respected on ${obj} in this run, so a real ▶ Deploy would be refused the same way. If the record really is a copy of one the target holds, leave it out, or fix the matching so the two are seen as one record. To write it anyway, tick the rule in the ⏸ Automation list, or “bypass duplicate rules” under Options: a rule set to Alert then lets it through, a rule set to Block never does. The rule itself is never switched off.`;
@@ -6400,7 +6418,7 @@ async function _recLogRefused(log, summary, probe, tgtSess, op) {
       const src = sftkRefusalSource(g.code, why, rules === null ? undefined : rules);
       const n = g.names.length;
       const head = `${n} ${obj} ${probe ? 'would be refused' : (n === 1 ? 'was refused' : 'were refused')} by ${src.what}${src.by ? `: ${src.by}` : ''}`;
-      // A dry run switches nothing off — so it meets the rules and flows the ⏸ panel would pause. Say which of its
+      // A dry run switches off what is ticked, like the real run (2026-12-06). Say which of its
       // refusals a real run would NOT meet (owner 2026-11-13).
       const note = probe ? sftkProbePauseNote(src, obj, window._sftkProbePaused) : '';
       const recs = `${g.names.slice(0, 12).join(' · ')}${n > 12 ? ` · and ${n - 12} more (⬇ Report lists them all)` : ''}`;

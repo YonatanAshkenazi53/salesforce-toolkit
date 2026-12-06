@@ -114,7 +114,7 @@ describe('the fix on a refusal card', () => {
     expect(RC).toContain('/lightning/r/${esc(obj)}/${esc(g.ids[i])}/view" target="_blank" rel="noopener"');
     expect(RC).toContain('data-refuse-fix="${esc(fix.kind)}" data-refuse-name="${esc(fix.name)}" data-refuse-obj="${esc(obj)}"');
     expect(DP).toContain("_depPauseSkip.delete(sftkPauseKey(kind, x));");
-    expect(DP).toContain('A dry run switches nothing off, so a dry run still reports this refusal.');
+    expect(DP).toContain('A 🧪 dry run does the same, so press 🧪 Dry run again to see the result without it.');   // 2026-12-06: the dry run goes through the pause wrappers (_depRun), so what is ticked is off for it too
   });
 });
 
