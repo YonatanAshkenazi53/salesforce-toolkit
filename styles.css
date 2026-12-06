@@ -4669,6 +4669,13 @@ body.sftk-dark .btn-danger:hover:not(:disabled) { background: #4A1B1F; }
 .sftk-cat-load .sftk-cat-eye  { animation: sftk-cat-blink 3.2s ease-in-out infinite; transform-origin: center; }
 .sftk-cat-sleep               { animation: sftk-cat-bob 3s ease-in-out infinite; }
 /* the loading ragdoll chases its tail: the ring turns, a little faster through the bottom (2026-11-13) */
+/* TWO sizes for the loading cat, everywhere (owner 2026-12-06: "every window i open a size the animation in a different
+   size" - it was 72, 92, 118, 124, 128, 136 and 202 px by place). Large: the wait is all the window, pane or card shows.
+   Small: the cat sits in a row or a header beside other content. A new place takes one of the two, never its own number. */
+:root { --sftk-cat-lg: 128px; --sftk-cat-sm: 80px; }
+.sftk-cat-ringcat { width: var(--sftk-cat-lg); height: var(--sftk-cat-lg); flex: 0 0 auto; }
+.lp-robot-sm .sftk-cat-ringcat, .sftk-prog-sm .sftk-cat-ringcat, .ds-prog-cat .sftk-cat-ringcat, .ds-rec-opening .sftk-cat-ringcat { width: var(--sftk-cat-sm); height: var(--sftk-cat-sm); }
+.fc-sweep-planning .lp-robot-sm .sftk-cat-ringcat { width: var(--sftk-cat-lg); height: var(--sftk-cat-lg); }   /* that card is nothing but the wait */
 .sftk-cat-ringcat .sftk-cat-ring { animation: sftk-cat-chase 1.7s cubic-bezier(.72,0,.28,1) infinite; transform-origin: 32px 32px; }   /* a sprint, then it slows to a near stop before the next lap */
 @keyframes sftk-cat-chase { from { transform: rotate(0deg); } to { transform: rotate(-360deg); } }
 /* the tail stretches out behind him through the sprint and catches up as he slows */
@@ -4686,7 +4693,6 @@ body.sftk-dark .btn-danger:hover:not(:disabled) { background: #4A1B1F; }
 
 /* ── Small / compact variant (tight section rows) ── */
 .lp-robot-sm { padding: 14px 20px; }
-.lp-robot-sm .sftk-cat { width: 72px; height: 72px; }   /* 72, not 30 (owner 2026-11-19: "kitty is too small when loading the page") */
 
 /* Strip inner padding when nested in a container that already provides it */
 .uc-loading > .lp-robot-loading,
@@ -5884,7 +5890,6 @@ body.sftk-dark .btn-danger:hover:not(:disabled) { background: #4A1B1F; }
 /* the object list and the field list while they load: the list is as wide as the page, so the cat is drawn
    large (owner 2026-11-27: "kitty animation when the object list is loading is too small") */
 .fc-dd-loading .lp-robot-loading { padding: 22px 20px 26px; }
-.fc-dd-loading .lp-robot-loading .sftk-cat { width: 128px; height: 128px; }
 .fc-dd-loading .lp-robot-msg { font-size: 13px; }
 
 .fc-dd-main {
@@ -6183,7 +6188,6 @@ body.sftk-dark .fc-badge-del { background: #4a1b1f; color: #ffb4b0; border-color
 /* ── Shared long-load progress (sftk-progress.js): the cat, a bar, the step, the time left ── */
 .sftk-prog { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 32px 20px 24px; color: var(--subtext); width: 100%; box-sizing: border-box; }
 .sftk-prog-sm { padding: 12px 16px 10px; gap: 7px; }
-.sftk-prog-sm .sftk-cat { width: 72px; height: 72px; }
 .sftk-prog-msg { font-size: 12.5px; color: var(--text); font-weight: 600; text-align: center; max-width: 520px; }
 .sftk-prog-sm .sftk-prog-msg { font-size: 12px; font-weight: 500; }
 .sftk-prog-bar { width: 100%; max-width: 460px; height: 6px; border-radius: 3px; background: var(--border); display: flex; gap: 3px; overflow: hidden; position: relative; }
@@ -7664,7 +7668,7 @@ body.sftk-dark .fc-plan-way.on[data-kind="delete"] { background: #4a1b1f; color:
 /* Copy Permissions: one loading cat for the page, large and centred (owner 2026-11-20) */
 /* the list is 190px high: the cat (112px, with room for its lap) and its line fit inside it, nothing is cut */
 .uc-drop-loading-one { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; height: 188px; box-sizing: border-box; padding: 10px 12px; overflow: hidden; font-size: 13px; color: var(--text); }
-.uc-drop-loading-one .sftk-cat { width: 124px; height: 124px; flex: 0 0 auto; }
+.uc-drop-loading-one .sftk-cat { flex: 0 0 auto; }
 .uc-drop-loading-quiet { padding: 16px 12px; text-align: center; }
 
 /* Flows: the kinds of flow on the list, and the dependency tools in a fold of the same page (owner 2026-11-20) */
@@ -7682,7 +7686,6 @@ body.sftk-dark .fc-plan-way.on[data-kind="delete"] { background: #4a1b1f; color:
 .adbg-log-fontlbl { font-size: 11.5px; font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--subtext); margin-right: 4px; white-space: nowrap; }
 
 /* Field Cleaner, "Listing the org's metadata": the cat at a size it can be seen at (owner 2026-11-27) */
-.fc-sweep-planning .lp-robot-sm .sftk-cat { width: 128px; height: 128px; }
 
 /* Flows: whose flows — the org's own or a package's (2026-11-28) */
 .flow-own-tabs { display: flex; gap: 6px; margin: 0 0 8px; border-bottom: 1px solid var(--border); }
