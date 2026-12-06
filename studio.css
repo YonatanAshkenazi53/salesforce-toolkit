@@ -6912,7 +6912,8 @@ a.sftk-feed-where { color: var(--brand, #1b6fd1); }
 .ds-prog-verdict-warn { border-left: 4px solid var(--c-warn-fg, #A85400); }
 .ds-prog-verdict-bad { border-left: 4px solid var(--danger); }
 .ds-prog-verdict-hd { font-weight: 700; font-size: 14px; }
-.ds-prog-verdict-why { margin: 10px 0 6px; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--subtext); }
+.ds-prog-verdict-why { margin: 10px 0 6px; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--subtext); display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.ds-prog-verdict-why .ds-refuse-all { text-transform: none; letter-spacing: 0; }
 .ds-prog-verdict-more { margin-top: 10px; font-size: 11.5px; color: var(--subtext); }
 /* 2026-11-23: a dry run's result as one table; the step-by-step log folds under it */
 .ds-probe-table { border-collapse: collapse; margin: 12px 0 4px; font-size: 13px; min-width: min(100%, 560px); }

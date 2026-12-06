@@ -120,6 +120,22 @@ describe('the fix on a refusal card', () => {
 
 // The dry run and the run in one layout: a drawer per object, from the dry run's own table.
 describe('sftkProbeDrawers', () => {
+  // 2026-12-06: the records that would be written are listed too, under their own headings
+  it('lists the records that would be written, a created one by its source record', () => {
+    const R2 = extractFunctions('studio-reconcile.js', ['sftkProbeDrawers']);
+    const t = { rows: [{ obj: 'O__c', op: 'Insert', inRun: 3, would: 2, refused: 1, notChecked: 0 }, { obj: 'O__c', op: 'Update', inRun: 1, would: 1, refused: 0, notChecked: 0 }] };
+    const d2 = R2.sftkProbeDrawers({ O__c: { failed: [{ id: 's3', label: 'C', side: 'src' }], created: [{ id: 't1', label: 'A', side: 'tgt', srcId: 's1' }, { id: 't2', label: 'B', side: 'tgt', srcId: '' }], updated: [{ id: 't9', label: 'U', side: 'tgt', srcId: 's9' }], written: [{ id: 's5', label: 'W', side: 'src', srcId: 's5' }], more: { created: 4, updated: 0, written: 0, failed: 0 } } }, t);
+    expect(d2[0].groups.map(g => g.title)).toEqual(['Would be refused', 'Would be created', 'Would be written', 'Would be updated']);
+    expect(d2[0].groups[2].recs[0]).toEqual({ id: 's5', label: 'W', side: 'src', srcId: 's5', probe: true });
+    expect(d2[0].groups[0].recs[0].side).toBe('src');
+    expect(d2[0].groups[1].recs[0]).toEqual({ id: 's1', label: 'A', side: 'src', srcId: 's1', probe: true });
+    expect(d2[0].groups[1].recs[1]).toEqual({ id: 't2', label: 'B', side: 'tgt', srcId: '', probe: true });
+    expect(d2[0].groups[1].more).toBe(4);
+    expect(d2[0].groups[3].recs[0]).toEqual({ id: 't9', label: 'U', side: 'tgt', srcId: 's9' });
+    // the table's number wins over the list's length: 2 of the 5 inserts that would be written are listed
+    const d3 = R2.sftkProbeDrawers({ O__c: { failed: [], created: [], updated: [], written: [{ id: 's1', label: 'A', side: 'src', srcId: 's1' }, { id: 's2', label: 'B', side: 'src', srcId: 's2' }], more: { created: 0, updated: 0, written: 0, failed: 0 } } }, { rows: [{ obj: 'O__c', op: 'Insert', inRun: 5, would: 5, refused: 0, notChecked: 0 }] });
+    expect(d3[0].groups[0].more).toBe(3);
+  });
   const R = extractFunctions('studio-reconcile.js', ['sftkProbeDrawers']);
   const table = { rows: [{ obj: 'Vol_Item__c', op: 'Insert', inRun: 5, would: 4, refused: 1, notChecked: 0 }, { obj: 'Vol_Item__c', op: 'Update', inRun: 3, would: 3, refused: 0, notChecked: 0 }, { obj: 'Contact', op: 'Insert', inRun: 2, would: 0, refused: 0, notChecked: 2 }, { obj: 'Case', op: 'Insert', inRun: 4, would: 4, refused: 0, notChecked: 0 }] };
   const d = R.sftkProbeDrawers({ Vol_Item__c: { failed: [{ id: 'a00000000000001', label: 'Vol Item 5', side: 'src' }] } }, table);
@@ -128,7 +144,7 @@ describe('sftkProbeDrawers', () => {
     expect(d[0].state).toBe('7 would be written, 1 refused');
     expect(d[0].nums).toBe('Insert 5: 4 would be written, 1 refused · Update 3: 3 would be written');
     expect(d[0].failPct).toBe(13);
-    expect(d[0].groups).toEqual([{ kind: 'failed', title: 'Would be refused', recs: [{ id: 'a00000000000001', label: 'Vol Item 5', side: 'src' }], more: 0 }]);
+    expect(d[0].groups).toEqual([{ kind: 'failed', title: 'Would be refused', probe: true, recs: [{ id: 'a00000000000001', label: 'Vol Item 5', side: 'src' }], more: 0 }]);
   });
   it('records left out with their parent, and an object with nothing refused', () => {
     expect(d[1].state).toBe('0 would be written, 2 not checked');

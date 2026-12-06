@@ -268,12 +268,14 @@ function _depOptsLinePaint() {
   el.textContent = sftkDeployOptsLine({ apiMode: v('dsDepApiMode') || 'auto', bulkThreshold: Number((_reconcileProfile || {}).bulkThreshold) || 2000, batch: v('dsDepBatch'), threads: v('dsDepThreads'), dup: v('dsDepDupRules'), del: v('dsDepDeleteMode'), restore: c('dsDepUndoCapture'), flows: c('dsDepFlowPause'), rules: c('dsDepRulePause') });
 }
 // A refusal card's "Switch … off for the run": ticks the rule or flow in the Automation list (2026-12-04).
-function _depPauseTickByName(kind, obj, name) {
+function _depPauseTickByName(kind, obj, name, quiet) {
   const st = kind === 'rule' ? _depRulePause : _depFlowPause;
   const items = (st && st.list && (kind === 'rule' ? st.list.rules : st.list.flows)) || [];
   const x = items.find(i => i.object === obj && (kind === 'rule' ? i.name === name : (i.label === name || i.apiName === name)));
+  if (!x && quiet) return false;
   if (!x) { showToast(name + ' is not in the Automation list of this run: it is not on this object, or the list was not read. Press Rescan to read the list again, or change the value in the record instead: its name on the card opens it in the source org.', 'warning', 9000); return false; }
   _depPauseSkip.delete(sftkPauseKey(kind, x));
+  if (quiet) return true;
   _depPauseTab = obj;
   _depPausePaint(_reconcileProfile);
   _depOptsLinePaint();
@@ -282,12 +284,36 @@ function _depPauseTickByName(kind, obj, name) {
   showToast(name + ' is ticked: it is switched off before the first write of the run and back on when the run ends. A dry run switches nothing off, so a dry run still reports this refusal. The run itself will not meet it.', 'success', 9000);
   return true;
 }
+// the card now says what was chosen: its note that the item is not ticked is no longer true
+function _depRefuseCardDone(b) {
+  b.disabled = true; b.textContent = b.dataset.refuseName + ' will be off for the run';
+  const card = b.closest('.ds-refuse'); if (card) { const n = card.querySelector('.ds-refuse-note'); if (n) n.remove(); const o = card.querySelector('.ds-refuse-or'); if (o) o.remove(); }
+}
 if (typeof document !== 'undefined' && document.addEventListener) document.addEventListener('click', e => {
+  const all = e.target && e.target.closest && e.target.closest('[data-refuse-fix-all]');
+  if (all) {
+    // every card's own button in one press (owner 2026-12-06: "can we do a switch them all off button?")
+    const box = all.closest('.ds-prog-verdict') || document, missed = [];
+    let done = 0, tab = '';
+    for (const b of box.querySelectorAll('[data-refuse-fix]:not(:disabled)')) {
+      if (_depPauseTickByName(b.dataset.refuseFix, b.dataset.refuseObj, b.dataset.refuseName, true)) { done++; tab = tab || b.dataset.refuseObj; _depRefuseCardDone(b); }
+      else missed.push(b.dataset.refuseName);
+    }
+    if (done) {
+      _depPauseTab = tab; _depPausePaint(_reconcileProfile); _depOptsLinePaint();
+      const host = eid('dsDepPausePanel');
+      if (host) { const d = host.querySelector('details'); if (d) d.open = true; try { host.scrollIntoView({ block: 'center', behavior: 'auto' }); } catch (_) { /* no view */ } }
+    }
+    if (!missed.length) { all.disabled = true; all.textContent = 'All ' + done + ' will be off for the run'; }
+    showToast((done ? done + (done === 1 ? ' item is' : ' items are') + ' ticked: each is switched off before the first write of the run and back on when the run ends. A dry run switches nothing off, so a dry run still reports these refusals. The run itself will not meet them.' : '')
+      + (missed.length ? (done ? ' ' : '') + 'Not in the Automation list of this run: ' + missed.join(', ') + '. Press Rescan to read the list again, or change the value in the record instead: its name on the card opens it in the source org.' : ''), missed.length ? 'warning' : 'success', 10000);
+    return;
+  }
   const b = e.target && e.target.closest && e.target.closest('[data-refuse-fix]');
   if (b && _depPauseTickByName(b.dataset.refuseFix, b.dataset.refuseObj, b.dataset.refuseName)) {
-    // the card now says what was chosen: its note that the item is not ticked is no longer true
-    b.disabled = true; b.textContent = b.dataset.refuseName + ' will be off for the run';
-    const card = b.closest('.ds-refuse'); if (card) { const n = card.querySelector('.ds-refuse-note'); if (n) n.remove(); const o = card.querySelector('.ds-refuse-or'); if (o) o.remove(); }
+    _depRefuseCardDone(b);
+    const box = b.closest('.ds-prog-verdict'), allBtn = box && box.querySelector('[data-refuse-fix-all]');
+    if (allBtn && !box.querySelector('[data-refuse-fix]:not(:disabled)')) { allBtn.disabled = true; allBtn.textContent = 'All will be off for the run'; }
   }
 });
 // PURE. The few words a note above a record list is folded into (owner 2026-12-04, "do all ur suggestions": the

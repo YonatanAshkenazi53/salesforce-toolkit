@@ -3921,7 +3921,8 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
         for (const row of s.rows) {
           const v = vm.get(row.srcId) || { state: 'unreached' };
           agg.probed++;
-          if (v.state === 'ok') agg.wouldWrite++;
+          // the records that would be written are named too, the first 200 an object (owner 2026-12-06: "in the show records, we show only failed")
+          if (v.state === 'ok') { agg.wouldWrite++; const w = summary[o].probeWould = summary[o].probeWould || []; if (w.length < 200) w.push({ id: row.srcId, label: row.label || row.srcId }); }
           else if (v.state === 'refused') {
             agg.refused++;
             const msg = (v.errors || []).map(e => (e.statusCode === 'DUPLICATES_DETECTED' && !/DUPLICATES_DETECTED/.test(e.message || '')) ? `${e.message} [DUPLICATES_DETECTED]` : (e.message || e.statusCode || 'refused')).join('; ');
@@ -3941,6 +3942,8 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
         delete s.transferredSourceIds; delete s.idPairs; delete s.targetRecords;
         if (s.probeFailed && s.probeFailed.length) s.failedSourceIds = s.probeFailed;
         delete s.probeFailed;
+        if (s.probeWould && s.probeWould.length) s.wouldSourceIds = s.probeWould;
+        delete s.probeWould;
         postRunProgress({ phase: 'probeDone', obj: o, ...agg });
         diagnostics.push(`🧪 ${o}: ${agg.probed} record(s) in a transaction Salesforce rolled back — ${agg.wouldWrite} would be written, ${agg.refused} refused${agg.cascade ? `, ${agg.cascade} not checked (their parent would be refused)` : ''}${agg.earlier ? `, ${agg.earlier} not checked (they point at a record an earlier step of this run creates)` : ''}${agg.unreached ? `, ${agg.unreached} not reached` : ''}${agg.sampledOf ? ` · a sample: the first ${agg.probed} of ${agg.sampledOf}` : ''}.`);
       }

@@ -3303,7 +3303,10 @@ async function runReconcile(profile, objType, buckets, opts) {
   // the records of this run for its drawers (a dry run writes none)
   const runRecs = {};
   // a dry run keeps the records it would refuse, for its drawers (2026-12-04); it writes nothing, so nothing else
-  const noteRecs = (o, kind, list, opt) => { if (!PROBE || kind === 'failed') sftkRunRecsAdd(runRecs, o, kind, list, opt); };
+  // and the records it would write (owner 2026-12-06, on a dry run's drawer: "in the show records, we show only failed")
+  const noteRecs = (o, kind, list, opt) => { sftkRunRecsAdd(runRecs, o, kind, list, opt); };
+  // a dry run's inserts were rolled back, so they are known by their SOURCE record
+  const noteWould = (o, s) => { if (PROBE && s) sftkRunRecsAdd(runRecs, o, 'written', s.wouldSourceIds, { side: 'src' }); };
   const runSrcOf = new Map();   // target id -> source id of every insert of this run (the engine's idPairs, read before they are folded away)
   // Failure refs: failed INSERTS link to the SOURCE record (nothing exists in
   // target); failed UPDATES link to the TARGET record (PATCH refused).
@@ -3571,7 +3574,7 @@ async function runReconcile(profile, objType, buckets, opts) {
       // never a spread: 100,000 arguments overflow the stack (live in the engine, 2026-11-30)
       for (const x of (s.targetRecords || [])) rootTargets.push(x);
       for (const x of (s.failedSourceIds || [])) rootFailedInserts.push(x);
-      noteRecs(objType, s.upsertUpdated ? 'written' : 'created', s.targetRecords, { srcOf: s.idPairs }); noteRecs(objType, 'failed', s.failedSourceIds, { side: 'src' });
+      noteRecs(objType, s.upsertUpdated ? 'written' : 'created', s.targetRecords, { srcOf: s.idPairs }); noteRecs(objType, 'failed', s.failedSourceIds, { side: 'src' }); noteWould(objType, s);
       if (PROBE) { const pl = probeNote(objType, s, treePushIds.length); log(pl.icon, `🧪 ${pl.text}`, pl.cls); }
       else { const unc = sftkRunUnconfirmedInfo(s);   // 2026-11-15: a thrown write call is not a green row
         unconfirmedN += unc.n; rootUnconfirmed += unc.n; if (unc.n && s.writeError) rootWriteError = String(s.writeError);
@@ -3590,7 +3593,7 @@ async function runReconcile(profile, objType, buckets, opts) {
         bumpChild(obj, 'connected', cSum.connected || 0);
         bumpChild(obj, 'connectFailed', cSum.connectFailed || 0);
         takePii(obj, cSum, false);
-        noteRecs(obj, 'created', cSum.targetRecords, { srcOf: cSum.idPairs }); noteRecs(obj, 'failed', cSum.failedSourceIds, { side: 'src' });
+        noteRecs(obj, 'created', cSum.targetRecords, { srcOf: cSum.idPairs }); noteRecs(obj, 'failed', cSum.failedSourceIds, { side: 'src' }); noteWould(obj, cSum);
         if (cSum.targetRecords?.length) {
           childCounts[obj].targetRecords = (childCounts[obj].targetRecords || []).concat(cSum.targetRecords);
           if (cSum.viaBulk) childCounts[obj].viaBulk = true;
@@ -3692,7 +3695,7 @@ async function runReconcile(profile, objType, buckets, opts) {
       }
       bumpChild(obj, 'failed',  s2.failed  || 0);
       takePii(obj, s2, false);
-      noteRecs(obj, s2.upsertUpdated ? 'written' : 'created', s2.targetRecords, { srcOf: s2.idPairs }); noteRecs(obj, 'failed', s2.failedSourceIds, { side: 'src' });
+      noteRecs(obj, s2.upsertUpdated ? 'written' : 'created', s2.targetRecords, { srcOf: s2.idPairs }); noteRecs(obj, 'failed', s2.failedSourceIds, { side: 'src' }); noteWould(obj, s2);
       if (s2.targetRecords?.length) {
         childCounts[obj].targetRecords = (childCounts[obj].targetRecords || []).concat(s2.targetRecords);
         if (s2.viaBulk) childCounts[obj].viaBulk = true;
@@ -3714,7 +3717,7 @@ async function runReconcile(profile, objType, buckets, opts) {
         const rs = res.summary?.[rObj] || {};
         bumpChild(rObj, 'created', rs.created || 0);
         bumpChild(rObj, 'failed',  rs.failed  || 0);
-        noteRecs(rObj, 'created', rs.targetRecords, { srcOf: rs.idPairs }); noteRecs(rObj, 'failed', rs.failedSourceIds, { side: 'src' });
+        noteRecs(rObj, 'created', rs.targetRecords, { srcOf: rs.idPairs }); noteRecs(rObj, 'failed', rs.failedSourceIds, { side: 'src' }); noteWould(rObj, rs);
         if (rs.targetRecords?.length) childCounts[rObj].targetRecords = (childCounts[rObj].targetRecords || []).concat(rs.targetRecords);
         if (rs.viaBulk) childCounts[rObj].viaBulk = true;
         if (rs.failedSourceIds?.length) childCounts[rObj].failedSourceIds = (childCounts[rObj].failedSourceIds || []).concat(rs.failedSourceIds);
@@ -3962,7 +3965,7 @@ async function runReconcile(profile, objType, buckets, opts) {
         if (!r.probe || r.broke) {
           u.unchecked += Math.max(0, Math.min(total, sftkProbeUpdMax()) - (r.probe ? r.checked : 0)); probeBroke = true; probeStatuses.push('failed');
         } else probeStatuses.push(r.failed ? 'partial' : 'success');
-        if (r.probe) { u.probed += r.checked; u.wouldWrite += r.ok; u.refused += r.failed; }
+        if (r.probe) { u.probed += r.checked; u.wouldWrite += r.ok; u.refused += r.failed; noteRecs(j.obj, 'updated', r.okRecords); noteRecs(j.obj, 'failed', r.failedRecords); }
         const clean = !!(r.probe && !r.broke && !r.failed);
         const line = `${j.obj} updates: ${r.probe ? `${r.ok} of ${r.checked} would be written${r.failed ? `, ${r.failed} refused` : ''}` : 'not checked'}${total > sftkProbeUpdMax() ? ` — a sample: the first ${sftkProbeUpdMax()} of ${total}` : ''}`;
         log(clean ? '✅' : '⚠', `🧪 ${line}`, clean ? '' : (r.failed ? 'ds-prog-err' : 'ds-prog-warn'));
@@ -4868,7 +4871,7 @@ function sftkProbeScopeHtml(maxSelected) {
 if (typeof document !== 'undefined') document.addEventListener('change', e => { const t = e && e.target; if (t && t.name === 'sftkProbeScope' && t.checked) _recProbeAll = t.value === 'all'; });
 async function _recProbeUpdates(objType, payloads, rowMeta, tgtSess, dupFields, warnings) {
   const all = payloads.slice(0, sftkProbeUpdMax());
-  const out = { probe: true, total: payloads.length, checked: 0, ok: 0, failed: 0, failedRecords: [], errors: [...(warnings || [])], broke: false };
+  const out = { probe: true, total: payloads.length, checked: 0, ok: 0, failed: 0, failedRecords: [], okRecords: [], errors: [...(warnings || [])], broke: false };
   if (!all.length) return out;
   const bypass = !!(dupFields && dupFields.dupBypass && (!Array.isArray(dupFields.dupBypassObjects) || !dupFields.dupBypassObjects.length || dupFields.dupBypassObjects.includes(objType)));
   const labelOf = new Map((rowMeta || []).map(m => [m.id, m.label]));
@@ -4892,7 +4895,7 @@ async function _recProbeUpdates(objType, payloads, rowMeta, tgtSess, dupFields, 
     if (pr.error) { out.broke = true; out.errors.push(`the dry run of the ${objType} updates was not answered: ${pr.error}`); break; }
     out.checked += pr.rows.length;
     for (const r of pr.rows) {
-      if (r.state === 'ok') { out.ok++; continue; }
+      if (r.state === 'ok') { out.ok++; if (out.okRecords.length < 200) out.okRecords.push({ id: r.id, label: labelOf.get(r.id) || r.id }); continue; }
       out.failed++;
       out.failedRecords.push({ id: r.id, label: labelOf.get(r.id) || r.id, error: r.error, code: r.code });
     }
@@ -6209,11 +6212,19 @@ function sftkProbeDrawers(map, table) {
   for (const [obj, a] of by) {
     if (!a.inRun) continue;
     const m = (map && map[obj]) || {}, out_ = a.refused + a.notChecked;
-    const groups = (m.failed && m.failed.length) ? [{ kind: 'failed', title: 'Would be refused', recs: m.failed, more: (m.more && m.more.failed) || 0 }] : [];
+    // every record of the dry run, the refused first. A record the dry run "created" was rolled back, so its row
+    // opens the SOURCE record; an update is of a record the target holds, so its row opens that one.
+    const TITLE = { failed: 'Would be refused', created: 'Would be created', written: 'Would be written', updated: 'Would be updated' };
+    const toSrc = r => (r.side !== 'src' && r.srcId) ? { ...r, id: r.srcId, side: 'src', probe: true } : { ...r, probe: true };
+    // the lists hold the first 200 a kind; the table has the true numbers
+    const ins = ((table && table.rows) || []).filter(r => r && r.obj === obj && r.op !== 'Update').reduce((t, r) => t + (Number(r.would) || 0), 0);
+    const upd = ((table && table.rows) || []).filter(r => r && r.obj === obj && r.op === 'Update').reduce((t, r) => t + (Number(r.would) || 0), 0);
+    const moreOf = k => Math.max((m.more && m.more[k]) || 0, k === 'written' && !(m.created || []).length ? ins - m[k].length : 0, k === 'updated' ? upd - m[k].length : 0);
+    const groups = ['failed', 'created', 'written', 'updated'].filter(k => m[k] && m[k].length).map(k => ({ kind: k, title: TITLE[k], probe: true, recs: k === 'created' || k === 'written' ? m[k].map(toSrc) : m[k], more: moreOf(k) }));
     out.push({ obj, created: 0, updated: 0, written: a.would, failed: out_, failPct: Math.round(out_ * 100 / a.inRun),
       state: out_ ? f(a.would) + ' would be written, ' + [a.refused ? f(a.refused) + ' refused' : '', a.notChecked ? f(a.notChecked) + ' not checked' : ''].filter(Boolean).join(', ') : 'all ' + f(a.would) + ' would be written',
       nums: a.ops.join(' · '),
-      emptyText: out_ ? 'The records are named in the reasons below.' : 'Every record of this object would be written. Nothing was refused.',
+      emptyText: out_ ? 'The records are named in the reasons below.' : 'Every record of this object would be written. Nothing was refused. The records themselves were not listed by this dry run.',
       groups });
   }
   return out;
@@ -6257,7 +6268,7 @@ function _recRunDrawersHtml(drawers, tgtUrl, srcUrl) {
   if (!drawers || !drawers.length) return '';
   const base = side => String((side === 'src' ? srcUrl : tgtUrl) || '').replace(/\/+$/, '');
   const rec = (obj, kind, r) => `<div class="ds-run-rec">
-      <div class="ds-run-rec-line"><a href="${esc(base(r.side))}/lightning/r/${esc(obj)}/${esc(r.id)}/view" target="_blank" rel="noopener" title="Open the record in ${esc(orgLabel(base(r.side)))}">${esc(r.label || r.id)} ↗</a>${r.side === 'src' ? `<span class="ds-run-rec-org">in ${esc(orgLabel(base('src')))}: nothing was created in the target</span>` : ''}<button type="button" class="ds-btn ds-btn-xs ds-run-rec-view" data-run-obj="${esc(obj)}" data-run-src="${esc(r.srcId || '')}" data-run-tgt="${r.side === 'src' ? '' : esc(r.id)}" data-run-label="${esc(r.label || r.id)}" title="${r.side === 'src' ? 'The record window: its fields and the values it is written with. Fix what refused it there, then deploy it again.' : 'The record window: every field, with the value in the source and in the target'}">View</button></div>
+      <div class="ds-run-rec-line"><a href="${esc(base(r.side))}/lightning/r/${esc(obj)}/${esc(r.id)}/view" target="_blank" rel="noopener" title="Open the record in ${esc(orgLabel(base(r.side)))}">${esc(r.label || r.id)} ↗</a>${r.side === 'src' ? `<span class="ds-run-rec-org">in ${esc(orgLabel(base('src')))}: ${r.probe ? 'the dry run wrote nothing, so this opens the source record' : 'nothing was created in the target'}</span>` : ''}<button type="button" class="ds-btn ds-btn-xs ds-run-rec-view" data-run-obj="${esc(obj)}" data-run-src="${esc(r.srcId || '')}" data-run-tgt="${r.side === 'src' ? '' : esc(r.id)}" data-run-label="${esc(r.label || r.id)}" title="${r.side === 'src' ? 'The record window: its fields and the values it is written with. Fix what refused it there, then deploy it again.' : 'The record window: every field, with the value in the source and in the target'}">View</button></div>
       ${r.error ? `<div class="ds-run-rec-err">${esc(r.error)}</div>` : ''}
     </div>`;
   return '<div class="ds-run-drawers">' + drawers.map(d => `<details class="ds-run-drawer${d.failed ? ' ds-run-drawer-bad' : ''}">
@@ -6265,7 +6276,7 @@ function _recRunDrawersHtml(drawers, tgtUrl, srcUrl) {
         <span class="ds-prog-bar"><span class="ds-prog-bar-fill" style="width:100%"></span><span class="ds-prog-bar-fail" style="width:${d.failPct}%"></span></span>
         <span class="ds-run-drawer-nums">${esc(d.nums)}</span></summary>
       <div class="ds-run-drawer-body">${d.groups.length
-        ? d.groups.map(g => `<div class="ds-run-grp ds-run-grp-${g.kind}"><div class="ds-run-grp-hd">${esc(g.title)} (${(g.recs.length + g.more).toLocaleString('en-US')})${g.more ? ` — the first ${g.recs.length} are listed; History has the run, and the target org has every record` : ''}</div>${g.recs.map(r => rec(d.obj, g.kind, r)).join('')}</div>`).join('')
+        ? d.groups.map(g => `<div class="ds-run-grp ds-run-grp-${g.kind}"><div class="ds-run-grp-hd">${esc(g.title)} (${(g.recs.length + g.more).toLocaleString('en-US')})${g.more ? ` — the first ${g.recs.length} are listed${g.probe ? '' : '; History has the run, and the target org has every record'}` : ''}</div>${g.recs.map(r => rec(d.obj, g.kind, r)).join('')}</div>`).join('')
         : `<div class="ds-run-grp-hd">${esc(d.emptyText || 'The records of this object are not listed for this run. Open the run in History, or the object in the target org.')}</div>`}</div>
     </details>`).join('') + '</div>';
 }
@@ -6300,7 +6311,7 @@ function _recRunVerdictTop(prog, status, verdictText, o) {
     + _recProbeTableHtml(o.table)
     + (o.drawersHtml || '')
     + (o.notes || []).map(n => `<div class="ds-prog-verdict-note">${esc(n)}</div>`).join('')
-    + (cards.length ? `<div class="ds-prog-verdict-why">${cards.length === 1 ? 'Why:' : `Why — ${cards.length} reasons:`}</div>` : '');
+    + (cards.length ? `<div class="ds-prog-verdict-why"><span>${cards.length === 1 ? 'Why:' : `Why — ${cards.length} reasons:`}</span>${sftkRefuseAllHtml(cards.filter(c => c.querySelector('[data-refuse-fix]')).length)}</div>` : '');
   for (const c of cards) top.appendChild(c);
   if (!o.fold) { const more = document.createElement('div'); more.className = 'ds-prog-verdict-more'; more.textContent = 'The full log of this run is below.'; top.appendChild(more); }
   if (hdr && hdr.nextSibling) prog.insertBefore(top, hdr.nextSibling); else prog.appendChild(top);
@@ -6355,6 +6366,13 @@ function _recRunVerdictTop(prog, status, verdictText, o) {
 // PURE. What a refusal card can offer besides its words (owner 2026-12-04, "do all ur suggestions": fix it from the
 // card). src = sftkRefusalSource(...). A validation rule or a record-triggered flow that is named can be switched off
 // for the run from the card; everything else is fixed in the record, which the card links to.
+// PURE. One button over the reasons that ticks every rule and flow the cards name (owner 2026-12-06, on seven cards
+// each with its own button: "can we do a switch them all off button?"). n: the cards that carry a button of their own.
+// Nothing for one card: its own button is the same press.
+function sftkRefuseAllHtml(n) {
+  if (!(n >= 2)) return '';
+  return `<button type="button" class="ds-btn ds-btn-xs ds-refuse-all" data-refuse-fix-all title="Ticks every validation rule and flow named on the cards below in the Automation list: each is switched off before the first write of the run and back on when the run ends. A duplicate rule is never switched off, so its card keeps its own advice.">Switch all ${n} off for the run</button>`;
+}
 function sftkRefusalFix(src) {
   const what = String((src && src.what) || ''), by = String((src && src.by) || '');
   if (by && what === 'a validation rule') return { kind: 'rule', name: by, label: 'Switch ' + by + ' off for the run' };
