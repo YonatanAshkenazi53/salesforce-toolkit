@@ -357,7 +357,7 @@ describe('G1. an engine leg refused BUSY is not a run that inserted 0', () => {
   });
   it('runReconcile: all three engine legs go through legCheck, and no leg tests "error && !summary" on its own any more', () => {
     const legs = RUN.split("type: 'SF_EXECUTE_PROFILE_TRANSFER'").slice(1);
-    expect(legs.length).toBe(3);
+    expect(legs.length).toBe(4);   // 2026-12-07: + the leg that brings outside parents along
     for (const leg of legs) expect(leg.slice(0, leg.indexOf('const s')).includes('legCheck(res);')).toBe(true);
     expect(RUN).not.toContain('res.error && !res.summary');
     expect(RUN).toMatch(/if \(a === 'busy'\) \{ busyLine = [^\n]+ throw Object\.assign\(new Error\(busyLine\), \{ sftkBusy: true \}\); \}/);
@@ -423,8 +423,8 @@ describe('G3. a dry run whose engine call failed without a verdict is not "compl
     expect(R.sftkProbeVerdict(none, { incomplete: false }).verdict).toBe('nothing was checked — no insert is selected');
   });
   it('runReconcile marks such a call and hands the ticked count to the verdict', () => {
-    expect((RUN.match(/if \(PROBE && sftkProbeCallBroke\(res\)\) probeBroke = true;/g) || []).length).toBe(2);
-    expect(REC).toContain('sftkProbeVerdict(pt, { incomplete: probeIncomplete, net: netStop, selected: Math.max(ptab.total.inRun, treePushIds.length + groupATotal + childActs.reduce((t, a) => t + a.groupB.length, 0)) })');   // 2026-11-23: never fewer than the result table adds up to
+    expect((RUN.match(/if \(PROBE && sftkProbeCallBroke\(res\)\) probeBroke = true;/g) || []).length).toBe(3);   // + the leg that brings outside parents along (2026-12-07)
+    expect(REC).toContain('sftkProbeVerdict(pt, { incomplete: probeIncomplete, net: netStop, selected: Math.max(ptab.total.inRun, treePushIds.length + groupATotal + childActs.reduce((t, a) => t + a.groupB.length, 0) + bringN) })');   // 2026-11-23: never fewer than the result table adds up to
   });
 });
 

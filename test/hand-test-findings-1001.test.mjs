@@ -54,7 +54,7 @@ describe('2. engine notes stay notes in the run log', () => {
     expect(CSS).toContain('.ds-prog-note { color: var(--subtext); }');
   });
   it('every per-line dump of engine errors goes through it (pull, push, child insert, child update, overwrite, update-source)', () => {
-    expect((RC.match(/_recLogEngineLines\(log, (res|result)\.errors\);/g) || []).length).toBe(6);
+    expect((RC.match(/_recLogEngineLines\(log, (res|result)\.errors\);/g) || []).length).toBe(7);   // + the leg that brings outside parents along (2026-12-07)
     expect(RC).not.toMatch(/\.errors \|\| \[\]\)\.slice\(0, 5\)\.forEach\(e2? => log\('  ❌'/);
   });
   it('behaves: the classifier splits a mixed list', () => {

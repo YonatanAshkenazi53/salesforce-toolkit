@@ -317,9 +317,10 @@ describe('F. Deploy page: a stop holds for the whole run', () => {
       /stepSrc: if \(!PROBE && updSrcIds\.length\) \{\n    if \(!busyLine && halted\([^\n]+\) break stepSrc;/,  // 4b source update
     ];
     for (const g of gates) expect(RUN).toMatch(g);
-    // every engine leg and page-side write of the run sits behind one of them: 9 gates, no more write steps than that
-    expect((RUN.match(/halted\(`/g) || []).length).toBe(9);
-    expect((RUN.match(/type: 'SF_EXECUTE_PROFILE_TRANSFER'/g) || []).length).toBe(3);
+    // every engine leg and page-side write of the run sits behind one of them: 10 gates, no more write steps than that
+    // (2026-12-07: + the leg that brings outside parents along)
+    expect((RUN.match(/halted\(`/g) || []).length).toBe(10);
+    expect((RUN.match(/type: 'SF_EXECUTE_PROFILE_TRANSFER'/g) || []).length).toBe(4);
     // the line is logged and kept as a note (ℹ), and the skipped inserts reach History's `selected`
     expect(RUN).toContain('const nsLine = sftkRecNotStartedLine(stoppedWhy, notStarted, _canContinue);');   // round 2: the line knows whether History offers Continue
     expect(RUN).toContain('allErrors.push(`ℹ ${nsLine}`);');

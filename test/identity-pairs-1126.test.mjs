@@ -95,9 +95,9 @@ describe('every caller takes the pairs out of the answer', () => {
     expect(take(null)).toEqual([]);
   });
   it('the Deploy run (both insert legs learn, the pull only strips), Run Transfer and the Seeder', () => {
-    expect(RC.split('await noteIdentity(res);').length).toBe(3);
+    expect(RC.split('await noteIdentity(res);').length).toBe(4);   // + the leg that brings outside parents along (2026-12-07)
     expect(RC).toContain('await noteIdentity(res, false);');
-    expect(RC.split('sftkIdStampTree(').length).toBe(3);
+    expect(RC.split('sftkIdStampTree(').length).toBe(4);
     expect(RC).not.toContain('s.idPairs?.length');
     expect(TR).toContain('await window.sftkLearnFromSummary?.(_transferProfile, result.summary, _transferSrc.orgUrl, _transferTgt.orgUrl);');
     expect(SD).toContain('sftkTakeIdPairs(result.summary);');

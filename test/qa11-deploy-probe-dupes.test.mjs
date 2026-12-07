@@ -31,6 +31,6 @@ describe('the dry run carries the duplicate-rule choice of the real run', () => 
     expect(REC).toContain('if (_dp && Array.isArray(_dp.objects)) pushProfile.dupBypassObjects = _dp.objects;');
     expect(REC).toContain('if (_dp && Array.isArray(_dp.objects)) bProfile.dupBypassObjects = _dp.objects;');
     // the confirmation that lists the bypass is the real run's branch — after the dry run's own
-    expect(REC.indexOf('if (PROBE) {')).toBeLessThan(REC.indexOf('} else if (delIds.length || pullIds.length || updSrcIds.length || anyChildAct || capWarnLines.length || _fp || _vp || _dp) {'));
+    expect(REC.indexOf('if (PROBE) {')).toBeLessThan(REC.indexOf('} else if (delIds.length || pullIds.length || updSrcIds.length || anyChildAct || capWarnLines.length || _fp || _vp || _dp || bring.steps.length || bring.notes.length) {'));
   });
 });

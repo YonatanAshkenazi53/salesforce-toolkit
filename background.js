@@ -1605,6 +1605,156 @@ function sftkLookupDefaultStrategy(refObj) {
   return SFTK_NO_NAME_OBJECTS.has(String(refObj || '')) ? 'skip' : 'match';
 }
 
+// ── THE PARENTS A RUN BRINGS ALONG ──────────────────────────────────────────
+// Owner 2026-12-07, on a Contact that landed without its Account: "because the contact record is part of the tree,
+// if its account is missing, we should offer him before in the parents sync" — and, between a gate on the parents
+// card and the run inserting them itself: "Bring them along". A tree parent already comes along
+// (sftkRecOnePassPlan); this is the same for a parent OUTSIDE the deployment: before the confirmation the page asks
+// which records the ticked ones point at that the target does not have, by the SAME key the engine resolves the
+// lookup by, and the run inserts those first.
+// PURE. Records of these objects are never created by a run on its own: users, groups, record types and the like
+// are set up in an org, not copied into it.
+function sftkBringableParent(refObj) {
+  const NO = new Set(['User', 'Group', 'Profile', 'UserRole', 'RecordType', 'Organization', 'BusinessHours', 'PermissionSet',
+    'PermissionSetGroup', 'UserLicense', 'Network', 'Site', 'Folder', 'EmailTemplate', 'BrandTemplate', 'Document', 'CollaborationGroup',
+    'CurrencyType', 'Holiday', 'Period', 'FiscalYearSettings', 'Territory2', 'Territory2Model', 'Territory2Type', 'ApexClass', 'Report',
+    'Dashboard', 'ContentWorkspace', 'Calendar', 'Community', 'CallCenter', 'ExternalDataSource', 'NamedCredential', 'ConnectedApplication',
+    'Pricebook2', 'DandBCompany']);
+  return !!refObj && !NO.has(String(refObj));
+}
+// PURE. The steps in the order they are written: an object found deeper (a parent of a parent) goes in first.
+//   found: Map(refObj → { ids: Set, level, neededBy: Map('Obj.Field' → n), by })
+function sftkBringSteps(found) {
+  return [...(found || new Map()).entries()]
+    .filter(([, f]) => f && f.ids && f.ids.size)
+    .sort((a, b) => (b[1].level - a[1].level) || a[0].localeCompare(b[0]))
+    .map(([refObj, f]) => ({ refObj, ids: [...f.ids], level: f.level, by: f.by || 'Name',
+      neededBy: [...f.neededBy.entries()].map(([k, n]) => ({ obj: k.split('.')[0], field: k.split('.').slice(1).join('.'), n })) }));
+}
+// legs: [{ objType, lookupResolutions, recordIds }] — what this run inserts, per object of the deployment.
+// → { steps: [{ refObj, ids, level, by, neededBy: [{ obj, field, n }] }], notes: [string] }. Reads only.
+async function sftkOutsideParentsPlan(profile, legs, treeObjs, srcOrgUrl, srcSid, tgtOrgUrl, tgtSid) {
+  const SFTK_BRING_MAX = 2000;         // records one run brings along in all
+  const SFTK_BRING_CHECK_MAX = 10000;  // records of one object whose outside parents are looked up before the run
+  const SFTK_BRING_DEPTH = 3;          // a parent, its parent, and the parent of that one
+  const inTree = new Set(treeObjs || []);
+  const piiPolicy = (profile && profile.piiPolicy && typeof profile.piiPolicy === 'object') ? profile.piiPolicy : null;
+  const piiPolicyKeys = piiPolicy ? Object.keys(piiPolicy) : [];
+  const piiSalt = piiPolicyKeys.length ? String(profile.piiSalt) : null;
+  const found = new Map(), notes = [], refused = new Set(), descs = new Map();
+  const say = t => { if (!notes.includes(t)) notes.push(t); };
+  const descOf = async (orgUrl, sid, obj) => {
+    const k = `${orgUrl}|${obj}`;
+    if (!descs.has(k)) {
+      let d = null;
+      try { d = await sfRestGet(orgUrl, sid, `services/data/${API_VERSION}/sobjects/${obj}/describe`); } catch (_) { d = null; }
+      descs.set(k, (d && !d.error && Array.isArray(d.fields)) ? d : null);
+    }
+    return descs.get(k);
+  };
+  const q = async (orgUrl, sid, soql) => {
+    try { const r = await sfQueryAll(orgUrl, sid, soql, false); return (r && r.error) ? { error: String(r.error) } : { records: (r && r.records) || [] }; }
+    catch (e) { return { error: (e && e.message) || String(e) }; }
+  };
+  const total = () => { let n = 0; for (const f of found.values()) n += f.ids.size; return n; };
+  let queue = (Array.isArray(legs) ? legs : []).map(l => ({ objType: l && l.objType, lookupResolutions: l && l.lookupResolutions,
+    ids: [...new Set(((l && l.recordIds) || []).filter(v => typeof v === 'string' && /^[a-zA-Z0-9]{15,18}$/.test(v)))] }))
+    .filter(l => l.objType && l.ids.length);
+  for (let level = 0; queue.length && level < SFTK_BRING_DEPTH; level++) {
+    const next = new Map();   // refObj → Set of ids found at this level
+    for (const leg of queue) {
+      if (leg.ids.length > SFTK_BRING_CHECK_MAX) {
+        say(`${leg.objType}: ${leg.ids.length.toLocaleString('en-US')} records are in this run — more than the ${SFTK_BRING_CHECK_MAX.toLocaleString('en-US')} whose parents outside the deployment are looked up before a run, so none is brought along for them. Deploy those parents first from "Start with parents first", or run the records in smaller selections.`);
+        continue;
+      }
+      const d = await descOf(srcOrgUrl, srcSid, leg.objType);
+      if (!d) continue;
+      // the lookups exactly as the engine will resolve them in the call that writes these records
+      const eff = sftkEffectiveLookupResolutions(leg.lookupResolutions, d.fields, level === 0 ? inTree : new Set([leg.objType]));
+      const lks = Object.entries(eff).filter(([f, r]) => r && r.strategy === 'match' && r.matchField && r.matchObject
+        && !inTree.has(r.matchObject) && r.matchObject !== leg.objType && sftkBringableParent(r.matchObject) && !refused.has(r.matchObject)
+        && d.fields.some(x => x && x.name === f && x.createable !== false));
+      if (!lks.length) continue;
+      // which parents the records point at, per lookup
+      const pointed = new Map(lks.map(([f]) => [f, new Map()]));   // field → Map(parent source id → records pointing at it)
+      let readErr = '';
+      for (let i = 0; i < leg.ids.length && !readErr; i += 200) {
+        const r = await q(srcOrgUrl, srcSid, `SELECT Id, ${lks.map(([f]) => f).join(', ')} FROM ${leg.objType} WHERE Id IN (${leg.ids.slice(i, i + 200).map(x => `'${x}'`).join(',')})`);
+        if (r.error) { readErr = r.error; break; }
+        for (const rec of r.records) for (const [f] of lks) { const v = rec[f]; if (v && typeof v === 'string') pointed.get(f).set(v, (pointed.get(f).get(v) || 0) + 1); }
+      }
+      if (readErr) { say(`${leg.objType}: the parents outside the deployment could not be looked up (${readErr}), so none is brought along for it. Press the run again; if it stays, deploy those parents first from "Start with parents first".`); continue; }
+      for (const [f, res] of lks) {
+        const refObj = res.matchObject, parents = [...pointed.get(f).keys()];
+        if (!parents.length || refused.has(refObj)) continue;
+        const mFields = (Array.isArray(res.matchFields) && res.matchFields.filter(Boolean).length > 1) ? res.matchFields.filter(Boolean) : [res.matchField];
+        const mLabel = mFields.join(' + ');
+        const keyOf = r => {
+          if (mFields.length === 1) return r[mFields[0]];
+          const parts = [];
+          for (const mf of mFields) { const v = r[mf]; if (v == null || v === '') return null; parts.push(String(v)); }
+          return parts.join('\u001f');
+        };
+        // the key of each parent in the source
+        let anchors = new Map(), firstVals = new Set(), err = '', noKey = 0;
+        for (let i = 0; i < parents.length && !err; i += 200) {
+          const r = await q(srcOrgUrl, srcSid, `SELECT Id, ${mFields.join(', ')} FROM ${refObj} WHERE Id IN (${parents.slice(i, i + 200).map(x => `'${x}'`).join(',')})`);
+          if (r.error) { err = r.error; break; }
+          for (const rec of r.records) { const k = keyOf(rec); if (k == null || k === '') noKey++; else { anchors.set(rec.Id, k); if (mFields.length > 1) firstVals.add(rec[mFields[0]]); } }
+        }
+        if (err) continue;   // the engine says the same of this lookup in its own note; nothing is brought for it
+        if (noKey) say(`${refObj}: ${noKey} record(s) that ${leg.objType}.${f} points at have no ${mLabel}, so they cannot be told apart in the target and are not brought along — the lookup stays empty for them. Fill ${mLabel} on them in the source, or choose another field for ${refObj} under "matched by" in "Start with parents first".`);
+        if (!anchors.size) continue;
+        // a key the blending policy covers was written disguised: compare it disguised, as the engine does
+        const anchorKey = piiPolicyKeys.find(k => mFields.some(mf => k.toLowerCase() === (refObj + '.' + mf).toLowerCase()));
+        if (anchorKey) {
+          const ad = mFields.length > 1 ? null : await descOf(srcOrgUrl, srcSid, refObj);
+          const fd = ad ? (ad.fields.find(x => x && x.name && x.name.toLowerCase() === String(res.matchField).toLowerCase()) || null) : null;
+          const masked = fd ? await sftkPiiMaskAnchorMap(anchors, piiPolicy[anchorKey], fd, piiSalt) : { map: null };
+          if (!masked.map) { say(`${refObj}: data blending covers ${mLabel}, the field ${leg.objType}.${f} finds its parent by, and the blended value could not be compared here — no ${refObj} is brought along. Deploy ${refObj} first from "Start with parents first".`); continue; }
+          anchors = masked.map;
+        }
+        // which of those keys the target holds
+        const vals = mFields.length > 1 ? [...firstVals].filter(v => v != null && v !== '') : [...new Set(anchors.values())];
+        const tgtKeys = new Set(), dup = new Set();
+        for (let i = 0; i < vals.length && !err; i += 100) {
+          const list = vals.slice(i, i + 100).map(v => `'${String(v).replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`).join(',');
+          const r = await q(tgtOrgUrl, tgtSid, `SELECT Id, ${mFields.join(', ')} FROM ${refObj} WHERE ${mFields[0]} IN (${list})`);
+          if (r.error) { err = r.error; break; }
+          for (const rec of r.records) { const k = keyOf(rec); if (k == null) continue; if (tgtKeys.has(k)) dup.add(k); tgtKeys.add(k); }
+        }
+        if (err) continue;
+        void dup;   // a key the target holds twice is not missing: the engine leaves that lookup empty and says why
+        const missing = [...anchors.entries()].filter(([, k]) => !tgtKeys.has(k)).map(([id]) => id);
+        if (!missing.length) continue;
+        const have = found.get(refObj);
+        const fresh = missing.filter(id => !(have && have.ids.has(id)));
+        if (fresh.length) {
+          const td = await descOf(tgtOrgUrl, tgtSid, refObj);
+          if (!td || td.createable === false) {
+            refused.add(refObj); found.delete(refObj);
+            say(`${refObj}: ${missing.length} record(s) that ${leg.objType}.${f} points at are not in the target, and ${td ? `this user cannot create ${refObj} there` : `${refObj} could not be read there`} — they are not brought along and the lookup stays empty. ${td ? `Ask for the permission to create ${refObj} in the target, or create them there by hand.` : `Check that ${refObj} exists in the target and that this user may read it.`}`);
+            continue;
+          }
+          if (total() + fresh.length > SFTK_BRING_MAX) {
+            refused.add(refObj); found.delete(refObj);
+            say(`${refObj}: ${missing.length.toLocaleString('en-US')} record(s) that ${leg.objType}.${f} points at are not in the target — with them this run would bring along more than ${SFTK_BRING_MAX.toLocaleString('en-US')} records, so no ${refObj} is brought along and the lookup stays empty. Deploy ${refObj} first from "Start with parents first", then run this again.`);
+            continue;
+          }
+        }
+        const slot = have || { ids: new Set(), level: level + 1, neededBy: new Map(), by: mLabel };
+        slot.level = Math.max(slot.level, level + 1);
+        const nk = `${leg.objType}.${f}`;
+        slot.neededBy.set(nk, (slot.neededBy.get(nk) || 0) + missing.reduce((t, id) => t + (pointed.get(f).get(id) || 0), 0));
+        for (const id of fresh) { slot.ids.add(id); if (!next.has(refObj)) next.set(refObj, new Set()); next.get(refObj).add(id); }
+        found.set(refObj, slot);
+      }
+    }
+    queue = [...next.entries()].filter(([o]) => found.has(o)).map(([objType, ids]) => ({ objType, lookupResolutions: null, ids: [...ids] }));
+  }
+  return { steps: sftkBringSteps(found), notes };
+}
+
 // One ledger per multi-step run (a Deploy run = several engine calls): the
 // shared srcId→tgtId map and the lookups still waiting for a record a LATER
 // step may create. Closed by the page when the run ends (SF_RUN_LEDGER_CLOSE)
@@ -2601,8 +2751,10 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
           };
 
           // 1. Collect unique source record IDs for this lookup field
+          // 2026-12-07: a parent an earlier step of THIS run wrote (or, in a dry run, would write) is linked by the
+          // run's own id map below — it is not looked up by its key, counted as unresolved, or a reason to stop
           const srcIds = [...new Set(
-            recs.map(r => r[fieldName]).filter(v => v && typeof v === 'string')
+            recs.map(r => r[fieldName]).filter(v => v && typeof v === 'string' && !idMap[v] && !(probeEarlier && probeEarlier[v]))
           )];
           if (!srcIds.length) continue;
 
@@ -4761,6 +4913,12 @@ async function dispatchMessage(message) {
     }
     case 'SF_RUN_LEDGER_CLOSE':
       return _runLedgerClose(String(message.runId || ''));
+    case 'SF_OUTSIDE_PARENTS_PLAN': {   // reads only: which outside parents a run would bring along (2026-12-07)
+      try {
+        return await sftkOutsideParentsPlan(message.profile, message.legs, message.treeObjs,
+          message.srcOrgUrl, message.srcSid, message.tgtOrgUrl, message.tgtSid);
+      } catch (e) { return { steps: [], notes: [], error: (e && e.message) || String(e) }; }
+    }
     case 'SF_EXECUTE_SEQUENCE': {
       if (!_beginRun('sequence')) return { error: SFTK_RUN_BUSY, busy: true, status: 'failed', steps: [], errors: [SFTK_RUN_BUSY] };
       try {

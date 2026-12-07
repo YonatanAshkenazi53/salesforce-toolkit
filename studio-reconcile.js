@@ -540,6 +540,52 @@ function sftkRecPruneTree(children, basePath, rides, decorate) {
   }).filter(Boolean);
 }
 
+// ── THE PARENTS A RUN BRINGS ALONG (owner 2026-12-07: "Bring them along") ──
+// A ticked record whose parent is in the deployment's tree already pulls that parent into the run
+// (sftkRecOnePassPlan). The same now holds for a parent OUTSIDE the deployment: before the confirmation the engine
+// is asked which records the run's inserts point at that the target does not have (SF_OUTSIDE_PARENTS_PLAN,
+// background.js), the confirmation lists them, and the run writes them first.
+// PURE. What this run inserts, per object of the deployment.
+function sftkBringLegs(tree, objType, onePass, childActs) {
+  const out = [];
+  const rootIds = [...((((onePass || {}).ins || {})['']) || [])];
+  if (objType && rootIds.length) out.push({ objType, lookupResolutions: (tree && tree.lookupResolutions) || null, recordIds: rootIds });
+  for (const a of (childActs || [])) {
+    const obj = a && a.node && (a.node.objectType || a.node.childSObject);
+    const ids = [...new Set([...((a && a.groupA) || []), ...((a && a.groupB) || []), ...((a && a.groupC) || [])])];
+    if (obj && ids.length) out.push({ objType: obj, lookupResolutions: a.node.lookupResolutions || null, recordIds: ids });
+  }
+  return out;
+}
+// PURE. One line per object brought along: how many, which lookups point at them, the key they were looked up by.
+function sftkBringPlanLines(steps) {
+  return (steps || []).filter(s => s && s.refObj && (s.ids || []).length).map(s => {
+    const need = (s.neededBy || []).map(n => `${n.obj}.${n.field}`);
+    const one = s.ids.length === 1;
+    return `Insert ${Number(s.ids.length).toLocaleString('en-US')} ${s.refObj}${need.length ? ` — ${need.join(', ')} point${need.length === 1 ? 's' : ''} at ${one ? 'it' : 'them'}` : ''} (looked up by ${s.by || 'Name'})`;
+  });
+}
+// PURE. A deployment that blends data says so when an object it brings along has no blending rule of its own.
+function sftkBringPiiNotes(steps, piiPolicy) {
+  const keys = (piiPolicy && typeof piiPolicy === 'object') ? Object.keys(piiPolicy).map(k => k.toLowerCase()) : [];
+  if (!keys.length) return [];
+  return (steps || []).filter(s => s && s.refObj && !keys.some(k => k.startsWith(String(s.refObj).toLowerCase() + '.')))
+    .map(s => `${s.refObj}: this deployment blends data, and none of its rules is for ${s.refObj} — the ${Number(s.ids.length).toLocaleString('en-US')} record(s) brought along are written with their real values. To blend them, add ${s.refObj} to the deployment and set its rules there, then run again.`);
+}
+// PURE. The block of the confirmation (escFn escapes HTML). Nothing to say → ''.
+function sftkBringBlockHtml(bring, tgtLabel, escFn) {
+  const steps = (bring && bring.steps) || [], notes = (bring && bring.notes) || [];
+  const e = typeof escFn === 'function' ? escFn : (x => String(x));
+  if (!steps.length && !notes.length) return '';
+  return `<div class="ds-rec-plan ds-rec-bring">`
+    + (steps.length ? `<div class="ds-rec-plan-hdr">Brought along first — parents outside this deployment that ${e(tgtLabel)} does not have</div>`
+      + sftkBringPlanLines(steps).map(l => `<div class="ds-rec-plan-line">${e(l)}</div>`).join('')
+      + `<div class="ds-rec-plan-note">Written before the records that point at them, in this same run, so those records land connected. Only the records this run needs are brought, not the whole object, and ↩ Roll back takes them back with the run.</div>` : '')
+    + notes.map(n => `<div class="ds-rec-plan-note ds-rec-plan-warn">⚠ ${e(n)}</div>`).join('')
+    + `</div>`;
+}
+let _recBringBusy = false;   // the look-up before the confirmation is running: a second press does not start another
+
 async function renderReconcile() {
   // A repaint must never pull the user back here (found by QA 2026-11-11: a deployment was opened, the user moved to
   // Org Compare while it was still reading, and when the read ended the Deploy page replaced Org Compare under them).
@@ -2396,14 +2442,20 @@ function sftkProbeVerdict(pt, o) {
   // were never checked (in the transaction but not reached + never built) — the same sentence wherever the stop
   // fell. pt.unbuilt comes from sftkProbeReach.
   const never = n('unreached') + n('unbuilt'), sel = Number(o.selected) || 0;
+  // 2026-12-07: pt.earlier (a part of pt.cascade) = records set aside because they point at a record an earlier
+  // step of the same run writes — a parent the run brings along, a parent whose own link differs. Their parent is
+  // NOT refused: the dry run rolled it back, so they could not be checked, and a real run writes them after it.
+  // The headline said "their parent would be refused, so a real run leaves them out too" for them.
+  const ear = Math.min(n('earlier'), n('cascade')), casc = n('cascade') - ear;
+  const earTxt = ear ? `${f(ear)} not checked (${ear === 1 ? 'it points' : 'they point'} at a record this run writes first; a dry run rolls that record back, so ${ear === 1 ? 'it' : 'they'} could not be checked — the real run writes ${ear === 1 ? 'it' : 'them'} after it. To have ${ear === 1 ? 'it' : 'them'} checked too, deploy that parent first and run the dry run again)` : '';
   const verdict = (incomplete && n('unbuilt') > 0 && sel > 0)
-    ? `${f(n('would'))} of ${f(sel)} selected record(s) would be written — ${[n('refused') ? `${f(n('refused'))} refused` : '', n('cascade') ? `${f(n('cascade'))} not checked (their parent would be refused)` : '', `${f(never)} never checked`].filter(Boolean).join(', ')}`
+    ? `${f(n('would'))} of ${f(sel)} selected record(s) would be written — ${[n('refused') ? `${f(n('refused'))} refused` : '', casc ? `${f(casc)} not checked (their parent would be refused)` : '', earTxt, `${f(never)} never checked`].filter(Boolean).join(', ')}`
     : !n('probed')
     ? ((incomplete || Number(o.selected) > 0) ? 'no record was checked' : 'nothing was checked — no insert is selected')
     : (n('refused') || n('cascade') || n('unreached'))
       // 2026-12-03 (owner, live npc -> npc2: "dry run said one record will fail" and the real run left two out): a
       // child of a refused parent is not written by a real run either, so the headline counts it with the refused.
-      ? `${f(n('would'))} of ${f(n('probed'))} would be written — ${n('cascade') ? `${f(n('refused') + n('cascade'))} would not: ` : ''}${[n('refused') ? `${f(n('refused'))} refused` : '', n('cascade') ? `${f(n('cascade'))} not checked (their parent would be refused, so a real run leaves them out too)` : '', n('unreached') ? `${f(n('unreached'))} not reached` : ''].filter(Boolean).join(', ')}`
+      ? `${f(n('would'))} of ${f(n('probed'))} would be written — ${casc ? `${f(n('refused') + casc)} would not: ` : ''}${[n('refused') ? `${f(n('refused'))} refused` : '', casc ? `${f(casc)} not checked (their parent would be refused, so a real run leaves them out too)` : '', earTxt, n('unreached') ? `${f(n('unreached'))} not reached` : ''].filter(Boolean).join(', ')}`
       : incomplete ? `${f(n('would'))} of the ${f(n('probed'))} record(s) checked would be written — the rest was not checked`
       : `every one of the ${f(n('probed'))} record(s) would be written`;
   const why = o.net ? ' The connection to Salesforce dropped — check your network, then run the dry run again.'
@@ -2760,19 +2812,6 @@ async function runReconcile(profile, objType, buckets, opts) {
   // nothing" over 94,766 records that were in the target (live, 100,000 records, 2026-11-30)
   let rootUnconfirmed = 0, rootWriteError = '';
   const probeStatuses = [];   // one engine verdict per call
-  // ⛔ RUN GATE (user 2026-08-10: "the recommendation to sync parents first
-  // is not strong enough") — the advisor's probe already knows when the
-  // selected inserts are DOOMED (empty parent object behind a required
-  // field) or will land with EMPTY lookups. A banner is advice; this is a
-  // stop. Keyed to the current scan so a stale probe never gates.
-  const _gap = (_recParentGapState && _recParentGapState.key === `${profile.id}|${profile.lastScan?.runAt}`)
-    ? _recParentGapState : null;
-  const _pushN = _recSel.push.size;
-  if (_pushN && _gap?.doomed?.length) {
-    if (!confirm(`⛔ STOP — all ${_pushN} selected insert(s) are GUARANTEED to fail.\n\n${_gap.doomed.join(' and ')} has NO records in ${orgLabel(profile.targetOrg)} and the lookup pointing there is REQUIRED.\n\nUse the numbered plan at the top: deploy the parent object first (one click), then run this.\n\nRun anyway? (every insert will fail)`)) return;
-  } else if (_pushN && _gap?.empties?.length) {
-    if (!confirm(`⚠ ${_gap.empties.join(' and ')} has NO records in ${orgLabel(profile.targetOrg)} — the lookups pointing there will land EMPTY on all ${_pushN} inserted record(s).\n\nDeploy the parents first (numbered plan up top) to get connected records.\n\nContinue anyway?`)) return;
-  }
   const pushIds   = [..._recSel.push];
   const ovwIds    = [..._recSel.overwrite];
   const updSrcIds = [..._recSel.updSrc];
@@ -2877,6 +2916,49 @@ async function runReconcile(profile, objType, buckets, opts) {
   const anyChildAct = childActs.some(a => a.groupA.length || a.groupB.length || a.groupC.length || a.sel.relink.size || a.ovwIds.length || a.delIds.length);
 
   if (!pushIds.length && !ovwIds.length && !updSrcIds.length && !delIds.length && !pullIds.length && !anyChildAct) return;
+
+  // ⛓ THE PARENTS THIS RUN BRINGS ALONG (2026-12-07) — asked before the confirmation, which lists them. Reads only.
+  let bring = { steps: [], notes: [] };
+  {
+    const legs = sftkBringLegs(profile.tree, objType, onePass, childActs);
+    const s0 = _buildAllSessions(), bs = _resolveSession(profile.sourceOrg, s0), bt = _resolveSession(profile.targetOrg, s0);
+    if (legs.length && bs?.sid && bt?.sid) {
+      if (_recBringBusy) return;
+      _recBringBusy = true; _recRunBtnsLock(true);
+      showToast('Looking up the parents outside this deployment that the ticked records point at…', 'info', 4000);
+      try {
+        const treeObjs = [];
+        (function walk(n) { if (!n) return; const o = n.objectType || n.childSObject; if (o) treeObjs.push(o); (n.children || []).forEach(walk); })(profile.tree);
+        const r = await sendBg({ type: 'SF_OUTSIDE_PARENTS_PLAN', profile: { piiPolicy: profile.piiPolicy, piiSalt: profile.piiSalt }, legs, treeObjs,
+          srcOrgUrl: bs.orgUrl, srcSid: bs.sid, tgtOrgUrl: bt.orgUrl, tgtSid: bt.sid });
+        if (r && Array.isArray(r.steps)) bring = { steps: r.steps.filter(x => x && x.refObj && Array.isArray(x.ids) && x.ids.length), notes: Array.isArray(r.notes) ? [...r.notes] : [] };
+        if (!r || r.error || !Array.isArray(r.steps)) bring.notes.push(`The parents outside this deployment could not be looked up (${(r && r.error) || 'no answer'}), so none is brought along: a record whose parent is not in ${orgLabel(profile.targetOrg)} is written with that lookup empty. Cancel and press the run again; if it stays, deploy the parents first from "Start with parents first".`);
+      } catch (e) {
+        bring.notes.push(`The parents outside this deployment could not be looked up (${e?.message || e}), so none is brought along: a record whose parent is not in ${orgLabel(profile.targetOrg)} is written with that lookup empty. Cancel and press the run again; if it stays, deploy the parents first from "Start with parents first".`);
+      } finally { _recBringBusy = false; _recRunBtnsLock(false); }
+      for (const n of sftkBringPiiNotes(bring.steps, profile.piiPolicy)) bring.notes.push(n);
+    }
+  }
+  const bringN = bring.steps.reduce((t, x) => t + x.ids.length, 0);
+  const bringObjs = new Set(bring.steps.map(x => x.refObj));
+  const bringNeed = st => st.neededBy.map(n => `${n.obj}.${n.field}`).join(', ');
+
+  // ⛔ RUN GATE (user 2026-08-10: "the recommendation to sync parents first
+  // is not strong enough") — the advisor's probe already knows when the
+  // selected inserts are DOOMED (empty parent object behind a required
+  // field) or will land with EMPTY lookups. A banner is advice; this is a
+  // stop. Keyed to the current scan so a stale probe never gates.
+  // 2026-12-07: an object this run brings along is neither — its records are written first, by this run.
+  const _gap = (_recParentGapState && _recParentGapState.key === `${profile.id}|${profile.lastScan?.runAt}`)
+    ? _recParentGapState : null;
+  const _pushN = _recSel.push.size;
+  const _doomed = ((_gap && _gap.doomed) || []).filter(o => !bringObjs.has(o)), _empties = ((_gap && _gap.empties) || []).filter(o => !bringObjs.has(o));
+  if (_pushN && _doomed.length) {
+    if (!confirm(`⛔ STOP — all ${_pushN} selected insert(s) are GUARANTEED to fail.\n\n${_doomed.join(' and ')} has NO records in ${orgLabel(profile.targetOrg)} and the lookup pointing there is REQUIRED.\n\nUse the numbered plan at the top: deploy the parent object first (one click), then run this.\n\nRun anyway? (every insert will fail)`)) return;
+  } else if (_pushN && _empties.length) {
+    if (!confirm(`⚠ ${_empties.join(' and ')} has NO records in ${orgLabel(profile.targetOrg)} — the lookups pointing there will land EMPTY on all ${_pushN} inserted record(s).\n\nDeploy the parents first (numbered plan up top) to get connected records.\n\nContinue anyway?`)) return;
+  }
+
 
   // ── L6 — TRUNCATED-SET WRITE GUARD ───────────────────────────────────
   // Every id above was picked from a list the scan may have cut off at its
@@ -2986,6 +3068,12 @@ async function runReconcile(profile, objType, buckets, opts) {
     if (updSrcIds.length) planLines.push(`${n++}. Update ${updSrcIds.length} ${objType} in source`);
   }
 
+  // 2026-12-07: a run of the root alone had no plan to show; with parents brought along it says what follows them
+  if (!anyChildAct && bring.steps.length) {
+    if (onePass.ins[''].size) planLines.push(`Then: insert ${onePass.ins[''].size} ${objType}, connected to the parents above`);
+    if (ovwIds.length) planLines.push(`Then: update ${ovwIds.length} drifted ${objType} in target`);
+  }
+
   // ANY write into a production org requires typing the org name — inserts,
   // overwrites and re-links as well as deletes, children included. One typed
   // confirmation per org, naming everything the run will do there. The source
@@ -2994,7 +3082,7 @@ async function runReconcile(profile, objType, buckets, opts) {
   const guardedWrites = sftkRecGuardedWrites({
     ins: onePass.ins[''].size,
     ovw: ovwIds.length, del: delIds.length, childDel: childDelTotal,
-    childIns: childActs.reduce((t, a) => t + a.groupA.length + a.groupB.length + a.groupC.length, 0),
+    childIns: childActs.reduce((t, a) => t + a.groupA.length + a.groupB.length + a.groupC.length, 0) + bringN,   // + the outside parents brought along
     childOvw: childActs.reduce((t, a) => t + a.ovwIds.length, 0),
     relink:   childActs.reduce((t, a) => t + a.sel.relink.size, 0),
     pull: pullIds.length, updSrc: updSrcIds.length
@@ -3015,9 +3103,11 @@ async function runReconcile(profile, objType, buckets, opts) {
     pullIds.length ? `${pullIds.length} pull(s) into the source` : '',
     updSrcIds.length ? `${updSrcIds.length} update(s) of the source` : '',
   ].filter(Boolean) : [];
-  const probeInserts = PROBE ? (onePass.ins[''].size + childActs.reduce((t, a) => t + a.groupA.length + a.groupB.length + a.groupC.length, 0) + ovwIds.length + childActs.reduce((t, a) => t + a.ovwIds.length, 0)) : 0;   // everything the dry run sends: inserts and (2026-11-26) updates
+  const probeInserts = PROBE ? (onePass.ins[''].size + childActs.reduce((t, a) => t + a.groupA.length + a.groupB.length + a.groupC.length, 0) + ovwIds.length + childActs.reduce((t, a) => t + a.ovwIds.length, 0) + bringN) : 0;   // everything the dry run sends: inserts and (2026-11-26) updates
   if (PROBE) {
     const insLines = [];
+    // the outside parents this run brings along are checked first, like every other insert of it (2026-12-07)
+    for (const st of bring.steps) insLines.push(`${st.ids.length} ${st.refObj} — brought along from outside this deployment: ${bringNeed(st)} point${st.neededBy.length === 1 ? 's' : ''} at ${st.ids.length === 1 ? 'it' : 'them'} and ${orgLabel(profile.targetOrg)} does not have ${st.ids.length === 1 ? 'it' : 'them'}`);
     if (onePass.ins[''].size) insLines.push(`${onePass.ins[''].size} ${objType}${(onePass.auto[''] || 0) ? ` (${onePass.auto['']} parent(s) auto-included)` : ''}`);
     for (const a of childActs) {
       const n = a.groupA.length + a.groupB.length + a.groupC.length;
@@ -3037,7 +3127,8 @@ async function runReconcile(profile, objType, buckets, opts) {
         <div class="ds-rec-plan-hdr">Checked — the real records, with every validation rule, trigger, flow and duplicate rule of ${esc(orgLabel(profile.targetOrg))}${probePauseN ? ', except the ones you ticked in the ⏸ Automation panel (named below)' : ''}:</div>
         ${(insLines.length || updLines.length) ? insLines.map(l => `<div class="ds-rec-plan-line">Insert ${esc(l)}</div>`).join('') + updLines.map(l => `<div class="ds-rec-plan-line">Update ${esc(l)}</div>`).join('') : '<div class="ds-rec-plan-line">nothing — no insert or update is selected</div>'}
       </div>
-      ${sftkProbeScopeHtml(Math.max(onePass.ins[''].size, ovwIds.length, ...childActs.map(a => Math.max(a.groupA.length + a.groupB.length + a.groupC.length, a.ovwIds.length))))}
+      ${bring.notes.length ? sftkBringBlockHtml({ steps: [], notes: bring.notes }, orgLabel(profile.targetOrg), esc) : ''}
+      ${sftkProbeScopeHtml(Math.max(onePass.ins[''].size, ovwIds.length, ...bring.steps.map(x => x.ids.length), ...childActs.map(a => Math.max(a.groupA.length + a.groupB.length + a.groupC.length, a.ovwIds.length))))}
       ${probeSkipped.length ? `<div class="ds-rec-plan"><div class="ds-rec-plan-hdr">Not part of a dry run — they stay selected for the real run:</div>${probeSkipped.map(l => `<div class="ds-rec-plan-line">${esc(l)}</div>`).join('')}</div>` : ''}
       ${probePauseHtml}
       <div class="ds-rec-plan ds-dryrun-how">
@@ -3057,7 +3148,7 @@ async function runReconcile(profile, objType, buckets, opts) {
       production: tgtGate ? { label: tgtGate.label || orgLabel(profile.targetOrg) } : null,
     });
     if (!ok) return;
-  } else if (delIds.length || pullIds.length || updSrcIds.length || anyChildAct || capWarnLines.length || _fp || _vp || _dp) {
+  } else if (delIds.length || pullIds.length || updSrcIds.length || anyChildAct || capWarnLines.length || _fp || _vp || _dp || bring.steps.length || bring.notes.length) {
     const delBlock = delIds.length ? (isHard
       ? `<div style="margin-top:10px;padding:10px 12px;background:#fef2f2;border-left:3px solid #dc2626;border-radius:4px;font-size:12px;color:#991b1b">
            🔥 <strong>Hard-delete ${delIds.length} ${esc(objType)} record(s)</strong> from
@@ -3085,12 +3176,13 @@ async function runReconcile(profile, objType, buckets, opts) {
            ← <strong>Update ${updSrcIds.length} ${esc(objType)} record(s)</strong> in
            <strong>${esc(orgLabel(profile.sourceOrg))}</strong> (source) with the target's values — the target wins those rows.</div>`
       : '';
-    const _fpOnly = (!!_fp || !!_vp || !!_dp) && !delIds.length && !childDelTotal && !pullIds.length && !updSrcIds.length && !anyChildAct && !capWarnLines.length;
+    const bringBlock = sftkBringBlockHtml(bring, orgLabel(profile.targetOrg), esc);
+    const _fpOnly = (!!_fp || !!_vp || !!_dp) && !bringBlock && !delIds.length && !childDelTotal && !pullIds.length && !updSrcIds.length && !anyChildAct && !capWarnLines.length;
     const _pauseKinds = [_fp && 'record-triggered flows', _vp && 'validation rules', _dp && 'duplicate rules'].filter(Boolean);
     const title = _fpOnly ? `⏸ Confirm the run — ${_pauseKinds.join(', ')} ${_dp && !_fp && !_vp ? 'bypassed' : _dp ? 'paused or bypassed' : 'paused'}`
       : (delIds.length || childDelTotal)
       ? (isHard ? '🔥 Confirm HARD delete' : '⚠ Confirm reconcile actions')
-      : (anyChildAct && !pullIds.length && !updSrcIds.length)
+      : ((anyChildAct || bringBlock) && !pullIds.length && !updSrcIds.length)
         ? '⚖ Confirm the execution plan'
         : (!pullIds.length && !updSrcIds.length && capWarnLines.length)
           ? '⚠ Confirm — this run is based on a truncated scan'
@@ -3137,6 +3229,7 @@ async function runReconcile(profile, objType, buckets, opts) {
       ${ruleBlock}
       ${dupeBlock}
       ${capWarnBlock}
+      ${bringBlock}
       ${planBlock}
       ${pullBlock}
       ${updSrcBlock}
@@ -3282,7 +3375,9 @@ async function runReconcile(profile, objType, buckets, opts) {
   // object this run can write, plus the SOURCE's root object when the run
   // writes there (pull / ← update). Read before phase 0; never blocks the run.
   const runId = genId('run');
-  const undoLegs = [{ orgUrl: tgtSess.orgUrl, sid: tgtSess.sid, objects: sftkUndoTreeObjects(profile.tree, 'reconcile') }];
+  // …and the objects this run brings along (2026-12-07): only created, so an Id image; taken back after the records that point at them
+  const undoLegs = [{ orgUrl: tgtSess.orgUrl, sid: tgtSess.sid, objects: [...sftkUndoTreeObjects(profile.tree, 'reconcile'),
+    ...bring.steps.map((x, i) => ({ objType: x.refObj, depth: i - bring.steps.length, mode: 'insert' }))] }];
   if (pullIds.length || updSrcIds.length) undoLegs.push({ orgUrl: srcSess.orgUrl, sid: srcSess.sid, objects: [{ objType, depth: 0, mode: 'reconcile' }] });
   const undoStub = PROBE ? { objects: [] } : await sftkUndoCaptureForRun({ evidenceId: runId, scope: 'run', profileName: profile.name, legs: undoLegs }, log);
 
@@ -3504,6 +3599,57 @@ async function runReconcile(profile, objType, buckets, opts) {
       (res.errors || []).forEach(e => allErrors.push(`pull: ${e}`));
       _recLogEngineLines(log, res.errors);
     } catch (e) { if (!(e && e.sftkBusy)) { allErrors.push(`Pull failed: ${e?.message || e}`); log('❌', `Pull failed: ${e?.message || e}`, 'ds-prog-err'); } }
+  }
+
+  // ── 2b. The parents this run brings along (2026-12-07, owner: "Bring them along") ──
+  // One engine call per outside object, the deepest first, on this run's ledger: the records written here are in
+  // the run's id map, so every later call links to them by that (a dry run sets those rows aside: the parent is
+  // not in its transaction). Only the records this run's inserts point at — never the whole object.
+  for (const st of bring.steps) {
+    if (PROBE && stoppedWhy) break;
+    if (busyLine) break;
+    const stN = st.ids.length, stNeed = bringNeed(st), stIt = stN === 1 ? 'it' : 'them';
+    if (halted(`the ${PROBE ? 'check' : 'insert'} of ${fmtN(stN)} ${st.refObj} brought along for ${stNeed}`, true)) continue;
+    if (PROBE) log('🧪', `Checking ${fmtN(stN)} ${st.refObj} from outside this deployment (${stNeed} point${st.neededBy.length === 1 ? 's' : ''} at ${stIt}) — rolled back…`);
+    else log('⬆', `Bringing along ${fmtN(stN)} ${st.refObj} from outside this deployment: ${stNeed} point${st.neededBy.length === 1 ? 's' : ''} at ${stIt} and ${orgLabel(profile.targetOrg)} does not have ${stIt} (looked up by ${st.by})…`);
+    try {
+      const bp = JSON.parse(JSON.stringify(profile));
+      delete bp.lastScan;
+      if (PROBE) { bp.probe = true; if (_recProbeAll) bp.probeAll = true; }
+      if (_dp && Array.isArray(_dp.objects)) bp.dupBypassObjects = _dp.objects;   // its duplicate rules are respected: it is not an object of the ⏸ panel
+      bp.tree = { objectType: st.refObj, where: '', recordIds: st.ids, children: [] };
+      sftkIdStampTree(bp.tree);   // 🪪 as in the root push
+      const res = await sendBg({
+        // verified-by: the engine's post-run re-read — summary[obj].verified = { checked, found } (background.js, campaign 3 phase 1)
+        type: 'SF_EXECUTE_PROFILE_TRANSFER',
+        profile: bp, runId,
+        srcOrgUrl: srcSess.orgUrl, srcSid: srcSess.sid,
+        tgtOrgUrl: tgtSess.orgUrl, tgtSid: tgtSess.sid
+      });
+      legCheck(res);   // see the root push
+      await noteIdentity(res);
+      if (res && res.stopped) stoppedWhy = res.stopped;
+      if (PROBE) probeStatuses.push(res.status || 'failed');
+      if (PROBE && (res.errors || []).some(e => /🧪 dry run stopped:/.test(String(e)))) probeBroke = true;
+      const s9 = res.summary?.[st.refObj] || {};
+      if (PROBE && sftkProbeCallBroke(res)) probeBroke = true;
+      bumpChild(st.refObj, 'created', s9.created || 0);
+      bumpChild(st.refObj, 'failed',  s9.failed  || 0);
+      takePii(st.refObj, s9, false);
+      noteRecs(st.refObj, 'created', s9.targetRecords, { srcOf: s9.idPairs }); noteRecs(st.refObj, 'failed', s9.failedSourceIds, { side: 'src' }); noteWould(st.refObj, s9);
+      if (s9.targetRecords?.length) {
+        childCounts[st.refObj].targetRecords = (childCounts[st.refObj].targetRecords || []).concat(s9.targetRecords);
+        if (s9.viaBulk) childCounts[st.refObj].viaBulk = true;
+      }
+      if (s9.failedSourceIds?.length) childCounts[st.refObj].failedSourceIds = (childCounts[st.refObj].failedSourceIds || []).concat(s9.failedSourceIds);
+      if (PROBE) { const pl = probeNote(st.refObj, s9, stN); log(pl.icon, `🧪 ${pl.text} (brought along from outside this deployment)`, pl.cls); }
+      else { const unc9 = sftkRunUnconfirmedInfo(s9);
+        unconfirmedN += unc9.n;
+        log((s9.failed || unc9.n || s9.error) ? '⚠' : '✅', `${st.refObj}: ${s9.created || 0} brought along${s9.failed ? `, ${s9.failed} failed — the records that point at them are written with that lookup empty; fix the reason below and run again to connect them` : ''}${unc9.note}`, (s9.failed || unc9.n || s9.error) ? 'ds-prog-err' : ''); }
+      (res.errors || []).forEach(e => allErrors.push(`insert: ${e}`));
+      await _recLogRefused(log, res.summary, PROBE, tgtSess);
+      _recLogEngineLines(log, res.errors);
+    } catch (e) { probeBroke = probeBroke || PROBE; if (!(e && e.sftkBusy)) { allErrors.push(`Bringing along ${st.refObj} failed: ${e?.message || e}`); log('❌', `${PROBE ? 'The dry run stopped' : `Bringing along ${st.refObj} failed`}: ${e?.message || e}`, 'ds-prog-err'); } }
   }
 
   // ── 3. Push missing (insert) — delegate to the transfer engine ────────
@@ -4132,7 +4278,7 @@ async function runReconcile(profile, objType, buckets, opts) {
   const hardErrs = allErrors.filter(e => sftkRunLineIsError(e)).length;
   // 🧪 a dry run's verdict is the engine's: success only when every call said
   // every record would be written; a call that could not run is 'failed'.
-  const probeTotals = Object.values(probeAgg).reduce((t, a) => ({ probed: t.probed + a.probed, would: t.would + a.wouldWrite, refused: t.refused + a.refused, cascade: t.cascade + a.cascade + (a.earlier || 0), unreached: t.unreached + a.unreached }), { probed: 0, would: 0, refused: 0, cascade: 0, unreached: 0 });
+  const probeTotals = Object.values(probeAgg).reduce((t, a) => ({ probed: t.probed + a.probed, would: t.would + a.wouldWrite, refused: t.refused + a.refused, cascade: t.cascade + a.cascade + (a.earlier || 0), earlier: t.earlier + (a.earlier || 0), unreached: t.unreached + a.unreached }), { probed: 0, would: 0, refused: 0, cascade: 0, earlier: 0, unreached: 0 });
   const status   = (totalFail === 0 && hardErrs === 0) ? 'success' : (totalOk > 0 ? 'partial' : 'failed');
   // 2026-11-15: did the connection drop? A hard error line the friendly classifier reads as a network failure.
   const netStop = allErrors.some(e => sftkRunLineIsError(e) && typeof sftkIsNetworkError === 'function' && sftkIsNetworkError(e));
@@ -4144,6 +4290,7 @@ async function runReconcile(profile, objType, buckets, opts) {
   const probeExpected = {};
   if (PROBE) {
     probeExpected[objType] = treePushIds.length;
+    for (const st of bring.steps) probeExpected[st.refObj] = (probeExpected[st.refObj] || 0) + st.ids.length;   // the parents brought along
     for (const a of childActs) { const o = a.node.objectType || a.node.childSObject; probeExpected[o] = (probeExpected[o] || 0) + a.groupA.length + a.groupB.length; }
   }
   const probeReach = sftkProbeReach(probeAgg, probeExpected, probeIncomplete);
@@ -4263,7 +4410,7 @@ async function runReconcile(profile, objType, buckets, opts) {
     // the result as one table, the step-by-step log folded under it (owner 2026-11-23). The headline counts the
     // same records as the table: a stopped run named fewer "selected" than its own objects added up to
     const ptab = sftkProbeTable(probeAgg, probeExpected, probeUpd);
-    const pv = sftkProbeVerdict(pt, { incomplete: probeIncomplete, net: netStop, selected: Math.max(ptab.total.inRun, treePushIds.length + groupATotal + childActs.reduce((t, a) => t + a.groupB.length, 0)) });
+    const pv = sftkProbeVerdict(pt, { incomplete: probeIncomplete, net: netStop, selected: Math.max(ptab.total.inRun, treePushIds.length + groupATotal + childActs.reduce((t, a) => t + a.groupB.length, 0) + bringN) });
     const verdict = pv.verdict;
     closeRunView();
     log(runStatus === 'success' ? '✅' : runStatus === 'partial' ? '⚠' : '❌', `🧪 ${pv.head}: ${verdict}. Nothing was written${stoppedWhy ? ' — stopped before every object was checked' : ''}.${pv.why}`, runStatus === 'success' ? '' : 'ds-prog-err');

@@ -1438,6 +1438,7 @@ async function _depPaintOrder(p, scan) {
         return `${names.length ? `${names.slice(0, 4).join(' · ')}${names.length > 4 ? ` · +${names.length - 4} more` : ''}` : 'no outside parents'}${next ? ` — next: ${next.state === 'empty' ? `deploy ${esc(next.refObj)} first` : next.state === 'behind' ? `align ${esc(next.refObj)}` : `check ${esc(next.refObj)}`}` : names.length ? ' — all in place, then this deployment' : ''}`; })()}</span></summary>
     <div class="ds-rec-card-body">
       ${steps.length ? steps.map(stepHtml).join('') : `<div class="ds-ordstep ds-ordstep-done"><span class="ds-ordstep-num">✓</span><span class="ds-dep-ordwhat">None of ${chain} points at an object outside this deployment — there is nothing to deploy first.</span></div>`}
+      ${steps.length ? `<div class="ds-dep-bringnote">A run brings along the parents its own records point at when ${esc(tgtL)} does not have them, and lists them in its confirmation. Deploy an object first from here when you want all of its records in ${esc(tgtL)}, or when it is one a run never creates on its own (users, groups, record types, price books).</div>` : ''}
       <div class="ds-ordstep${allDone ? ' ds-ordstep-next' : ''}">
         <span class="ds-ordstep-num">${steps.length + 1}</span>
         <span class="ds-dep-ordwhat"><strong>${chain}</strong> <span class="ds-lkp-hint">— this deployment, in this order: a parent object goes in before the object under it</span></span>

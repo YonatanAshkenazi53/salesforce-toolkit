@@ -58,7 +58,7 @@ describe('one run per page', () => {
     expect(() => lock(true)).not.toThrow();
     const fn = RC.slice(RC.indexOf('async function runReconcile('), RC.indexOf('\n}', RC.indexOf('async function runReconcile(')));
     expect(fn).not.toMatch(/\brunBtn\b/);         // no captured button node is left in the run
-    expect((fn.match(/_recRunBtnsLock\(false\);/g) || []).length).toBe(3);
+    expect((fn.match(/_recRunBtnsLock\(false\);/g) || []).length).toBe(4);   // + after the look-up of the outside parents, before the confirmation (2026-12-07)
     expect(fn).toContain('_recRunBtnsLock(true);');
   });
 });

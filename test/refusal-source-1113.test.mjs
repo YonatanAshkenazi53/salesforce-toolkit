@@ -30,7 +30,7 @@ describe('what refused a record', () => {
   });
   it('the page says what refused, Salesforce\'s own code and words, and the records', () => {
     expect(RC).toContain("`Salesforce says${g.code ? ` (${g.code})` : ''}: “${why}”`");
-    expect((RC.match(/await _recLogRefused\(log, res\.summary, PROBE, tgtSess\);/g) || []).length).toBe(2);
+    expect((RC.match(/await _recLogRefused\(log, res\.summary, PROBE, tgtSess\);/g) || []).length).toBe(3);   // + the leg that brings outside parents along (2026-12-07)
     expect((BG.match(/statusCode \? \{ code: String\(/g) || []).length).toBe(2);
   });
 });

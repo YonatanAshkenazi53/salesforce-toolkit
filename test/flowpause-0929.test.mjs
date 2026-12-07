@@ -103,7 +103,7 @@ describe('wired into the Deploy page and the run', () => {
     expect(DV).toContain('if (!vp || !vp.rules.length) return runReconcile(p, objType, buckets, opts);');
   });
   it('the flows are in the run\'s ONE confirmation; they go off after it and before the first write; the run stops if they cannot', () => {
-    expect(RC).toContain('if (delIds.length || pullIds.length || updSrcIds.length || anyChildAct || capWarnLines.length || _fp || _vp || _dp) {');
+    expect(RC).toContain('if (delIds.length || pullIds.length || updSrcIds.length || anyChildAct || capWarnLines.length || _fp || _vp || _dp || bring.steps.length || bring.notes.length) {');   // + the parents the run brings along (2026-12-07)
     expect(RC).toContain('⏸ <strong>Before the first write:</strong> switch OFF');
     expect(RC).toContain('Records written while they are off are <strong>never</strong> processed by these flows.');
     expect(RC).toContain('try { go = await opts.beforeWrites(tgtSess, log); }');

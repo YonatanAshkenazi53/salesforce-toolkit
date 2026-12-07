@@ -29,7 +29,7 @@ describe('a deployment can be paused and continued; a closed page stops it and s
     // existing parents too (behaviour test: regress-1115-close-r3.test.mjs); the old line pinned the list without them
     expect(REC).toContain("selected:     sftkRecRunSelected(treePushIds, childActs),");
     expect(REC).toContain("...(stoppedWhy ? { stopped: stoppedWhy } : {}),");
-    expect((REC.match(/if \(res && res\.stopped\) stoppedWhy = res\.stopped;/g) || []).length).toBe(4);
+    expect((REC.match(/if \(res && res\.stopped\) stoppedWhy = res\.stopped;/g) || []).length).toBe(5);   // + the leg that brings outside parents along (2026-12-07)
   });
   it('a run whose page closed leaves its stop line for the next Data Studio page, which says it once', () => {
     expect(BG).toContain("if (_runStopWhy === 'closed' && _runStopLineLast) {");
