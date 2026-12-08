@@ -3124,17 +3124,15 @@ async function runReconcile(profile, objType, buckets, opts) {
     _recProbeAll = false;   // each dry run starts from the fast choice
     const bodyHtml = `
       <div class="ds-rec-plan">
-        <div class="ds-rec-plan-hdr">Checked — the real records, with every validation rule, trigger, flow and duplicate rule of ${esc(orgLabel(profile.targetOrg))}${probePauseN ? ', except the ones you ticked in the ⏸ Automation panel (named below)' : ''}:</div>
+        <div class="ds-rec-plan-hdr">What is checked</div>
+        <div class="ds-dryrun-lead">The real records, against every validation rule, trigger, flow and duplicate rule of <strong>${esc(orgLabel(profile.targetOrg))}</strong>${probePauseN ? ', except the ones you ticked in the Automation panel (listed below)' : ''}.</div>
         ${(insLines.length || updLines.length) ? insLines.map(l => `<div class="ds-rec-plan-line">Insert ${esc(l)}</div>`).join('') + updLines.map(l => `<div class="ds-rec-plan-line">Update ${esc(l)}</div>`).join('') : '<div class="ds-rec-plan-line">nothing — no insert or update is selected</div>'}
       </div>
       ${bring.notes.length ? sftkBringBlockHtml({ steps: [], notes: bring.notes }, orgLabel(profile.targetOrg), esc) : ''}
       ${sftkProbeScopeHtml(Math.max(onePass.ins[''].size, ovwIds.length, ...bring.steps.map(x => x.ids.length), ...childActs.map(a => Math.max(a.groupA.length + a.groupB.length + a.groupC.length, a.ovwIds.length))))}
       ${probeSkipped.length ? `<div class="ds-rec-plan"><div class="ds-rec-plan-hdr">Not part of a dry run — they stay selected for the real run:</div>${probeSkipped.map(l => `<div class="ds-rec-plan-line">${esc(l)}</div>`).join('')}</div>` : ''}
       ${probePauseHtml}
-      <div class="ds-rec-plan ds-dryrun-how">
-        <strong>How it works.</strong> The records go to Salesforce in one transaction together with a record that always fails, so every record is evaluated and the whole transaction is rolled back. Triggers and flows really run, and what they did is rolled back with it — the e-mails and queued jobs they started are cancelled too. One exception: a platform event set to “Publish Immediately” is sent for real during a dry run and cannot be taken back, so whatever listens to it still runs.
-        <br><strong>Limits.</strong> Every selected record is checked, up to 5,000 of each object (up to 100,000 when you choose every selected record): 200 of an object go in one transaction, so a large selection takes several, and a record of one transaction is not seen by the rules of another; updates are checked in a transaction of their own, after the inserts; lookups connected after insert (🔗) and 📎 files are not checked; row locks and limits at full volume can differ. <strong>Duplicates inside the run:</strong> a real run writes in batches, and a duplicate rule compares a record with the batches written before it. The dry run sends the records that passed once more, in calls that stand for those batches (this deployment’s batch size), so a record that duplicates another record of the same run is refused here too. Change the batch size and the answer can change with it.
-      </div>`;
+      ${sftkProbeHowHtml()}`;
     const tgtGate = (tgtGuarded && probeInserts) ? await sftkOrgWriteGate(profile.targetOrg, _orgs) : null;
     const ok = await sftkConfirmDestructive({
       title: 'Dry run — a real write that Salesforce rolls back',   // the icon is the dialog's own (owner 2026-11-11: "we dont need two icons here")
@@ -6251,15 +6249,46 @@ function sftkRecOwnerThenTyped(p, o, applyTyped) {
   return out;
 }
 // PURE. The dry run's dialog: what it really switches off for its length. vp: { rules: [{ name, object }] } · fp: { flows: [{ label, object }] }
+// Owner 2026-12-08, on the two long paragraphs of names: "all of this text is so hard to read. we need to make it ordered
+// and easier to read and understand and maybe shorter". One row per object with its counts; the names are inside the row.
 function sftkProbePauseHtml(vp, fp, org) {
   const e = typeof esc === 'function' ? esc : (x => String(x));
   const rules = (vp && vp.rules) || [], flows = (fp && fp.flows) || [];
   if (!rules.length && !flows.length) return '';
-  const names = (list, f) => list.slice(0, 12).map(f).join(', ') + (list.length > 12 ? ` and ${list.length - 12} more` : '');
-  return `<div class="ds-rec-plan ds-dryrun-pause"><div class="ds-rec-plan-hdr">⏸ Really switched off in ${e(org)} while this dry run runs — your ticks in the Automation panel:</div>`
-    + (rules.length ? `<div class="ds-rec-plan-line">${rules.length} validation rule${rules.length === 1 ? '' : 's'}: ${names(rules, r => `${e(r.name)} (${e(r.object)})`)}</div>` : '')
-    + (flows.length ? `<div class="ds-rec-plan-line">${flows.length} record-triggered flow${flows.length === 1 ? '' : 's'}: ${names(flows, f => `${e(f.label || f.apiName)} (${e(f.object)})`)}</div>` : '')
-    + `<div class="ds-rec-plan-line">Each is switched back on when the dry run ends, also when it fails or is stopped, and the org is read again to confirm. While they are off, a record that anyone saves in ${e(org)} is not checked by these rules and not processed by these flows. To check with everything on, untick them first.</div></div>`;
+  const n = (k, one, many) => k + ' ' + (k === 1 ? one : many);
+  const by = new Map();
+  const at = o => { const k = o || '(no object)'; if (!by.has(k)) by.set(k, { rules: [], flows: [] }); return by.get(k); };
+  for (const r of rules) at(r.object).rules.push(r.name);
+  for (const f of flows) at(f.object).flows.push(f.label || f.apiName);
+  const total = rules.length + flows.length;
+  const what = [rules.length ? n(rules.length, 'validation rule', 'validation rules') : '', flows.length ? n(flows.length, 'record-triggered flow', 'record-triggered flows') : ''].filter(Boolean).join(' and ');
+  const list = (title, names) => names.length ? `<div class="ds-dryrun-kind">${title}</div><ul class="ds-dryrun-list">${names.map(x => `<li>${e(x)}</li>`).join('')}</ul>` : '';
+  const rows = [...by.entries()].map(([obj, g]) => `<details class="ds-dryrun-obj"${total <= 6 ? ' open' : ''}><summary><strong>${e(obj)}</strong><span class="ds-dryrun-count">${[g.rules.length ? n(g.rules.length, 'validation rule', 'validation rules') : '', g.flows.length ? n(g.flows.length, 'flow', 'flows') : ''].filter(Boolean).join(' · ')}</span></summary>${list('Validation rules', g.rules)}${list('Record-triggered flows', g.flows)}</details>`).join('');
+  return `<div class="ds-rec-plan ds-dryrun-pause"><div class="ds-rec-plan-hdr">Switched off during this dry run</div>`
+    + `<div class="ds-dryrun-lead">${what} in <strong>${e(org)}</strong>, as ticked in the Automation panel.${total > 6 ? ' Open an object to see the names.' : ''}</div>`
+    + rows
+    + `<ul class="ds-dryrun-list ds-dryrun-pts"><li><strong>Back on</strong> when the dry run ends, also when it fails or is stopped. The org is read again to confirm.</li>`
+    + `<li><strong>Until then</strong>, a record that anyone saves in ${e(org)} is not checked by these rules and not processed by these flows.</li>`
+    + `<li><strong>To check with everything on</strong>, untick them first.</li></ul></div>`;
+}
+// PURE. The dry run's dialog: what a dry run is, in two lines, and the rest folded - how it works and where it stops.
+function sftkProbeHowHtml() {
+  const ul = items => `<ul class="ds-dryrun-list">${items.map(x => `<li>${x}</li>`).join('')}</ul>`;
+  return `<div class="ds-rec-plan ds-dryrun-how">`
+    + `<div class="ds-dryrun-lead">Salesforce evaluates every record, then rolls the whole transaction back.</div>`
+    + `<div class="ds-dryrun-lead"><strong>One exception:</strong> a platform event set to “Publish Immediately” is sent for real and cannot be taken back, so whatever listens to it still runs.</div>`
+    + `<details class="ds-dryrun-more"><summary>How it works, and its limits</summary>`
+    + `<div class="ds-dryrun-kind">How it works</div>`
+    + ul(['The records go to Salesforce in one transaction together with a record that always fails, so every record is evaluated and nothing is kept.',
+      'Triggers and flows really run. What they did is rolled back with it, and the e-mails and queued jobs they started are cancelled.'])
+    + `<div class="ds-dryrun-kind">Limits</div>`
+    + ul(['<strong>How many:</strong> up to 5,000 records of each object, or up to 100,000 when you choose every selected record.',
+      '<strong>Transactions of 200:</strong> a large selection takes several, and a record of one transaction is not seen by the rules of another.',
+      '<strong>Updates</strong> are checked in a transaction of their own, after the inserts.',
+      '<strong>Not checked:</strong> lookups connected after insert (🔗) and 📎 files.',
+      '<strong>Can differ in a real run:</strong> row locks and limits at full volume.',
+      '<strong>Duplicates inside the run:</strong> the records that passed are sent once more in calls of this deployment’s batch size, so a record that duplicates another record of the same run is refused here too. Change the batch size and the answer can change with it.'])
+    + `</details></div>`;
 }
 // In a dry run: does the ⏸ panel pause what refused these records? PURE. → a sentence, or ''.
 //   paused: { rules: [{ name, object }], flows: [{ label, object }], rulesOn, flowsOn }

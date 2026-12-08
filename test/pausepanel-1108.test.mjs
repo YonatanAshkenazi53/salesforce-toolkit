@@ -128,8 +128,8 @@ describe('the wiring', () => {
     expect(DEP).toContain("items: all.filter(x => !x.scheduled) }");
     expect(DEP).toContain('Automation in ${esc(tgt)} on the objects of this deployment');
     // QA 1.1 #55: a failed read is tried again on the next render
-    expect(DEP).toContain("if (sftkDepPauseNeedsRead(_depFlowPause, key)) load(); else paint();");
-    expect(DEP).toContain("if (sftkDepPauseNeedsRead(_depRulePause, key)) load(); else paint();");
+    expect(DEP).toContain("if (sftkDepPauseNeedsRead(_depFlowPause, key)) load(); else {");
+    expect(DEP).toContain("if (sftkDepPauseNeedsRead(_depRulePause, key)) load(); else {");
     expect(DEP).toContain("sftkVrPauseList(sess, objects, undefined, { light: true })");
     // QA 1.1 #7, #43: the definitions are read into fresh copies of the rules that are still active
     expect(DEP).toContain("const read = await sftkVrPauseHydrate(sess, still.go);");

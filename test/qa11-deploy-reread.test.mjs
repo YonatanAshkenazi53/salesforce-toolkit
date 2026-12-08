@@ -26,9 +26,9 @@ describe('when the page reads an automation list from the org', () => {
 
 describe('the three lists use it', () => {
   it('flows, validation rules and duplicate rules', () => {
-    expect(DEP).toContain('if (sftkDepPauseNeedsRead(_depFlowPause, key)) load(); else paint();');
-    expect(DEP).toContain('if (sftkDepPauseNeedsRead(_depRulePause, key)) load(); else paint();');
-    expect(DEP).toContain('if (!sftkDepPauseNeedsRead(_depDupePause, key)) { _depPausePaint(p); return; }');
+    expect(DEP).toContain('if (sftkDepPauseNeedsRead(_depFlowPause, key)) load(); else {');
+    expect(DEP).toContain('if (sftkDepPauseNeedsRead(_depRulePause, key)) load(); else {');
+    expect(DEP).toContain('if (!sftkDepPauseNeedsRead(_depDupePause, key)) {');
   });
   it('a new read starts clean, so the error line goes when the read succeeds', () => {
     expect(DEP).toContain("_depFlowPause = { on: true, all: !!(box && box.checked), key, list: null, error: '' };");

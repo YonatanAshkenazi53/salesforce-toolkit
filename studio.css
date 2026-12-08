@@ -876,6 +876,22 @@ html, body {
 .ds-rec-plan-warn { color: var(--text); }
 /* 🧪 the dry run's "how it works" box in its dialog, and its hint in the Deploy action bar */
 .ds-dryrun-how { border-left: 3px solid #0284c7; font-size: 12px; line-height: 1.5; color: var(--text); }
+/* the dry run's dialog, in order (2026-12-08): a lead line, one row per object, short points */
+.ds-dryrun-lead { font-size: 12.5px; line-height: 1.5; color: var(--text); margin: 0 0 6px; }
+.ds-dryrun-how .ds-dryrun-lead:last-of-type { margin-bottom: 8px; }
+.ds-dryrun-obj { border: 1px solid var(--border); border-radius: 6px; margin: 6px 0 0; background: var(--card-bg, transparent); }
+.ds-dryrun-obj > summary, .ds-dryrun-more > summary { cursor: pointer; padding: 6px 10px; font-size: 12.5px; color: var(--text); }
+.ds-dryrun-obj > summary strong { font-weight: 600; word-break: break-all; }
+.ds-dryrun-count { color: var(--subtext); margin-left: 10px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ds-dryrun-kind { font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--subtext); margin: 8px 10px 2px; }
+.ds-dryrun-list { margin: 2px 0 6px; padding-left: 28px; font-size: 12.5px; line-height: 1.55; color: var(--text); }
+.ds-dryrun-list li { margin: 1px 0; }
+.ds-dryrun-pts { margin-top: 10px; padding-left: 18px; }
+.ds-dryrun-pts li { margin: 3px 0; }
+.ds-dryrun-more { border-top: 1px solid var(--border); margin-top: 2px; padding-top: 2px; }
+.ds-dryrun-more > summary { padding-left: 0; color: var(--subtext); font-weight: 600; }
+.ds-dryrun-more .ds-dryrun-kind { margin-left: 0; }
+.ds-dryrun-more .ds-dryrun-list { padding-left: 18px; }
 .ds-dep-probe-hint { margin-left: 4px; font-weight: 600; }
 
 /* ── Field-mapping stale banner ───────────────────────────────── */

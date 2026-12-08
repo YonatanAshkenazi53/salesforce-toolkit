@@ -979,7 +979,7 @@ async function renderDeploy() {
         <label class="ds-dep-toggle" title="Before anything is written, every object this run can touch is read from the target and kept on this PC as a restore point (the newest 10 runs). History then offers ↩ Roll back. One setting for every deployment."><input type="checkbox" id="dsDepUndoCapture" ${_settings.undoCapture === false ? '' : 'checked'}> 📸 restore point</label>
         <label class="ds-dep-toggle" title="Off (the default): the run writes with every flow active, as usual. On: the record-triggered flows on this deployment's objects in the target are switched off after the confirmation, and back on at their exact versions when the run ends — even if it fails. Records written while they are off are never processed by them."><input type="checkbox" id="dsDepFlowPause" ${_depFlowPause.all ? 'checked' : ''}> ⏸ pause record-triggered flows</label>
         <label class="ds-dep-toggle" title="Off (the default): the run writes with every validation rule active, as usual — a record a rule rejects is refused and named. On: the active validation rules on this deployment's objects in the target org are switched off after you confirm and back on as soon as the run ends (finished, failed or stopped). While they are off they are off for EVERY user of that org, and records written meanwhile are never validated later."><input type="checkbox" id="dsDepRulePause" ${_depRulePause.all ? 'checked' : ''}> ⏸ pause validation rules</label>
-        <label class="ds-dep-toggle" title="Off (the default): duplicate rules are respected, and a record a rule flags is refused and named. On: the writes carry Salesforce's duplicate-rule header, so a rule set to Alert lets the records through; a rule set to Block still blocks. No rule is ever switched off. A dash means some rules are ticked in the Automation list below and others are not. Bulk API 2.0 cannot bypass rules, so such a run uses synchronous Collections calls whatever the Engine setting says. Saved on the deployment."><input type="checkbox" id="dsDepDupeBypass" ${p.duplicateRules === 'bypass' ? 'checked' : ''}> 🔁 bypass duplicate rules</label>
+        <label class="ds-dep-toggle" title="Off (the default): duplicate rules are respected, and a record a rule flags is refused and named. On: the writes carry Salesforce's duplicate-rule header, so a rule set to Alert lets the records through; a rule set to Block still blocks. No rule is ever switched off. A dash means some rules are ticked in the Automation list below and others are not. Bulk API 2.0 cannot bypass rules, so such a run uses synchronous Collections calls whatever the Engine setting says. Saved on the deployment."><input type="checkbox" id="dsDepDupeBypass" ${p.duplicateRules === 'bypass' ? 'checked' : ''}> ⏸ bypass duplicate rules</label>
       </div>
       </details>
       <span id="dsDepHardNote" class="ds-dep-hardnote" style="${_recDeleteMode === 'hard' ? '' : 'display:none'}">🔥 Hard-deleted records skip the Recycle Bin — <strong>↩ Roll back cannot bring them back</strong>. Only the Recycle Bin mode can be undone.</span>
@@ -2888,6 +2888,68 @@ function _depPaintList(p, scan, cur, s, tabDef, opts) {
 // their lists together under the objects the deployment writes to. Unticked
 // keys live in _depPauseSkip for the page's life (sftk-pausepanel.js).
 let _depPauseSkip = new Set();
+// THE TICKS ARE REMEMBERED PER DEPLOYMENT AND TARGET (owner 2026-12-08: "if we deploy a parent and come back it should
+// be in the same state we left it. like the record edits"). The lists are read again whenever the objects change -
+// a parents-first step has other objects - and every read used to start unticked, so the way back lost the ticks.
+// Kept beside the record ticks: in memory, and on this PC (chrome.storage.local sftk_dep_auto, the newest 30).
+let _depAutoMem = {}, _depAutoStore = null, _depAutoWrite = Promise.resolve();
+// PURE. The ticked keys of each kind whose list is loaded FOR THIS deployment; a kind not loaded keeps what was saved.
+//   loaded: { flow: items | null, rule: items | null, dupe: items | null }; skip: the unticked keys; prev: the saved pack
+function sftkDepAutoPack(loaded, skip, prev, savedAt) {
+  const out = { kinds: { ...((prev && prev.kinds) || {}) }, savedAt: savedAt || 0 };
+  for (const kind of ['flow', 'rule', 'dupe']) {
+    const items = loaded && loaded[kind];
+    if (!items) continue;
+    out.kinds[kind] = [...new Set(items.map(x => sftkPauseKey(kind, x)).filter(k => !skip.has(k)))].sort();
+  }
+  return out;
+}
+// PURE. Puts the saved ticks of one kind back on a list just read: a saved key is ticked, every other key of the
+// list is unticked - also an item that did not exist when the ticks were saved. Returns false when nothing is saved
+// for the kind (the caller then keeps its own default).
+function sftkDepAutoApply(kind, items, skip, packed) {
+  const saved = packed && packed.kinds && packed.kinds[kind];
+  if (!Array.isArray(saved)) return false;
+  const on = new Set(saved);
+  for (const x of (items || [])) { const k = sftkPauseKey(kind, x); if (on.has(k)) skip.delete(k); else skip.add(k); }
+  return true;
+}
+function _depAutoKey(p) { return sftkDepSelKey(p.id, p.targetOrg); }
+async function _depAutoGet(p) {
+  if (!_depAutoStore) {
+    try { const d = await chrome.storage.local.get('sftk_dep_auto'); _depAutoStore = (d && d.sftk_dep_auto && typeof d.sftk_dep_auto === 'object') ? d.sftk_dep_auto : {}; }
+    catch (_) { _depAutoStore = {}; }
+  }
+  const key = _depAutoKey(p);
+  return _depAutoMem[key] || _depAutoStore[key] || null;
+}
+// A list that is already loaded (same target, same objects) but was ticked for ANOTHER deployment: this deployment's
+// own ticks are put on it; with none saved everything starts unticked (duplicate rules: all bypassed, as the box says).
+async function _depAutoAdopt(p, kind, st, items) {
+  const mk = _depAutoKey(p);
+  if (!st || !st.list || st.memKey === mk) return;
+  const packed = await _depAutoGet(p);
+  if (!sftkDepAutoApply(kind, items, _depPauseSkip, packed)) {
+    for (const x of (items || [])) { const k = sftkPauseKey(kind, x); if (kind === 'dupe') _depPauseSkip.delete(k); else _depPauseSkip.add(k); }
+    if (kind !== 'dupe') st.all = false;
+  }
+  st.memKey = mk;
+}
+function _depAutoRemember(p) {
+  if (!p || !p.id) return;
+  const mk = _depAutoKey(p);
+  const mine = (st, f) => (st && st.memKey === mk && st.list) ? (st.list[f] || []) : null;
+  const loaded = { flow: mine(_depFlowPause, 'flows'), rule: mine(_depRulePause, 'rules'), dupe: mine(_depDupePause, 'rules') };
+  if (!loaded.flow && !loaded.rule && !loaded.dupe) return;
+  const prev = _depAutoMem[mk] || (_depAutoStore && _depAutoStore[mk]) || null;
+  const packed = sftkDepAutoPack(loaded, _depPauseSkip, prev, Date.now());
+  if (prev && JSON.stringify(prev.kinds) === JSON.stringify(packed.kinds)) { _depAutoMem[mk] = prev; return; }
+  _depAutoMem[mk] = packed;
+  if (p.ephemeral) return;   // a parents-first step lives for the page only
+  _depAutoWrite = _depAutoWrite.then(async () => {
+    try { await _depAutoGet(p); _depAutoStore = sftkDepSelStorePut(_depAutoStore, mk, packed, 30); await chrome.storage.local.set({ sftk_dep_auto: _depAutoStore }); } catch (_) {}
+  });
+}
 // What a real run would pause right now, by name — for the dry run's notes only; nothing is switched.
 function _depProbePaused(p) {
   const written = sftkDeployWrittenObjects(sftkDeployObjects(p.tree), _recSel, _recChildSel);
@@ -3116,6 +3178,7 @@ function _depPausePaint(p) {
     if (byp) _depDupeTick(p, () => {}); else _depPausePaint(p);
   }));
   _depPauseSyncBoxes();
+  _depAutoRemember(p);
 }
 
 // 🔁 duplicate rules: listed when the Duplicate rules choice is Bypass, so the
@@ -3124,14 +3187,17 @@ function _depPausePaint(p) {
 async function _depDupePauseWire(p) {
   const objects = sftkDeployObjects(p.tree).map(o => o.obj);
   const key = `${p.targetOrg}|${objects.join(',')}`;
-  if (!sftkDepPauseNeedsRead(_depDupePause, key)) { _depPausePaint(p); return; }   // a failed read is tried again on the next render; listed whatever the choice is (2026-11-13); _depDupePauseOpts acts only on Bypass
+  if (!sftkDepPauseNeedsRead(_depDupePause, key)) { await _depAutoAdopt(p, 'dupe', _depDupePause, (_depDupePause.list && _depDupePause.list.rules) || []); _depPausePaint(p); return; }   // a failed read is tried again on the next render; listed whatever the choice is (2026-11-13); _depDupePauseOpts acts only on Bypass
   _depDupePause = { on: true, key, list: null, error: '' };
   _depPausePaint(p);
   try {
     const sess = await getOrgSession(p.targetOrg);
     if (!sess) throw new Error(`${orgLabel(p.targetOrg)} is not open in a Chrome tab`);
     const list = await sftkDupeRuleList(sess, objects);
-    if (_depDupePause.key === key && _depDupePause.on) _depDupePause.list = list;
+    const packed = await _depAutoGet(p);
+    // the saved ticks say which objects are bypassed; they count only while the deployment bypasses and at least one is ticked
+    if (p.duplicateRules === 'bypass' && packed && packed.kinds && (packed.kinds.dupe || []).length) sftkDepAutoApply('dupe', list.rules || [], _depPauseSkip, packed);
+    if (_depDupePause.key === key && _depDupePause.on) { _depDupePause.list = list; _depDupePause.memKey = _depAutoKey(p); }
   } catch (e) { if (_depDupePause.key === key) _depDupePause.error = (e && e.message) || String(e); }
   _depPausePaint(p);
 }
@@ -3168,8 +3234,9 @@ async function _depFlowPauseWire(p) {
       const list = await sftkFlowPauseList(sess, objects);
       // listed up front (2026-11-13): every flow starts UNTICKED — it stays on unless the user ticks it or the box
       // above. A ⏰ scheduled flow does not run on a write: the box above never ticks it (2026-11-10).
-      for (const f of (list.flows || [])) if (f.scheduled || !_depFlowPause.all) _depPauseSkip.add(sftkPauseKey('flow', f));
-      if (_depFlowPause.key === key && _depFlowPause.on) _depFlowPause.list = list;
+      if (!sftkDepAutoApply('flow', list.flows || [], _depPauseSkip, await _depAutoGet(p)))   // the ticks left here last time come back
+        for (const f of (list.flows || [])) if (f.scheduled || !_depFlowPause.all) _depPauseSkip.add(sftkPauseKey('flow', f));
+      if (_depFlowPause.key === key && _depFlowPause.on) { _depFlowPause.list = list; _depFlowPause.memKey = _depAutoKey(p); }
     } catch (e) { if (_depFlowPause.key === key) _depFlowPause.error = (e && e.message) || String(e); }
     paint();
   };
@@ -3179,7 +3246,7 @@ async function _depFlowPauseWire(p) {
     for (const f of ((_depFlowPause.list && _depFlowPause.list.flows) || [])) { const k = sftkPauseKey('flow', f); if (box.checked && !f.scheduled) _depPauseSkip.delete(k); else _depPauseSkip.add(k); }
     paint();
   });
-  if (sftkDepPauseNeedsRead(_depFlowPause, key)) load(); else paint();   // also after a failed read — 🔄 Rescan re-renders the page
+  if (sftkDepPauseNeedsRead(_depFlowPause, key)) load(); else { await _depAutoAdopt(p, 'flow', _depFlowPause, (_depFlowPause.list && _depFlowPause.list.flows) || []); paint(); }   // also after a failed read — 🔄 Rescan re-renders the page
   _depFlowLeftovers(p);
 }
 
@@ -3231,8 +3298,9 @@ async function _depRulePauseWire(p) {
       const sess = await getOrgSession(p.targetOrg);
       if (!sess) throw new Error(`${orgLabel(p.targetOrg)} is not open in a Chrome tab`);
       const list = await sftkVrPauseList(sess, objects, undefined, { light: true });   // names only; the definitions are read just before a switch
-      for (const r of (list.rules || [])) if (!_depRulePause.all) _depPauseSkip.add(sftkPauseKey('rule', r));   // unticked until chosen
-      if (_depRulePause.key === key && _depRulePause.on) _depRulePause.list = list;
+      if (!sftkDepAutoApply('rule', list.rules || [], _depPauseSkip, await _depAutoGet(p)))   // the ticks left here last time come back
+        for (const r of (list.rules || [])) if (!_depRulePause.all) _depPauseSkip.add(sftkPauseKey('rule', r));   // unticked until chosen
+      if (_depRulePause.key === key && _depRulePause.on) { _depRulePause.list = list; _depRulePause.memKey = _depAutoKey(p); }
     } catch (e) { if (_depRulePause.key === key) _depRulePause.error = (e && e.message) || String(e); }
     paint();
   };
@@ -3241,7 +3309,7 @@ async function _depRulePauseWire(p) {
     for (const r of ((_depRulePause.list && _depRulePause.list.rules) || [])) { const k = sftkPauseKey('rule', r); if (box.checked) _depPauseSkip.delete(k); else _depPauseSkip.add(k); }
     paint();
   });
-  if (sftkDepPauseNeedsRead(_depRulePause, key)) load(); else paint();   // also after a failed read — 🔄 Rescan re-renders the page
+  if (sftkDepPauseNeedsRead(_depRulePause, key)) load(); else { await _depAutoAdopt(p, 'rule', _depRulePause, (_depRulePause.list && _depRulePause.list.rules) || []); paint(); }   // also after a failed read — 🔄 Rescan re-renders the page
   _depRuleLeftovers(p);
 }
 
