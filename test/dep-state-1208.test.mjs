@@ -9,7 +9,8 @@ import { extractFunctions } from './extract.mjs';
 globalThis.sftkPauseKey = (kind, item) => kind === 'flow' ? `flow:${item.apiName}` : kind === 'rule' ? `rule:${item.id}` : `dupe:${item.object}`;
 const D = extractFunctions('studio-deploy.js', ['sftkDepAutoPack', 'sftkDepAutoApply', 'sftkDupeBoxState']);
 const R = extractFunctions('studio-reconcile.js', ['sftkProbePauseHtml', 'sftkProbeHowHtml']);
-const dep = readFileSync('studio-deploy.js', 'utf8'), rec = readFileSync('studio-reconcile.js', 'utf8');
+const dep = readFileSync('studio-deploy.js', 'utf8'), rec = readFileSync('studio-reconcile.js', 'utf8'), ve = readFileSync('studio-valueedit.js', 'utf8');
+const B = extractFunctions('studio-reconcile.js', ['sftkBringLegs']);
 const flows = [{ apiName: 'F1' }, { apiName: 'F2' }, { apiName: 'F3' }], rules = [{ id: 'r1' }, { id: 'r2' }];
 const dupes = [{ object: 'Account' }, { object: 'Contact' }];
 
@@ -76,5 +77,26 @@ describe('the dry run dialog, in order', () => {
     expect(h).toContain('<summary>How it works, and its limits</summary>');
     for (const t of ['How many:', 'Transactions of 200:', 'Not checked:', 'Duplicates inside the run:']) expect(h).toContain('<li><strong>' + t + '</strong>');
     expect(rec).toContain('${sftkProbeHowHtml()}');
+  });
+});
+
+// Owner 2026-12-08, on a CHANGED Contact whose Account is outside the deployment and not in the target: "what about
+// the missing account? of the parent contact". A record the run updates is looked at like one it inserts.
+describe('a run brings along the parents of the records it UPDATES too', () => {
+  it('the root: inserted and updated ids in one leg, each once', () => {
+    const legs = B.sftkBringLegs({ lookupResolutions: { AccountId: 'x' } }, 'Contact', { ins: { '': new Set(['a']) } }, [], ['b', 'a']);
+    expect(legs).toEqual([{ objType: 'Contact', lookupResolutions: { AccountId: 'x' }, recordIds: ['a', 'b'] }]);
+  });
+  it('only updates selected: still a leg', () => {
+    expect(B.sftkBringLegs({}, 'Contact', { ins: { '': new Set() } }, [], ['u1'])).toEqual([{ objType: 'Contact', lookupResolutions: null, recordIds: ['u1'] }]);
+  });
+  it('a child: its updates count with its inserts', () => {
+    const legs = B.sftkBringLegs({}, 'Account', { ins: { '': new Set() } }, [{ node: { objectType: 'Contact' }, groupA: ['c1'], groupB: [], groupC: [], ovwIds: ['c2'] }]);
+    expect(legs).toEqual([{ objType: 'Contact', lookupResolutions: null, recordIds: ['c1', 'c2'] }]);
+  });
+  it('the run passes its updates, and the record editor says the parent is brought along', () => {
+    expect(rec).toContain('sftkBringLegs(profile.tree, objType, onePass, childActs, ovwIds)');
+    expect(ve).toContain('A run that writes this record brings it along');
+    expect(ve).not.toContain('the lookup lands EMPTY unless you pick one');
   });
 });

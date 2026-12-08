@@ -546,13 +546,16 @@ function sftkRecPruneTree(children, basePath, rides, decorate) {
 // is asked which records the run's inserts point at that the target does not have (SF_OUTSIDE_PARENTS_PLAN,
 // background.js), the confirmation lists them, and the run writes them first.
 // PURE. What this run inserts, per object of the deployment.
-function sftkBringLegs(tree, objType, onePass, childActs) {
+function sftkBringLegs(tree, objType, onePass, childActs, ovwIds) {
+  // 2026-12-08 (owner, on a CHANGED Contact whose Account is outside the deployment and not in the target: "what
+  // about the missing account? of the parent contact"): a record the run UPDATES counts like one it inserts - the
+  // update writes its lookups too, and found the parent missing only after the confirmation.
   const out = [];
-  const rootIds = [...((((onePass || {}).ins || {})['']) || [])];
+  const rootIds = [...new Set([...((((onePass || {}).ins || {})['']) || []), ...(ovwIds || [])])];
   if (objType && rootIds.length) out.push({ objType, lookupResolutions: (tree && tree.lookupResolutions) || null, recordIds: rootIds });
   for (const a of (childActs || [])) {
     const obj = a && a.node && (a.node.objectType || a.node.childSObject);
-    const ids = [...new Set([...((a && a.groupA) || []), ...((a && a.groupB) || []), ...((a && a.groupC) || [])])];
+    const ids = [...new Set([...((a && a.groupA) || []), ...((a && a.groupB) || []), ...((a && a.groupC) || []), ...((a && a.ovwIds) || [])])];
     if (obj && ids.length) out.push({ objType: obj, lookupResolutions: a.node.lookupResolutions || null, recordIds: ids });
   }
   return out;
@@ -2920,7 +2923,7 @@ async function runReconcile(profile, objType, buckets, opts) {
   // ⛓ THE PARENTS THIS RUN BRINGS ALONG (2026-12-07) — asked before the confirmation, which lists them. Reads only.
   let bring = { steps: [], notes: [] };
   {
-    const legs = sftkBringLegs(profile.tree, objType, onePass, childActs);
+    const legs = sftkBringLegs(profile.tree, objType, onePass, childActs, ovwIds);
     const s0 = _buildAllSessions(), bs = _resolveSession(profile.sourceOrg, s0), bt = _resolveSession(profile.targetOrg, s0);
     if (legs.length && bs?.sid && bt?.sid) {
       if (_recBringBusy) return;

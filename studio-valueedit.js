@@ -624,7 +624,9 @@ async function sftkOpenValueEditor(p, obj, node, srcIds, tgtId, label, mode, onS
           ? `✓ lands on <b>${esc(nm)}</b> — not in ${esc(tgtL)} yet: this run inserts it with the record (it comes along), and the lookup is connected to it`
           : `✓ lands on <b>${esc(nm)}</b> when this run inserts it too — it is not in ${esc(tgtL)} yet; left out of the run, the lookup lands empty`;
         else if (inTree) { land.className = 'ds-ve-land'; land.innerHTML = `ℹ no ${esc(refObj)} named “${esc(nm)}” in ${esc(tgtL)} yet — ${esc(refObj)} is part of this deployment: inserted in the same run it is connected after insert, otherwise pick one here or the lookup lands empty`; }
-        else { land.className = 'ds-ve-land ds-ve-land-bad'; land.innerHTML = `⚠ no ${esc(refObj)} named “${esc(nm)}” in ${esc(tgtL)} — the lookup lands EMPTY unless you pick one`; }
+        // outside the deployment and not in the target: a run brings it along (2026-12-07; since 2026-12-08 also for a record it updates).
+        // The confirmation is where it is listed - an object a run never creates (a user, a record type) is not, and then a pick is the way.
+        else { land.className = 'ds-ve-land ds-ve-land-bad'; land.innerHTML = `⚠ no ${esc(refObj)} named “${esc(nm)}” in ${esc(tgtL)} yet. A run that writes this record brings it along: it is inserted first and the lookup is connected, and the run’s confirmation lists it. When it is not listed there, pick one here or the lookup lands empty`; }
       }
     })();
   });
