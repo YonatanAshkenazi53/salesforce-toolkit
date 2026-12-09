@@ -6216,6 +6216,8 @@ body.sftk-dark .fc-badge-del { background: #4a1b1f; color: #ffb4b0; border-color
 .fc-ask-again[disabled] { visibility: hidden; }
 .fc-ask-asking { border-style: dashed; }
 .fc-item-tag { margin-left: 8px; font-size: 11px; color: var(--subtext); white-space: nowrap; }
+.fc-item-pkg { border: 1px solid var(--border); border-radius: 10px; padding: 1px 8px; }
+.fc-badge-pkg { font-size: 11.5px; padding: 2px 9px; border-radius: 10px; border: 1px solid var(--border); color: var(--subtext); white-space: nowrap; }
 .fc-clean-btns { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
 .fc-ask-box { flex: 1 1 100%; width: 100%; box-sizing: border-box; margin-top: 2px; padding: 8px 10px; border-radius: 6px; font-size: 12px; line-height: 1.45; text-align: left; border: 1px solid var(--border); background: var(--surface); color: var(--text); }
 .fc-ask-box[hidden] { display: none; }

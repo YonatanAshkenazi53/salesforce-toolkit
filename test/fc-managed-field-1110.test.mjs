@@ -31,7 +31,7 @@ describe('a packaged field in the results', () => {
     expect(part).toMatch(/pkgNs \? `[\s\S]*: `[\s\S]*id="fcDelFreeBtn"/);
   });
   it('the delete button stays locked with the reason', () => {
-    expect(FC).toContain('a packaged field cannot be deleted here. Listed above: what this org built on it, and the package’s own validation rules and page layouts');
+    expect(FC).toContain('a packaged field cannot be deleted here. Listed above: what this org built on it, and the package’s own components that Salesforce shows');
   });
 });
 

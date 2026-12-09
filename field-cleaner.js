@@ -735,6 +735,14 @@ function fcLayoutFieldNames(m) {
   for (const x of ((m && m.miniLayout && m.miniLayout.fields) || [])) if (x) out.add(String(x).toLowerCase());
   return [...out];
 }
+// PURE. The package a component came with, from its own ManageableState and namespace: 'installed' and
+// 'installedEditable' are a package's ('' = the org's own: unmanaged, or a packaging org's 'released' / 'beta').
+function fcPkgOfState(manageableState, namespacePrefix) {
+  return /^installed/i.test(String(manageableState || '')) ? (String(namespacePrefix || '') || 'installed') : '';
+}
+// The kinds of the dependency index whose Tooling object answers NamespacePrefix + ManageableState (checked 2026-12-09).
+const FC_PKG_KINDS = new Set(['ApexClass', 'ApexTrigger', 'ApexPage', 'ApexComponent', 'FlexiPage', 'Layout', 'ValidationRule', 'WorkflowRule', 'CustomField',
+  'CompactLayout', 'FieldSet', 'QuickActionDefinition', 'RecordType', 'WebLink', 'AuraDefinitionBundle', 'LightningComponentBundle', 'EmailTemplate']);
 function fcFieldNamespace(api) {
   const m = /^([A-Za-z](?:[A-Za-z0-9]|_(?!_))*)__[A-Za-z0-9_]+?__c$/.exec(String(api || '').trim());
   return m ? m[1] : '';
@@ -1660,15 +1668,22 @@ const FieldCleaner = (() => {
       const info = _flowVerInfo[id.substring(0, 15)] || {};
       const key = info.defId ? String(info.defId).substring(0, 15) : `n:${d.MetadataComponentName || id}`;
       if (!by.has(key)) by.set(key, { key, name: d.MetadataComponentName || id, versions: [] });
-      by.get(key).versions.push({ id, num: info.num || 0, status: info.status || '', pb: !!info.pb });
+      by.get(key).versions.push({ id, num: info.num || 0, status: info.status || '', pb: !!info.pb, pkg: info.pkg || '' });
     }
     return [...by.values()].map(c => {
       c.versions.sort((a, b) => b.num - a.num);
       c.active = c.versions.find(v => v.status === 'Active') || null;
       c.primaryId = (c.active || c.versions[0]).id;      // the card's id, and the version the fix starts from
       c.pb = c.versions.some(v => v.pb);                 // a Process Builder process: shown, counted as a blocker, never edited here
+      c.pkg = (c.versions.find(v => v.pkg) || {}).pkg || '';   // a package's flow: shown and marked, never changed from here (2026-12-09)
       return c;
     });
+  }
+  // The mark of a row that came with a package (owner 2026-12-09, after ✂ Remove on an installed flow was refused:
+  // "we need to tell which of the components are managed. if they are we can't do anything on them"). One pill on
+  // every such row, of every kind; what can be done is said once, above the list - seven cards saying it was noise.
+  function _pkgPillHtml(ns) {
+    return `<span class="fc-item-tag fc-item-pkg" title="Came with the installed package ${esc(ns)}: it cannot be edited or deleted from this org. It can be switched off in Setup where its kind allows, which does not take the field out of it.">📦 package ${esc(ns)}</span>`;
   }
   // The card line of a Process Builder process: no buttons, the way to Setup.
   function _pbNoteHtml() {
@@ -1681,6 +1696,7 @@ const FieldCleaner = (() => {
     const attrs = `data-id="${esc(id)}" data-name="${esc(rawName)}" data-type="${esc(type)}"`;
     if (type === 'Flow') {
       const card = _flowCards.find(c => c.primaryId === String(id));
+      if (card && card.pkg) return '';   // Salesforce refuses every change to an installed flow ("Cannot modify managed object")
       // a Process Builder process is never rewritten here, but it can go as a whole (user 2026-11-07: "צריך את כולם")
       if (card && card.pb) return `<button class="btn btn-danger btn-sm fc-fix-btn fc-del-btn" ${attrs} data-swap="0" data-way="delete" title="Delete every version of this process (switched off first if it runs) — its latest version is kept as a restore point; ↩ Undo deploys it back as a new, inactive version">🗑 Delete process</button>`;
       if (card && !card.active) {
@@ -1822,7 +1838,7 @@ const FieldCleaner = (() => {
   }
   // would a replacement field give this row a ⇄? (code, and every kind with a replace way — never a Process Builder process)
   function _planCanSwap(type, id) {
-    if (type === 'Flow') return !_flowCards.some(c => c.pb && c.primaryId === String(id));
+    if (type === 'Flow') return !_flowCards.some(c => (c.pb || c.pkg) && c.primaryId === String(id));
     const w = typeof sftkMdEditWays === 'function' ? sftkMdEditWays(type) : null;
     const c = typeof sftkMdCodeWays === 'function' ? sftkMdCodeWays(type) : null;
     return !!((w && w.replace) || c || (TYPE_CFG[type] || TYPE_CFG_DEFAULT).fixable);
@@ -3161,6 +3177,27 @@ const FieldCleaner = (() => {
       await pk('Layout', lay, m => fcLayoutFieldNames(m).some(sameField), 'Layout', r => r.Name, 'the package’s page layouts');
     } catch (e) { miss('the package’s validation rules and layouts', e); }
 
+    // WHICH ROWS OF THE INDEX CAME WITH A PACKAGE (owner 2026-12-09: "we need to tell which of the components are
+    // managed"). The index's own namespace column is empty (read on a scratch org with a Labs package: null on every
+    // installed flow), so each kind is asked for its ManageableState. A kind that cannot be asked keeps its rows unmarked.
+    try {
+      const byType = new Map();
+      for (const d of (existingDeps || [])) if (d && !d._pkg && FC_PKG_KINDS.has(d.MetadataComponentType) && /^[a-zA-Z0-9]{15,18}$/.test(String(d.MetadataComponentId || ''))) {
+        if (!byType.has(d.MetadataComponentType)) byType.set(d.MetadataComponentType, []);
+        byType.get(d.MetadataComponentType).push(d);
+      }
+      for (const [type, rows] of byType) for (let i = 0; i < rows.length; i += 100) {
+        const part = rows.slice(i, i + 100);
+        const q = await sfQ(`SELECT Id, NamespacePrefix, ManageableState FROM ${type} WHERE Id IN (${part.map(d => `'${String(d.MetadataComponentId).substring(0, 15)}'`).join(',')})`, true);
+        const by = new Map(((q && !q.error && q.records) || []).map(r => [String(r.Id).substring(0, 15), r]));
+        for (const d of part) {
+          const r = by.get(String(d.MetadataComponentId).substring(0, 15));
+          const ns = r ? fcPkgOfState(r.ManageableState, r.NamespacePrefix) : '';
+          if (ns) { d._pkg = ns; d._tag = `package ${ns}`; }
+        }
+      }
+    } catch (_) {/* non-fatal: the rows stay unmarked, and Salesforce refuses a change to a package's component by name */}
+
     // A scoping rule and a restriction rule are one kind to Salesforce (RestrictionRule) and one group here: each
     // row says which it is, and whether it is on (user 2026-11-10: "גם אני לא רואה ברשימה scoping rule" — the
     // rule was listed, as a bare name under "Scoping & Restriction Rules"). One query, only when the index has such rows.
@@ -3746,15 +3783,17 @@ const FieldCleaner = (() => {
     const shownCount = deps.length - flowExtra;
 
     // a Process Builder process is listed under Flows but is not fixable here
-    const pbCards = _flowCards.filter(c => c.pb).length;
+    const pbCards = _flowCards.filter(c => c.pb && !c.pkg).length;
+    const pkgCards = _flowCards.filter(c => c.pkg).length;   // a package's flows: listed, with no way here
+    const pkgCount = pkgCards + Object.entries(_groups).filter(([t]) => t !== 'Flow').reduce((n, [, arr]) => n + arr.filter(d => d._pkg).length, 0);
     const autoCount   = Object.entries(_groups)
       .filter(([t]) => (TYPE_CFG[t] || TYPE_CFG_DEFAULT).fixable)
-      .reduce((n, [,arr]) => n + arr.filter(d => !d._pkg).length, 0) - flowExtra - pbCards;   // _pkg: a package's own row has no way here
+      .reduce((n, [,arr]) => n + arr.filter(d => !d._pkg).length, 0) - flowExtra - pbCards - pkgCards;   // _pkg: a package's own row has no way here
     // 🗑 blockers the delete engine can remove as a whole (user 2026-11-07): counted apart from the true hand jobs
     const delCount = Object.entries(_groups)
       .filter(([t]) => { const c = TYPE_CFG[t] || TYPE_CFG_DEFAULT; return c.sev === 'blocker' && !c.fixable && typeof sftkMdDeleteSpec === 'function' && !!sftkMdDeleteSpec(t); })
       .reduce((n, [,arr]) => n + arr.filter(d => !d._pkg).length, 0);
-    const manualCount = shownCount - autoCount - delCount;
+    const manualCount = shownCount - autoCount - delCount - pkgCount;
     // the ⚡ row counts every item with a way right now: the fixable kinds, and the blockers with ✂ / ⇄ (code: ⇄ only)
     const everyCount = autoCount + Object.entries(_groups)
       .filter(([t]) => { const c = TYPE_CFG[t] || TYPE_CFG_DEFAULT; if (c.fixable || c.sev !== 'blocker') return false; const w = typeof sftkMdEditWays === 'function' ? sftkMdEditWays(t) : null; const cd = typeof sftkMdCodeWays === 'function' ? sftkMdCodeWays(t) : null; return (w && (w.remove || _replOn())) || (cd && _replOn()); })
@@ -3769,6 +3808,7 @@ const FieldCleaner = (() => {
             ${autoCount   > 0 ? `<span class="fc-badge-auto">${autoCount} fixable here</span>`  : ''}
             ${delCount > 0 ? `<span class="fc-badge-del" title="Blockers this tool can edit (✂ / ⇄ inside them, where their kind allows) or delete as a whole — each with a restore point">${delCount} to edit or delete here</span>` : ''}
             ${manualCount > 0 ? `<span class="fc-badge-manual">${manualCount} by hand</span>` : ''}
+            ${pkgCount > 0 ? `<span class="fc-badge-pkg" title="They came with an installed package and are read-only in this org">📦 ${pkgCount} from a package</span>` : ''}
           </span>
         </div>
         ${_foldHtml('data', '📈', 'The field’s data', 'how much is stored, who sees it, and what moves with a replace', `
@@ -3779,6 +3819,7 @@ const FieldCleaner = (() => {
         <div id="fcRptScan"></div>
         <div id="fcOrgSweep"></div>`)}
         <div id="fcDepZone"></div>
+        ${pkgCount > 0 ? `<div class="fc-fact"><span class="fc-fact-ico">📦</span><span class="fc-fact-text"><strong>${pkgCount} of these ${pkgCount === 1 ? 'comes' : 'come'} from an installed package</strong> (marked “package” below) and cannot be changed or deleted from this org, so ${pkgCount === 1 ? 'it has' : 'they have'} no fix button. What you can do: fix the rows this org built; switch a package flow or rule off in Setup when it gets in the way (its reference to the field stays); for the reference itself, ask the package’s vendor.</span></div>` : ''}
         ${_mcdCapped ? `<div class="fc-fact fc-fact-warn"><span class="fc-fact-ico">⚠</span><span class="fc-fact-text"><strong>This list may be cut short.</strong> Salesforce stops its dependency index at 2,000 rows without saying so — treat the count as a floor: fix what is listed, scan again, repeat.</span></div>` : ''}
       </div>`;
 
@@ -3786,7 +3827,7 @@ const FieldCleaner = (() => {
       const cfg = TYPE_CFG[type] || { ...TYPE_CFG_DEFAULT, label: type };
       const nItems = type === 'Flow' ? _flowCards.length : items.length;
       // the bulk buttons count only what they would touch — a Process Builder card is listed but never rewritten
-      const nFix = type === 'Flow' ? _flowCards.filter(c => !c.pb).length : nItems;
+      const nFix = type === 'Flow' ? _flowCards.filter(c => !c.pb && !c.pkg).length : items.filter(d => !d._pkg).length;
       return `
         <div class="fc-group" id="fcGroup_${esc(type)}" data-sev="${sev}">
           <div class="fc-group-hdr">
@@ -5335,7 +5376,7 @@ const FieldCleaner = (() => {
       const lit = ids.slice(i, i + 100).map(x => `'${x}'`).join(',');
       let r = null;
       for (let t = 0; t < 2 && (!r || r.error); t++) r = await bg({ type: 'SF_QUERY', orgUrl: _orgUrl, sid: _sid, tooling: true, _suppressError: true,
-        query: `SELECT Id, DefinitionId, VersionNumber, Status, ProcessType FROM Flow WHERE Id IN (${lit})` });
+        query: `SELECT Id, DefinitionId, VersionNumber, Status, ProcessType, ManageableState, Definition.NamespacePrefix FROM Flow WHERE Id IN (${lit})` });
       // Unread → a Process Builder process would pass for a flow and ✂ would rewrite it (QA 2026-11-11). Said in the
       // gate; Delete stays locked until a re-scan reads them.
       if ((!r || r.error) && _lastScan) {
@@ -5348,7 +5389,7 @@ const FieldCleaner = (() => {
         // but the flow fix must not rewrite it — it is left to Setup. So are
         // InvocableProcess and CustomEvent (2026-11-14): the invocable and the
         // platform-event kinds of Process Builder, as sftkFlowKindOf names them.
-        _flowVerInfo[String(v.Id).substring(0, 15)] = { defId: v.DefinitionId, num: Number(v.VersionNumber) || 0, status: v.Status || '', pb: v.ProcessType === 'Workflow' || v.ProcessType === 'InvocableProcess' || v.ProcessType === 'CustomEvent' };
+        _flowVerInfo[String(v.Id).substring(0, 15)] = { defId: v.DefinitionId, num: Number(v.VersionNumber) || 0, status: v.Status || '', pkg: fcPkgOfState(v.ManageableState, v.Definition && v.Definition.NamespacePrefix), pb: v.ProcessType === 'Workflow' || v.ProcessType === 'InvocableProcess' || v.ProcessType === 'CustomEvent' };
       }
     }
   }
@@ -5365,15 +5406,15 @@ const FieldCleaner = (() => {
     return `
         <div class="fc-item fc-flow-card" id="fcItem_${esc(id)}">
           <div class="fc-flow-head">
-            <span class="fc-item-name">${esc(c.name)}</span>
+            <span class="fc-item-name">${esc(c.name)}</span>${c.pkg ? _pkgPillHtml(c.pkg) : ''}
             <span class="fc-item-btns">
               <button class="btn btn-sm fc-inspect-btn" title="View the XML of ${esc(seen)}"
                       data-id="${esc(id)}" data-type="Flow">🔍</button>
-              <span class="${c.pb ? 'fc-del-pair' : 'fc-fix-pair'}" data-id="${esc(id)}" data-type="Flow" data-name="${esc(c.name)}">${_fixBtnsHtml('Flow', id, c.name)}</span>
+              ${c.pkg ? '' : `<span class="${c.pb ? 'fc-del-pair' : 'fc-fix-pair'}" data-id="${esc(id)}" data-type="Flow" data-name="${esc(c.name)}">${_fixBtnsHtml('Flow', id, c.name)}</span>`}
               <button class="btn btn-sm fc-setup-btn" data-type="${c.pb ? 'ProcessBuilder' : 'Flow'}" title="Open this kind in Salesforce Setup, in a new tab">↗ Setup</button>
             </span>
           </div>
-          ${c.pb ? `<div class="fc-pb-line">${_pbNoteHtml()}</div>` : ''}
+          ${c.pb && !c.pkg ? `<div class="fc-pb-line">${_pbNoteHtml()}</div>` : ''}
           <ul class="fc-flow-vers" data-id="${esc(id)}">${_flowVersHtml(c)}</ul>
         </div><div class="fc-xml-panel" id="fcXml_${esc(id)}" style="display:none"></div>`;
   }
@@ -5397,7 +5438,7 @@ const FieldCleaner = (() => {
     if (fixable || canDel) {
       return `
         <div class="fc-item" id="fcItem_${esc(id)}">
-          <span class="fc-item-name">${name}</span>${dep._tag ? `<span class="fc-item-tag">${esc(dep._tag)}</span>` : ''}
+          <span class="fc-item-name">${name}</span>${dep._pkg ? _pkgPillHtml(dep._pkg) : dep._tag ? `<span class="fc-item-tag">${esc(dep._tag)}</span>` : ''}
           <span class="fc-item-btns">
             ${inspBtn}
             <span class="${canDel ? 'fc-del-pair' : 'fc-fix-pair'}" data-id="${esc(id)}" data-type="${esc(type)}" data-name="${name}">${_fixBtnsHtml(type, id, rawName)}</span>
@@ -5407,7 +5448,7 @@ const FieldCleaner = (() => {
     }
     return `
       <div class="fc-item" id="fcItem_${esc(id)}">
-        <span class="fc-item-name">${name}</span>${dep._tag ? `<span class="fc-item-tag">${esc(dep._tag)}</span>` : ''}
+        <span class="fc-item-name">${name}</span>${dep._pkg ? _pkgPillHtml(dep._pkg) : dep._tag ? `<span class="fc-item-tag">${esc(dep._tag)}</span>` : ''}
         <span class="fc-item-btns">
           ${inspBtn}
           <button class="btn btn-sm fc-setup-btn" data-type="${esc(type)}" title="Open this kind in Salesforce Setup, in a new tab">↗ Setup</button>
@@ -5896,7 +5937,7 @@ const FieldCleaner = (() => {
     if (pkgNs) {
       delBtn.disabled = true;
       const note = eid('fcDeleteNote');
-      if (note) note.textContent = `📦 ${_selField.api} belongs to the package ${pkgNs} — a packaged field cannot be deleted here. Listed above: what this org built on it, and the package’s own validation rules and page layouts (marked “package”, read-only here). The package’s Apex and flows are hidden by Salesforce — ask its vendor what they do with the field.`;
+      if (note) note.textContent = `📦 ${_selField.api} belongs to the package ${pkgNs} — a packaged field cannot be deleted here. Listed above: what this org built on it, and the package’s own components that Salesforce shows (marked “package”, read-only here). Some of a package’s Apex and flows can be hidden by Salesforce — ask its vendor what they do with the field.`;
       return;
     }
     const blockerTotal = (_manualBlockers || []).reduce((n, b) => n + b.count, 0);

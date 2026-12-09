@@ -47,15 +47,15 @@ describe('the blocker table matches what Salesforce did live', () => {
 
 describe('a Process Builder process is shown, counted, never edited', () => {
   it('its versions are told apart by ProcessType and the card gets the Setup note instead of buttons', () => {
-    expect(FC).toContain('SELECT Id, DefinitionId, VersionNumber, Status, ProcessType FROM Flow WHERE Id IN');
+    expect(FC).toContain('SELECT Id, DefinitionId, VersionNumber, Status, ProcessType, ManageableState, Definition.NamespacePrefix FROM Flow WHERE Id IN');
     expect(FC).toContain("pb: v.ProcessType === 'Workflow'");
     expect(FC).toContain('c.pb = c.versions.some(v => v.pb);');
     expect(FC).toContain('if (card && card.pb) return `<button class="btn btn-danger btn-sm fc-fix-btn fc-del-btn" ${attrs} data-swap="0" data-way="delete"');   // 2026-11-07: the card deletes the process as a whole
     expect(FC).toContain("<span class=\"${c.pb ? 'fc-del-pair' : 'fc-fix-pair'}\" data-id=\"${esc(id)}\" data-type=\"Flow\"");   // 2026-11-07: a Process Builder card carries 🗑 Delete process in a del-pair
-    expect(FC).toContain('${c.pb ? `<div class="fc-pb-line">${_pbNoteHtml()}</div>` : \'\'}');
+    expect(FC).toContain('${c.pb && !c.pkg ? `<div class="fc-pb-line">${_pbNoteHtml()}</div>` : \'\'}');
   });
   it('the delete gate counts it as a blocker by hand', () => {
-    expect(FC).toContain('.reduce((n, [,arr]) => n + arr.filter(d => !d._pkg).length, 0) - flowExtra - pbCards;');
+    expect(FC).toContain('.reduce((n, [,arr]) => n + arr.filter(d => !d._pkg).length, 0) - flowExtra - pbCards - pkgCards;');
     expect(FC).toContain("if (pbCards) _manualBlockers.push({ type: 'ProcessBuilder'");
   });
 });
@@ -125,7 +125,7 @@ describe('the demo scan of 2026-11-06 (live, npc) — two mention legs that miss
     expect(FC).toContain('quickActions/${encodeURIComponent(bare(qa.name))}/describe');
   });
   it('the bulk flow buttons count only the flows they would touch — a Process Builder card is left out', () => {
-    expect(FC).toContain("const nFix = type === 'Flow' ? _flowCards.filter(c => !c.pb).length : nItems;");
+    expect(FC).toContain("const nFix = type === 'Flow' ? _flowCards.filter(c => !c.pb && !c.pkg).length : items.filter(d => !d._pkg).length;");
     expect(FC).toContain("${(cfg.fixable || (typeof sftkMdEditWays === 'function' && sftkMdEditWays(type)) || (typeof sftkMdCodeWays === 'function' && sftkMdCodeWays(type))) && nFix > 1");   // every kind with a way gets the group buttons (2026-11-08)
     expect(FC).toContain('data-n="${nFix}"');
   });
