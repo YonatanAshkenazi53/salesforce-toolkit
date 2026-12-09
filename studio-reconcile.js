@@ -5411,6 +5411,27 @@ async function reconcileOverwrite(profile, objType, sourceIds, driftBucket, srcS
   const rowMeta  = [];   // [{ id, label }]
   const srcByTgt = new Map();   // target id -> source id: the run's drawers open a record's window by its source id
   const piiTgtFields = new Set();   // target fields the PII policy covers (History keeps no "before" for them)
+  // AN UPDATE WRITES THE BLENDED VALUE THE INSERT WROTE (2026-12-09; suspected from the code 2026-11-21): this path
+  // blended each value on its own, with no persona and no table of names, so a blended name or e-mail could differ
+  // from the one the run gave the record. The background now blends the rows with the run's own engine.
+  let piiBlend = null;
+  if (piiActive) {
+    const covF = srcFields.filter(sf => sf !== 'RecordTypeId' && piiRules[sf.toLowerCase()]);
+    const rowsToSend = srcRecs.filter(sr => srcToTgt.get(sr.Id));
+    if (covF.length && rowsToSend.length) {
+      piiBlend = new Map();
+      for (let i = 0; i < rowsToSend.length; i += 2000) {
+        const part = rowsToSend.slice(i, i + 2000);
+        const r = await sendBg({ type: 'SFTK_PII_BLEND_ROWS', orgUrl: srcSess.orgUrl, sid: srcSess.sid, tgtOrgUrl: tgtSess.orgUrl, objType, policy: profile.piiPolicy, salt: profile.piiSalt,
+          recs: part.map(sr => { const o = { Id: sr.Id }; for (const f of ['FirstName', 'LastName', 'Name', 'AccountId', 'Company', ...covF]) if (f in sr) o[f] = sr[f]; return o; }) });
+        if (!r || r.error || !Array.isArray(r.rows)) {
+          ovwErrors.push(`🎭 the blended values could not be worked out the way a run does (${String((r && r.error) || 'no answer').slice(0, 160)}) — the values are still written blended, but a blended name or e-mail may differ from the one the record was given before. To put that right, run this update again once the source org answers`);
+          piiBlend = null; break;
+        }
+        part.forEach((sr, j) => piiBlend.set(sr.Id, r.rows[j] || {}));
+      }
+    }
+  }
   for (const sr of srcRecs) {
     const tgtId = srcToTgt.get(sr.Id);
     if (!tgtId) continue;
@@ -5445,7 +5466,8 @@ async function reconcileOverwrite(profile, objType, sourceIds, driftBucket, srcS
       const piiRule = piiActive && sf !== 'RecordTypeId' ? piiRules[sf.toLowerCase()] : null;
       if (piiRule) {
         piiTgtFields.add(tf);
-        const m = await sftkPiiMaskValue(v, descByLower[sf.toLowerCase()] || {}, profile.piiSalt, piiRule);
+        const pb = piiBlend && piiBlend.get(sr.Id);
+        const m = pb && pb[sf] ? pb[sf] : await sftkPiiMaskValue(v, descByLower[sf.toLowerCase()] || {}, profile.piiSalt, piiRule);
         if (m.action !== 'kept') {
           piiCounts[m.action] = (piiCounts[m.action] || 0) + 1;
           p[tf] = m.value == null ? null : m.value;

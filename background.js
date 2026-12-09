@@ -1528,6 +1528,61 @@ async function sftkPiiMaskRows(recs, objectApi, rules, salt, cache, reg) {
   return { rows, counts, byField };
 }
 
+// WHAT A RUN WOULD WRITE for these source rows, said by the run's own engine (found live 2026-11-21: after a run with
+// data blending every record it wrote read Changed on the next scan, for ever - the scan compared the source's real
+// value with the target's blended one; and a "source wins" update blended with no persona, so it could write another
+// name than the insert did). The page sends the rows it holds; this fills them the way a run reads them - the run's
+// own field list plus the object's name field, exactly what the run's engine sees; a row that lacks a persona
+// field is read again by Id - and blends them with the same rules, salt and table of names. Nothing is written: the
+// table is read, never saved, as in a dry run. rows[i] = { Field: { value, action } } for the covered fields that
+// are blended, emptied or fixed; a field the source holds empty is absent.
+const SFTK_PII_PERSONA_FIELDS = ['FirstName', 'LastName', 'Name', 'AccountId', 'Company'];
+// PURE. The row the run's engine would see: persona fields the run never reads are dropped, and so is the Account
+// relationship a scan carries (the run holds the id only).
+function sftkPiiRunShapedRow(row, copyFields) {
+  const o = Object.assign({}, row || {});
+  for (const f of SFTK_PII_PERSONA_FIELDS) if (!copyFields.has(f)) delete o[f];
+  delete o.Account;
+  return o;
+}
+async function sftkPiiBlendRows(srcOrgUrl, srcSid, tgtOrgUrl, objType, policy, salt, recs) {
+  const list = Array.isArray(recs) ? recs : [];
+  if (!policy || !salt) return { error: 'no data blending policy or key on this deployment' };
+  const descRes = await sfRestGet(srcOrgUrl, srcSid, `services/data/${API_VERSION}/sobjects/${objType}/describe`);
+  if (!descRes || descRes.error || !Array.isArray(descRes.fields) || !descRes.fields.length) return { error: `the source's ${objType} could not be described (${(descRes && descRes.error) || 'no fields'})` };
+  const rules = sftkPiiRulesForObject(policy, objType, descRes.fields);
+  if (!rules) return { rows: list.map(() => ({})), covered: [] };
+  const copy = new Set(buildCopyFields(descRes));
+  // a run also reads the object's name field for its labels (see "nameFld" in the run), so a Contact's Name IS in the
+  // row its engine sees, and in the seed of the blended name (measured live 2026-12-09: without it, other names)
+  const nameFld = (descRes.fields.find(f => f && f.nameField) || {}).name || null;
+  if (nameFld) copy.add(nameFld);
+  const need = SFTK_PII_PERSONA_FIELDS.filter(f => copy.has(f));
+  // a row the page holds without a persona field is read again: without it the blended name would not be the run's
+  const lacking = list.filter(r => r && r.Id && need.some(f => !(f in r)));
+  const again = new Map();
+  if (lacking.length && need.length) {
+    const sel = [...new Set(['Id', ...need])].join(',');
+    for (let i = 0; i < lacking.length; i += 200) {
+      const lit = lacking.slice(i, i + 200).map(r => `'${String(r.Id).replace(/[^a-zA-Z0-9]/g, '')}'`).join(',');
+      const q = await sfQueryAll(srcOrgUrl, srcSid, `SELECT ${sel} FROM ${objType} WHERE Id IN (${lit})`, false);
+      if (!q || q.error) return { error: `the source's ${objType} records could not be read again (${(q && q.error) || 'no answer'})` };
+      for (const r of (q.records || [])) again.set(r.Id, r);
+    }
+  }
+  const reg = {};
+  let note = '';
+  try {
+    const key = 'sftk_pii_names_' + (await sftkPiiHashHex('names-table', salt)).slice(0, 12) + '_' + sftkOrgKey(tgtOrgUrl);
+    const got = await chrome.storage.local.get(key);
+    sftkPiiRegUnpack(got && got[key], reg);
+  } catch (e) { note = `the table of names given in earlier runs could not be read (${(e && e.message) || e})`; }
+  const shaped = list.map(r => sftkPiiRunShapedRow(r && again.has(r.Id) ? Object.assign({}, again.get(r.Id), r) : r, copy));
+  const out = await sftkPiiMaskRows(shaped, objType, rules, String(salt), new Map(), reg);
+  const rows = out.rows.map(row => { const o = {}; for (const fn of Object.keys(row)) if (row[fn] && row[fn].action !== 'kept') o[fn] = { value: row[fn].value == null ? null : row[fn].value, action: row[fn].action }; return o; });
+  return { rows, covered: Object.keys(rules), ...(note ? { note } : {}) };
+}
+
 // PURE — the lines of the blending report of one object: one per covered
 // field, in plain words. `total` is the number of records read.
 function sftkPiiReportLines(byField, total) {
@@ -4727,6 +4782,7 @@ const MESSAGE_CONTRACTS = {
   SFTK_RUN_ACTIVE:             { required: [] },
   SF_QUERY:                    { required: ['orgUrl', 'sid', 'query'] },
   SF_QUERY_ALL:                { required: ['orgUrl', 'sid', 'query'] },
+  SFTK_PII_BLEND_ROWS:         { required: ['orgUrl', 'sid', 'objType', 'recs'] },
   SF_QUERY_ALL_PART:           { required: ['orgUrl', 'sid', 'query'] },
   SF_REST_QUERY:               { required: ['orgUrl', 'sid', 'query'] },
   SF_TOOLING_DELETE:           { required: ['orgUrl', 'sid', 'sobject', 'id'] },
@@ -4786,6 +4842,8 @@ async function dispatchMessage(message) {
       return sfQuery(orgUrl, sid, message.query, message.tooling !== false);
     case 'SF_QUERY_ALL':
       return sfQueryAll(orgUrl, sid, message.query, message.tooling !== false);
+    case 'SFTK_PII_BLEND_ROWS':
+      return sftkPiiBlendRows(orgUrl, sid, message.tgtOrgUrl, message.objType, message.policy, message.salt, message.recs);
     case 'SF_QUERY_ALL_PART':
       return sfQueryAllPart(orgUrl, sid, message.query, message.tooling !== false, message.next || null);
     case 'SF_TOOLING_DELETE':

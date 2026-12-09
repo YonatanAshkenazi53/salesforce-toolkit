@@ -717,6 +717,11 @@ function sftkFileDriftCompare(pairs, srcFilesByRec, tgtFilesByRec) {
   return { rows, records: rows.length, missingFiles, extraFiles, extraRecords };
 }
 
+// PURE. The fields of one object that the deployment's data blending covers, lower case.
+function sftkScanPiiCovered(policy, objType) {
+  const pre = String(objType || '').toLowerCase() + '.';
+  return Object.keys(policy || {}).filter(k => policy[k] && String(k).toLowerCase().startsWith(pre)).map(k => String(k).slice(pre.length).toLowerCase());
+}
 // PURE. Which fields this deployment's PII policy disguises that the scan needs raw to recognise a record in the
 // target: components of the match key, and fields the record filter names. → { keys: [field], filter: [field] }
 function sftkScanPiiBlind(policy, objType, keyFields, where) {
@@ -841,6 +846,8 @@ async function runDiffScan(profile, node = null, scope = null) {
   }
   const [srcDescFull, tgtDescFull] = await Promise.all([describeFull(srcSess), describeFull(tgtSess)]);
   const srcTypes = new Map((srcDescFull?.fields || []).map(f => [f.name, f.type]));
+  // the fields of this object the deployment's data blending covers, lower case ('' = none)
+  const _piiCov = typeof sftkScanPiiCovered === 'function' ? sftkScanPiiCovered(profile?.piiPolicy, objType) : [];
   const tgtTypes = new Map((tgtDescFull?.fields || []).map(f => [f.name, f.type]));
   const srcNameFld = (srcDescFull?.fields || []).find(f => f.nameField === true)?.name || null;
   const tgtNameFld = (tgtDescFull?.fields || []).find(f => f.nameField === true)?.name || null;
@@ -1044,7 +1051,9 @@ async function runDiffScan(profile, node = null, scope = null) {
       // the flag exists only in an org with Person Accounts on.
       ...(objType === 'Contact' && (side === 'src' ? srcTypes : tgtTypes).has('IsPersonAccount') ? ['IsPersonAccount'] : []),
       ...plan.map(p => side === 'src' ? p.srcSel : p.tgtSel),
-      ...(side === 'tgt' && _stampF ? [_stampF] : [])
+      ...(side === 'tgt' && _stampF ? [_stampF] : []),
+      // data blending: the fields a blended name is made from, so the compare below can ask what a run would write
+      ...(side === 'src' && _piiCov.length ? ['FirstName', 'LastName', 'Name', 'AccountId', 'Company'].filter(f => srcTypes.has(f)) : [])
     ];
     // Child scans also read the raw parent id + the parent's KEY (dot-path)
     // on each side — feeds linkMismatch + the dependency annotations.
@@ -1441,6 +1450,29 @@ async function runDiffScan(profile, node = null, scope = null) {
   // sides). Counted across BOTH compare loops, surfaced on the scan result.
   let phantomFields = 0;
 
+  // A FIELD THE DEPLOYMENT BLENDS IS COMPARED AS THE RUN WOULD WRITE IT (found live 2026-11-21 and again 2026-11-26:
+  // every record written with data blending read Changed for ever - real source value against blended target value).
+  // The background blends the matched source rows with the run's own engine; a field whose blended value is what the
+  // target holds is not a difference, and one whose source value changed since still is.
+  let _blend = null;
+  const _piiCmp = _piiCov.length && profile?.piiSalt ? comparePlan.filter(cp => _piiCov.includes(String(cp.srcField).toLowerCase())).map(cp => cp.srcField) : [];
+  if (_piiCmp.length) {
+    const matched = memRows.map(m => m.sr);
+    for (const [k, sr] of srcByKey) if (tgtByKey.has(k)) matched.push(sr);
+    const slim = sr => { const o = { Id: sr.Id }; for (const f of ['FirstName', 'LastName', 'Name', 'AccountId', 'Company', ..._piiCmp]) if (f in sr) o[f] = sr[f]; return o; };
+    _blend = new Map();
+    for (let i = 0; i < matched.length; i += 2000) {
+      const part = matched.slice(i, i + 2000);
+      const r = await sendBg({ type: 'SFTK_PII_BLEND_ROWS', orgUrl: srcSess.orgUrl, sid: srcSess.sid, tgtOrgUrl: tgtSess.orgUrl, objType, policy: profile.piiPolicy, salt: profile.piiSalt, recs: part.map(slim) });
+      if (!r || r.error || !Array.isArray(r.rows)) {
+        memWarnings.push(`${objType}: 🎭 the blended values could not be worked out (${String((r && r.error) || 'no answer').slice(0, 160)}) — records this deployment wrote with data blending may read Changed although nothing changed. Scan again; updating them meanwhile writes the same blended values again and harms nothing`);
+        _blend = null; break;
+      }
+      part.forEach((sr, j) => { const b = r.rows[j]; if (b && Object.keys(b).length) { const o = Object.assign({}, sr); for (const f of Object.keys(b)) o[f] = b[f].value; _blend.set(sr.Id, o); } });
+    }
+  }
+  const _cmpSrc = sr => (_blend && _blend.get(sr.Id)) || sr;
+
   // M3c — classify the memory-matched pairs with the SAME compare logic the
   // key-matched rows use below (memory decides WHO matches; the compare plan
   // still decides identical vs changed). Root scans only, so no link
@@ -1465,7 +1497,7 @@ async function runDiffScan(profile, node = null, scope = null) {
     try {
       for (const cp of comparePlan) {
         if (linkTrackable && scope?.parentField && cp.srcField === scope.parentField) continue;
-        if (String(cp.srcExtract(sr) ?? '') !== String(cp.tgtExtract(tr) ?? '')) {
+        if (String(cp.srcExtract(_cmpSrc(sr)) ?? '') !== String(cp.tgtExtract(tr) ?? '')) {
           // T7 — same State/Country CODE on both sides: the target's State &
           // Country Picklists rewrite the label on every write, so this
           // difference can NEVER converge. Not drift — don't flag it.
@@ -1527,7 +1559,7 @@ async function runDiffScan(profile, node = null, scope = null) {
         // pair lands in exactly one state bucket, and a record shows in
         // both columns only when BOTH defects genuinely exist.
         if (linkTrackable && scope?.parentField && p.srcField === scope.parentField) continue;
-        if (String(p.srcExtract(sr) ?? '') !== String(p.tgtExtract(tr) ?? '')) {
+        if (String(p.srcExtract(_cmpSrc(sr)) ?? '') !== String(p.tgtExtract(tr) ?? '')) {
           // T7 — phantom State/Country normalization (see above): same code,
           // different label. A row whose ONLY differences are phantom lands
           // in `identical`, because an overwrite could never fix it anyway.

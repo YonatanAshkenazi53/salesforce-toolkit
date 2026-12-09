@@ -15,6 +15,7 @@ extensions containing root files that start with `_`).
 
 ## 1.1.0 — 2026-12-09
 
+- **Data blending: a record you already deployed reads Synced** (2026-12-09). The scan used to compare the source's real value with the blended value in the target, so every record written with data blending was listed under Changed for ever. A blended field is now compared as the run would write it, and updating a record writes the same blended name and e-mail the first run gave it.
 - **You see when the Toolkit was updated** (2026-12-09). The installed version stands beside the name, and the first time you open the Toolkit after an update one line says which version you are on now, with a link to What's New.
 - **Field Cleaner: components from an installed package are marked** (2026-12-09). A flow, Lightning page, layout, validation rule or Apex class that came with a package shows a package badge and no fix button, because Salesforce refuses every change to it. The header counts them apart, the bulk button leaves them out, and one line says what can still be done.
 - **Deploy: the automation ticks stay with the deployment** (2026-12-08). The flows, validation rules and duplicate rules you tick in the Automation panel are remembered for each deployment and target. Open a parents-first step, or another deployment, and come back: the same ones are ticked, like the records you ticked. A flow or rule added to the org since then starts unticked.
