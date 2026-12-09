@@ -405,6 +405,10 @@
   async function boot() {
     // Licence gate — this page opens directly in its own tab, so it carries
     // its own gate rather than trusting whoever opened it (user 2026-08-26).
+    if (typeof sftkTermsGate !== 'function') {   // the licence step did not load: say so and stop, instead of a page whose every action the background refuses (audit 2026-11-28)
+      document.body.insertAdjacentHTML('afterbegin', '<div role="alert" style="margin:16px;padding:14px 16px;border:1px solid #c23934;border-radius:8px;background:#fff;color:#181818;font:14px/1.5 system-ui,sans-serif"><strong>The Toolkit did not start.</strong> Its licence step (sftk-terms.js) could not be loaded, so nothing was read or changed. Reload the extension at chrome://extensions; if this stays, install it again.</div>');
+      return;
+    }
     if (typeof sftkTermsGate === 'function' && !(await sftkTermsGate())) return;
     // Honor the Toolkit's persisted theme (shared styles.css palette) —
     // including OLED: one toolkit-wide preference, and this page must not be

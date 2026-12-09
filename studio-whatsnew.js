@@ -425,8 +425,57 @@ function sftkWhatsNewBoot() {
     }
   });
 }
+// ── After an update: the version on screen, and one line that says it changed ──
+// Audit for the owner's question "will they see a new veersion is out?" (2026-11-28): nothing told the user - only an
+// 8px dot. Now the installed version stands beside the name, and the first open after an update shows one line with
+// the way to What's New. It stays until it is answered (the link or the cross), then never again for that version.
+const SFTK_WN_RAN_KEY = 'sftk_last_run_version';
+// PURE. installed: the manifest's version. lastRun: the version stored on the last acknowledged open ('' = never).
+function sftkWnUpdateNotice(installed, lastRun) {
+  const now = String(installed || '').trim(), was = String(lastRun || '').trim();
+  if (!now) return { show: false, store: false, text: '' };
+  if (!was) return { show: false, store: true, text: '' };          // a first install is not an update
+  if (was === now) return { show: false, store: false, text: '' };
+  return { show: true, store: false, text: 'Updated to version ' + now + ' (from ' + was + ').' };
+}
+async function sftkWnVersionBoot() {
+  let version = '';
+  try { version = String(chrome.runtime.getManifest().version || ''); } catch (_) { return; }
+  if (!version) return;
+  const brand = document.querySelector('.ds-brand-name, .app-brand-name');
+  if (brand && !brand.querySelector('.sftk-ver')) {
+    const v = document.createElement('span');
+    v.className = 'sftk-ver'; v.textContent = 'v' + version; v.title = 'The installed version';
+    v.style.cssText = 'margin-left:8px;font-size:11px;font-weight:500;opacity:.7;letter-spacing:.02em';
+    brand.appendChild(v);
+  }
+  let last = '';
+  try { const d = await chrome.storage.local.get(SFTK_WN_RAN_KEY); last = (d && d[SFTK_WN_RAN_KEY]) || ''; } catch (_) { return; }
+  const n = sftkWnUpdateNotice(version, last);
+  const remember = () => { try { chrome.storage.local.set({ [SFTK_WN_RAN_KEY]: version }); } catch (_) { /* asked again next open */ } };
+  if (n.store) remember();
+  if (!n.show) return;
+  const paint = () => {
+    if (document.getElementById('sftkTermsGate')) { setTimeout(paint, 700); return; }   // never over the licence gate
+    if (document.getElementById('sftkUpdatedBar')) return;
+    const bar = document.createElement('div');
+    bar.id = 'sftkUpdatedBar'; bar.setAttribute('role', 'status');
+    bar.style.cssText = 'position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:9000;display:flex;align-items:center;gap:12px;padding:9px 12px 9px 14px;border-radius:8px;background:#16325c;color:#fff;font:13px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;box-shadow:0 6px 24px rgba(0,0,0,.35)';
+    const txt = document.createElement('span'); txt.textContent = n.text;
+    const go = document.createElement('button'); go.type = 'button'; go.textContent = 'See what is new';
+    go.style.cssText = 'padding:4px 10px;border:1px solid rgba(255,255,255,.7);border-radius:5px;background:transparent;color:#fff;font:inherit;cursor:pointer';
+    const x = document.createElement('button'); x.type = 'button'; x.textContent = '✕'; x.title = 'Close'; x.setAttribute('aria-label', 'Close');
+    x.style.cssText = 'padding:2px 6px;border:0;background:transparent;color:#fff;font:inherit;cursor:pointer;opacity:.8';
+    go.addEventListener('click', () => { remember(); bar.remove(); document.getElementById('dsWhatsNewTop')?.click(); });
+    x.addEventListener('click', () => { remember(); bar.remove(); });
+    bar.append(txt, go, x);
+    document.body.appendChild(bar);
+  };
+  paint();
+}
+function sftkWhatsNewBootAll() { sftkWhatsNewBoot(); sftkWnVersionBoot(); }
 if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', sftkWhatsNewBoot);
+  document.addEventListener('DOMContentLoaded', sftkWhatsNewBootAll);
 } else {
-  sftkWhatsNewBoot();
+  sftkWhatsNewBootAll();
 }

@@ -30,9 +30,10 @@ function sftkTermsVersion() { return 3; }   // 3 = open source under the Apache 
 function sftkTermsKey() { return 'sftk_terms_accepted'; }
 
 // Does this user have to accept right now? PURE — the caller supplies what
-// storage held. Anything unreadable, malformed, or from a NEWER version
-// than this build knows about means "ask again": the only safe direction to
-// fail is toward asking, never toward assuming consent.
+// storage held. Anything unreadable or malformed means "ask again": the only
+// safe direction to fail is toward asking, never toward assuming consent. An
+// acceptance of a NEWER version than this build knows (a newer build ran here
+// before) is honoured, the same rule the background applies (have >= want).
 // stored: { version, acceptedAt } | undefined
 function sftkTermsNeedsAccept(stored, currentVersion) {
   const want = Number(currentVersion);
@@ -153,6 +154,14 @@ async function sftkTermsGate() {
         </div>
       </div>`;
     document.body.appendChild(host);
+    // NOTHING BEHIND THE GATE OPENS OR ANSWERS WHILE IT IS UP (audit 2026-11-28: Ctrl+K, the Activity feed, What's New
+    // and Report were wired before the gate and worked behind its overlay). The rest of the page is inert - no focus,
+    // no click - and a key pressed outside the dialog never reaches the page's shortcuts.
+    const shut = [...document.body.children].filter(el => el !== host && !el.inert);
+    for (const el of shut) el.inert = true;
+    const keys = e => { if (!host.contains(e.target)) { e.stopImmediatePropagation(); e.preventDefault(); const c = host.querySelector('#sftkTermsCb, button'); if (c) c.focus(); } else if (!(e.key === 'Tab' || e.key === ' ' || e.key === 'Enter')) e.stopImmediatePropagation(); };
+    window.addEventListener('keydown', keys, true);
+    const open = () => { for (const el of shut) el.inert = false; window.removeEventListener('keydown', keys, true); };
 
     const cb = host.querySelector('#sftkTermsCb');
     const yes = host.querySelector('#sftkTermsYes');
@@ -171,12 +180,17 @@ async function sftkTermsGate() {
         await chrome.storage.local.set({
           [key]: sftkTermsRecord(sftkTermsVersion(), new Date().toISOString()),
         });
-      } catch (_) {
-        // Could not record it. Let them through for THIS session — refusing
-        // to run because storage is broken helps nobody — but say so, so the
-        // repeat prompt next launch is not a mystery.
-        alert('Your acceptance could not be saved, so you will be asked again next time.');
+      } catch (e) {
+        // Could not record it. The background reads the same record and refuses every action without it, so letting
+        // the page through gave a Toolkit where nothing worked and nothing said why (audit 2026-11-28). The gate
+        // stays, says what happened and what to do, and Accept can be pressed again.
+        let msg = host.querySelector('#sftkTermsErr');
+        if (!msg) { msg = document.createElement('div'); msg.id = 'sftkTermsErr'; msg.setAttribute('role', 'alert'); msg.style.cssText = 'margin-top:12px;padding:9px 11px;border:1px solid #c23934;border-radius:6px;background:#fdf3f2;color:#181818;font-size:12.5px;line-height:1.45'; yes.parentElement.before(msg); }
+        msg.textContent = 'Your acceptance could not be saved (' + String((e && e.message) || e || 'storage did not answer').slice(0, 140) + '), and the Toolkit cannot run without it. Press Accept and continue again; if it keeps failing, free some space in Chrome or reload the extension at chrome://extensions.';
+        yes.disabled = false;
+        return;
       }
+      open();
       host.remove();
       resolve(true);
     });

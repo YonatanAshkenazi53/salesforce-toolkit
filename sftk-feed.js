@@ -239,7 +239,7 @@ function sftkFeedTime(iso) {
   document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('sftkFeedBtn')?.addEventListener('click', open);
     // studio.html#/activity (the Toolkit's link): the feed opens over the page
-    if (studio() && /^#\/activity\b/.test(location.hash || '')) setTimeout(open, 700);
+    if (studio() && /^#\/activity\b/.test(location.hash || '')) { const go = () => { if (document.getElementById('sftkTermsGate')) setTimeout(go, 700); else open(); }; setTimeout(go, 700); }   // never over the licence gate (audit 2026-11-28)
   });
   try { chrome.storage.onChanged.addListener((changes, area) => { if (area === 'local' && changes.sftk_history && document.getElementById('sftkFeedList')) paint(); }); } catch (_) { /* outside the extension */ }
   if (typeof window !== 'undefined') window.sftkFeedOpen = open;

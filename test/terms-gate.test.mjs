@@ -177,7 +177,10 @@ describe('the gate cannot be walked past', () => {
   });
 
   it('storage failure does not silently record a consent that was not saved', () => {
-    expect(SRC).toContain('you will be asked again next time');
+    // 2026-12-09: the page is no longer let through for the session (the background refused every action anyway);
+    // the gate stays and says what to do
+    expect(SRC).toContain('Your acceptance could not be saved (');
+    expect(SRC).not.toContain('you will be asked again next time');
   });
 });
 
