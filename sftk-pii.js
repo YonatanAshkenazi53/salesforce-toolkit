@@ -267,17 +267,20 @@ function sftkPiiTreatmentForDetected(detected) {
 }
 
 // 2026-12-11 — PURE. The treatments whose values REPEAT by design (the other side of sftkPiiOwnValuePattern):
-// what repeats, in words that fit after "because" / a dash, or '' for a treatment that does not. A unique field
+// what repeats, in words that fit after "because" / a dash, or '' for a treatment that does not. The e-mail made
+// from the blended name is one of them: it follows the record's name parts, so two records of one name share it. A unique field
 // written with one of these gets the same value on two records, and the target refuses the second.
 function sftkPiiRepeatWords(treatment) {
   const words = {
-    'city': 'different cities can become the same city (the list holds 30 names)',
+    'city': 'different cities can become the same city (the list holds 30 names, 10 in Hebrew)',
     'postal': 'different postal codes can become the same code',
     'postal-area': 'the area part is kept, so different postal codes can become the same code',
     'date-shift': 'different dates can land on the same day',
     'picklist-pick': 'the list holds only a few values, so different values become the same one',
     'first-name': 'different people can get the same first name',
     'last-name': 'different people can get the same last name',
+    // the address is made from the record's blended name and its Account's domain, not from the address it replaces
+    'email-person': 'two people with the same name on the same Account get the same address',
   };
   return Object.prototype.hasOwnProperty.call(words, treatment) ? words[treatment] : '';
 }

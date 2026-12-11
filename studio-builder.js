@@ -2560,7 +2560,7 @@ function bldPiiTreatmentOptions(fieldType) {
 // `of` names the record or the field the example assumes, where the value alone does not decide it. PURE.
 function bldPiiTreatmentGuide() {
   return {
-    'email-person': { how: 'Built from the blended first and last name of the same record, on a .invalid domain named after a made-up company that follows the record\'s Account, so the address agrees with the name fields and cannot receive mail.',
+    'email-person': { how: 'Built from the blended first and last name of the same record, on a .invalid domain named after a made-up company that follows the record\'s Account, so the address agrees with the name fields and cannot receive mail; two people with the same name on the same Account get the same address.',
       from: 'dana.levi@acme.com', to: 'oded.iyer@harvest.invalid', of: 'on the record of Dana Levi, whose name is blended to Oded Iyer' },
     'email': { how: 'A ten-character code computed from the address, at masked.invalid, a domain that cannot receive mail.',
       from: 'dana.levi@acme.com', to: '31pe5f0q9w@masked.invalid' },
@@ -2580,7 +2580,7 @@ function bldPiiTreatmentGuide() {
       from: 'Acme Corp', to: 'Prairie Inc' },
     'street': { how: 'A house number and a street name from a built-in list, chosen by the value; a Hebrew address becomes a Hebrew street.',
       from: '1 Market St', to: '33 Forest Ave' },
-    'city': { how: 'Another city name from a built-in list of 30, chosen by the value, so the same city always becomes the same one and two cities can become the same one.',
+    'city': { how: 'Another city name from a built-in list (30 names, 10 in Hebrew), chosen by the value, so the same city always becomes the same one and two cities can become the same one.',
       from: 'Austin', to: 'Ashford' },
     'postal': { how: 'Every digit is replaced by a digit and every letter by a letter, computed from the value; spaces, dashes and the length stay.',
       from: '78767', to: '80048' },
@@ -2592,7 +2592,7 @@ function bldPiiTreatmentGuide() {
       from: '123-45-6789', to: '901-02-4533' },
     'credit-card': { how: 'A 16-digit number that opens with 4: fourteen digits computed from the value and a last digit that makes the card check (Luhn) pass.',
       from: '4539578763621486', to: '4884620527510273' },
-    'card-last4': { how: 'The first digit (the brand), the length and the last four digits stay; the digits between are computed from the value, and one of them is set so the card check (Luhn) passes.',
+    'card-last4': { how: 'The first digit (the brand) stays when it is 3 to 6 and is written as 4 otherwise, and the length and the last four digits stay; the digits between are computed from the value, and one of them is set so the card check (Luhn) passes.',
       from: '4539 5787 6362 1486', to: '4112 0399 5840 1486' },
     'iban': { how: 'The country and the length stay, the account part becomes digits computed from the value, and the two check digits are worked out again.',
       from: 'DE44500105175407324931', to: 'DE83768440664544525645' },

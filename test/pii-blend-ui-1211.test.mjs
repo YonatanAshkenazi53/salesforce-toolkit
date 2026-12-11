@@ -14,7 +14,7 @@ const read = f => readFileSync(join(root, f), 'utf8');
 const LIB = read('sftk-pii.js'), B = read('studio-builder.js'), CSS = read('studio.css');
 
 const api = new Function(`${LIB}\n${B.slice(B.indexOf('function bldPiiTreatmentOptions'), B.indexOf('// A rule from a treatment value, and back.'))}
-return { sftkPiiSuggest, sftkPiiRepeatWords, sftkPiiOwnValuePattern, sftkPiiPatternListV2, sftkPiiMaskValue, sftkPiiHashHex, sftkPiiPersona,
+return { sftkPiiSuggest, sftkPiiRepeatWords, sftkPiiStreetLists, sftkPiiOwnValuePattern, sftkPiiPatternListV2, sftkPiiMaskValue, sftkPiiHashHex, sftkPiiPersona,
   sftkPiiPersonaSeed, sftkPiiDomainSeed, bldPiiTreatmentOptions, bldPiiTreatmentGuide, bldPiiGuideExample, bldPiiUniqueWarning };`)();
 
 const F = (name, type, extra) => ({ name, type: type || 'string', length: 255, createable: true, ...(extra || {}) });
@@ -26,7 +26,7 @@ describe('a unique field is not offered a treatment that repeats', () => {
     expect(s.treatment).toEqual({ strategy: 'hash' });
     expect(s.pattern).toBeUndefined();
     expect(s.swapped).toBe('city');
-    expect(s.reason).toMatch(/address component; must be unique — different cities can become the same city \(the list holds 30 names\), so a pseudonym is suggested instead/);
+    expect(s.reason).toMatch(/address component; must be unique — different cities can become the same city \(the list holds 30 names, 10 in Hebrew\), so a pseudonym is suggested instead/);
   });
   it('the same field when it is not unique keeps its natural suggestion', () => {
     const s = one('Contact', F('Home_City__c'));
@@ -51,10 +51,28 @@ describe('a unique field is not offered a treatment that repeats', () => {
     expect(s.reason).toMatch(/external ID — different people can get the same last name, so a pseudonym is suggested instead/);
   });
   it('a suggestion that already gives every value a value of its own stays', () => {
-    expect(one('Contact', F('Work_Email__c', 'email', { unique: true, length: 80 })).treatment).toEqual({ strategy: 'pattern', pattern: 'email-person' });
     expect(one('Contact', F('Custom_12__c', 'string', { unique: true, externalId: true }), ['039128053', '450761556', '123456782']).treatment).toEqual({ strategy: 'pattern', pattern: 'il-id' });
     expect(one('Contact', F('Tax_Id__c', 'string', { unique: true })).treatment).toEqual({ strategy: 'hash' });   // a pseudonym already: nothing swapped
     expect(one('Contact', F('Tax_Id__c', 'string', { unique: true })).swapped).toBeUndefined();
+  });
+  it('a unique e-mail field: the address made from the name repeats for two people of one name, so a pseudonym', async () => {
+    const s = one('Contact', F('Work_Email__c', 'email', { unique: true, length: 80 }));
+    expect(s.treatment).toEqual({ strategy: 'hash' });
+    expect(s.swapped).toBe('email-person');
+    expect(s.reason).toMatch(/must be unique — two people with the same name on the same Account get the same address, so a pseudonym is suggested instead/);
+    expect(one('Contact', F('Work_Email__c', 'email', { length: 80 })).treatment).toEqual({ strategy: 'pattern', pattern: 'email-person' });
+    // a text external ID whose values are e-mails is suggested the same treatment, and swapped the same way
+    expect(one('Contact', F('Key__c', 'string', { externalId: true }), ['a@x.com', 'b@y.org', 'c@z.net']).swapped).toBe('email-person');
+    // the engine, seeded the way a run seeds it: two Contacts named John Smith of one Account, two addresses
+    const reg = {}, got = { 'email-person': [], hash: [] };
+    for (const r of [{ FirstName: 'John', LastName: 'Smith', AccountId: '001A', Email: 'john.smith@acme.com' }, { FirstName: 'John', LastName: 'Smith', AccountId: '001A', Email: 'jsmith2@other.com' }]) {
+      const persona = api.sftkPiiPersona(await api.sftkPiiHashHex(api.sftkPiiPersonaSeed(r, ''), 'k'), false, reg, { first: r.FirstName, last: r.LastName, full: 'John Smith' });
+      const domain = api.sftkPiiPersona(await api.sftkPiiHashHex(api.sftkPiiDomainSeed(r), 'k'), false).domain;
+      got['email-person'].push((await api.sftkPiiMaskValue(r.Email, { type: 'email', length: 80 }, 'k', { strategy: 'pattern', pattern: 'email-person' }, { persona, domain, reg })).value);
+      got.hash.push((await api.sftkPiiMaskValue(r.Email, { type: 'email', length: 80 }, 'k', { strategy: 'hash' }, { reg })).value);
+    }
+    expect(got['email-person'][0]).toBe(got['email-person'][1]);
+    expect(got.hash[0]).not.toBe(got.hash[1]);
   });
   it('a type a pseudonym cannot be written to keeps its suggestion (the row then carries the note)', () => {
     const s = one('Contact', F('Birthdate', 'date', { unique: true }));
@@ -74,8 +92,8 @@ describe('a unique field is not offered a treatment that repeats', () => {
 
 describe('sftkPiiRepeatWords — which treatments repeat by design', () => {
   const ids = api.sftkPiiPatternListV2().map(p => p.id);
-  it('exactly these seven, each with words; nothing else', () => {
-    expect(ids.filter(id => api.sftkPiiRepeatWords(id)).sort()).toEqual(['city', 'date-shift', 'first-name', 'last-name', 'picklist-pick', 'postal', 'postal-area']);
+  it('exactly these eight, each with words; nothing else', () => {
+    expect(ids.filter(id => api.sftkPiiRepeatWords(id)).sort()).toEqual(['city', 'date-shift', 'email-person', 'first-name', 'last-name', 'picklist-pick', 'postal', 'postal-area']);
     for (const id of ['hash', 'null', 'digits', '', undefined, 'toString', 'constructor']) expect(api.sftkPiiRepeatWords(id)).toBe('');
   });
   it('the worker copies in background.js are the same text', () => {
@@ -106,7 +124,7 @@ describe('bldPiiUniqueWarning — the note on a row', () => {
   const str = api.bldPiiTreatmentOptions('string');
   it('a unique field with a repeating treatment: what goes wrong and what to choose', () => {
     const w = api.bldPiiUniqueWarning({ unique: true }, 'city', str);
-    expect(w).toBe('This field must be unique. With this treatment different cities can become the same city (the list holds 30 names), so two records can get the same value and the target refuses the second one. Choose "pseudonym" or "Digits (keep length)" instead: each gives every different value a value of its own.');
+    expect(w).toBe('This field must be unique. With this treatment different cities can become the same city (the list holds 30 names, 10 in Hebrew), so two records can get the same value and the target refuses the second one. Choose "pseudonym" or "Digits (keep length)" instead: each gives every different value a value of its own.');
   });
   it('an external ID that is not unique: the upsert is what stops', () => {
     const w = api.bldPiiUniqueWarning({ externalId: true }, 'first-name', str);
@@ -119,12 +137,15 @@ describe('bldPiiUniqueWarning — the note on a row', () => {
   it('nothing to say: the field is not unique, or the treatment does not repeat', () => {
     expect(api.bldPiiUniqueWarning({}, 'city', str)).toBe('');
     expect(api.bldPiiUniqueWarning(null, 'city', str)).toBe('');
-    for (const t of ['hash', 'digits', 'null', 'person-name', 'email-person', 'street', 'il-id']) expect(api.bldPiiUniqueWarning({ unique: true, externalId: true }, t, str), t).toBe('');
+    for (const t of ['hash', 'digits', 'null', 'person-name', 'email', 'street', 'il-id']) expect(api.bldPiiUniqueWarning({ unique: true, externalId: true }, t, str), t).toBe('');
+  });
+  it('a unique e-mail field written from the name: the note names the pseudonym, the one alternative its list holds', () => {
+    expect(api.bldPiiUniqueWarning({ unique: true }, 'email-person', api.bldPiiTreatmentOptions('email'))).toBe('This field must be unique. With this treatment two people with the same name on the same Account get the same address, so two records can get the same value and the target refuses the second one. Choose "pseudonym" instead: it gives every different value a value of its own.');
   });
   it('every warning ends with what to do', () => {
-    for (const t of ['city', 'postal', 'postal-area', 'date-shift', 'picklist-pick', 'first-name', 'last-name'])
+    for (const t of ['city', 'postal', 'postal-area', 'date-shift', 'picklist-pick', 'first-name', 'last-name', 'email-person'])
       for (const d of [{ unique: true }, { externalId: true }])
-        for (const opts of [str, [], api.bldPiiTreatmentOptions('date')])
+        for (const opts of [str, [], api.bldPiiTreatmentOptions('date'), api.bldPiiTreatmentOptions('email')])
           expect(api.bldPiiUniqueWarning(d, t, opts)).toMatch(/Choose "[^"]+"( or "[^"]+")? instead/);
   });
 });
@@ -201,6 +222,12 @@ describe('every treatment of the list: one sentence of how it works, and one exa
     // card, last four kept
     expect(guide['card-last4'].to.slice(-4)).toBe(guide['card-last4'].from.slice(-4));
     expect(guide['card-last4'].to[0]).toBe(guide['card-last4'].from[0]);
+    // ...and a first digit outside 3 to 6 is written as 4, as the sentence says
+    expect((await mask('2221 0012 3456 7890', 'card-last4'))).toMatch(/^4[0-9]{3} [0-9]{4} [0-9]{4} 7890$/);
+    expect(guide['card-last4'].how).toMatch(/stays when it is 3 to 6 and is written as 4 otherwise/);
+    // the city lists: 30 names, 10 in Hebrew, as the sentence and the unique note say
+    expect([api.sftkPiiStreetLists().city.length, api.sftkPiiStreetLists().cityHe.length]).toEqual([30, 10]);
+    expect(guide.city.how).toContain('(30 names, 10 in Hebrew)');
   });
 });
 
