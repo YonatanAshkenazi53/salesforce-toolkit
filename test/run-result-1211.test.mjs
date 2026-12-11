@@ -34,7 +34,6 @@ const LOG = [
   // the engine's lines, as the run keeps them (each with the step it came from)
   'insert: ℹ Account: 🔗 these lookups are filled by finding the record with the same Name in the target: ParentId, OwnerId. To leave one empty, choose 🚫 Set null for it in Lookup Resolution.',
   'insert: ℹ Account.ParentId: 9/10 lookups resolved via Account.Name in the target — the other 1 are inserted with an empty ParentId and connected after insert if this run creates the Account they point at',
-  'insert: ℹ Contact.AccountId: 62/62 lookups resolved via Account.Name in the target',
   'insert: ℹ Account: 🎭 data blending: 80 value(s) written disguised, 3 left empty, 1 set to a fixed value. The same value is disguised the same way on every run from this PC.',
   'insert: ℹ Contact: 🎭 data blending: 1,240 value(s) written disguised. The same value is disguised the same way on every run from this PC.',
   'insert: ℹ Account: written 50 at a time (this deployment\'s batch size): 1 request(s) to Salesforce instead of 1.',
@@ -120,13 +119,22 @@ describe('sftkRunResult: a replayed run', () => {
 
   it('the notes of the engine as facts: lookups by name, data blending, batch size, audit, remembered, identity, dry run', () => {
     const by = Object.fromEntries(r.facts.map(x => [x.key, x.text]));
-    expect(by.lookups).toBe('Lookups filled by name: 71 of 72');
+    expect(by.lookups).toBe('Lookups filled by name: 2 field(s), 1 value(s) had no match in the target when written');   // the engine names a count only for a field with values left without a match: never "N of M" over the run
     expect(by.blending).toBe('Data blending: 1,340 blended value(s), 3 left empty, 1 set to a fixed value');
     expect(by.batch).toBe('Batch size: 50');
     expect(by.audit).toBe('Audit after the write: 38 record(s) read back, nothing readable found');
     expect(by.remembered).toBe('Remembered: 98 new record(s) paired with their source');
     expect(by.identity).toBe('Identity field: SFTK_Source_Id__c');
     expect(by.dry).toBe('Same as the dry run');
+  });
+  it('lookups: a field resolved in full writes no count line, so the fact never reads as N of M of the run', () => {
+    const only = R.sftkRunResult({ status: 'success', summary: { Contact: { inserted: 62 } } }, ['insert: ℹ Contact: 🔗 these lookups are filled by finding the record with the same Name in the target: AccountId. To leave one empty, choose 🚫 Set null for it in Lookup Resolution.'], {});
+    expect(only.facts.find(x => x.key === 'lookups').text).toBe('Lookups filled by name: 1 field(s)');
+    const ext = R.sftkRunResult({ status: 'partial', summary: { Contact: { inserted: 62 } } }, ['insert: Contact.AccountId: 60/62 lookups resolved via Account.Ext_Id__c — 2 record(s) will have null AccountId: the target holds no Account with the same Ext_Id__c, and Account is not part of this run.'], {});
+    const x = ext.facts.find(y => y.key === 'lookups');
+    expect(x.text).toBe('Lookups matched in the target: 1 field(s), 2 value(s) had no match in the target when written');   // matched on another field than Name: not called "by name"
+    expect(x.title).toContain('Contact.AccountId');
+    expect(x.title).toContain('Step by step below');
   });
   it('data blending screens never say fake or fabricated', () => {
     const all = JSON.stringify({ c: r.cards.map(c => [c.title, c.todo]), f: r.facts });
@@ -245,7 +253,8 @@ describe('the page', () => {
     expect(H(r, 'table') + H(r, 'notes')).toBe(H(r));
   });
   it('the run hands its result to the top of the log, and a run that did not finish opens the fold', () => {
-    expect(REC).toContain("tableHtml: _runRes ? _recRunResultHtml(_runRes, 'table') : '', resultHtml: _runRes ? _recRunResultHtml(_runRes, 'notes') : '', openSteps: !!(_runRes && _runRes.openSteps)");
+    expect(REC).toContain("tableHtml: _runRes ? _runRes.tableHtml : '', resultHtml: _runRes ? _runRes.resultHtml : '', openSteps: !!(_runRes && _runRes.openSteps)");
+    expect(REC).toContain("_runRes = { tableHtml: _recRunResultHtml(_rr, 'table'), resultHtml: _recRunResultHtml(_rr, 'notes'), openSteps: !!_rr.openSteps };");   // inside the try: a throw never leaves the run flagged active
     expect(REC).toContain("+ _recProbeTableHtml(o.table) + (o.tableHtml || '')");
     expect(REC).toContain("+ (o.resultHtml || '')");
     expect(REC).toContain('if (o.openSteps) d.open = true;');

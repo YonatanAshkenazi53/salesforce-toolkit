@@ -4449,12 +4449,13 @@ async function runReconcile(profile, objType, buckets, opts) {
   try {
     if (typeof sftkRunResult === 'function' && _endEntry && _endEntry.id === runId) {
       const _logLines = prog ? [...prog.querySelectorAll('.ds-prog-row')].filter(n => !n.classList.contains('ds-prog-note') && !n.classList.contains('ds-prog-block') && !n.classList.contains('ds-prog-card')).map(n => ({ text: n.textContent, cls: n.className })) : [];
-      _runRes = sftkRunResult({ ..._endEntry, ...(stoppedWhy ? { stopped: stoppedWhy } : {}) }, [..._logLines, ...allErrors]);
+      const _rr = sftkRunResult({ ..._endEntry, ...(stoppedWhy ? { stopped: stoppedWhy } : {}) }, [..._logLines, ...allErrors]);
+      _runRes = { tableHtml: _recRunResultHtml(_rr, 'table'), resultHtml: _recRunResultHtml(_rr, 'notes'), openSteps: !!_rr.openSteps };   // drawn here: a throw must not leave the run flagged active
     }
   } catch (_) { _runRes = null; /* the result is drawn without its table */ }
   window._sftkRunRecs = { map: runRecs, profile, srcOf: runSrcOf };
   _recRunVerdictTop(prog, runStatus, (runStatus === 'success' && !stoppedWhy) ? `✅ Deploy complete: ${Number(totalOk || 0).toLocaleString('en-US')} record(s) written.` : `${endLine.icon} ${endLine.text.replace(' — refreshing state…', '')}`,
-    { real: true, fold: true, drawersHtml: _recRunDrawersHtml(_drawers, profile.targetOrg, profile.sourceOrg), tableHtml: _runRes ? _recRunResultHtml(_runRes, 'table') : '', resultHtml: _runRes ? _recRunResultHtml(_runRes, 'notes') : '', openSteps: !!(_runRes && _runRes.openSteps) });
+    { real: true, fold: true, drawersHtml: _recRunDrawersHtml(_drawers, profile.targetOrg, profile.sourceOrg), tableHtml: _runRes ? _runRes.tableHtml : '', resultHtml: _runRes ? _runRes.resultHtml : '', openSteps: !!(_runRes && _runRes.openSteps) });
   window._sftkRunActive = false;
   eid('dsRunPauseBar')?.remove();
   // The run is in History from here on, and what follows still reads both orgs and then clears every selection. A
@@ -6553,7 +6554,7 @@ function sftkRunResult(entry, lines, o) {
   // what the run left out without Salesforce refusing it: said by the log, per object
   const skips = {};
   const skip = (obj, n, why) => { if (!obj || !n) return; (skips[obj] = skips[obj] || []).push({ n, why }); };
-  const blend = { hashed: 0, nulled: 0, fixed: 0, seen: false }, byName = { fields: new Set(), hit: 0, of: 0 }, batches = new Set();
+  const blend = { hashed: 0, nulled: 0, fixed: 0, seen: false }, byName = { fields: new Set(), named: 0, miss: 0 }, batches = new Set();
   let remembered = 0, auditOk = 0, auditFail = '', stamped = '', noStamp = '', dry = '';
   for (const t of L) {
     let m;
@@ -6579,8 +6580,8 @@ function sftkRunResult(entry, lines, o) {
       const g = re => { const x = re.exec(m[1]); return x ? num(x[1]) : 0; };
       blend.hashed += g(/([\d,]+) value\(s\) written disguised/); blend.nulled += g(/([\d,]+) left empty/); blend.fixed += g(/([\d,]+) set to a fixed value/);
     }
-    if ((m = /(\w+): (?:🔗 )?these lookups are filled by finding the record with the same Name in the target: (.+?)\. To leave/.exec(t))) for (const x of m[2].split(',')) byName.fields.add(`${m[1]}.${x.trim()}`);
-    if ((m = /(\w+\.\w+): ([\d,]+)\/([\d,]+) lookups resolved via/.exec(t))) { byName.fields.add(m[1]); byName.hit += num(m[2]); byName.of += num(m[3]); }
+    if ((m = /(\w+): (?:🔗 )?these lookups are filled by finding the record with the same Name in the target: (.+?)\. To leave/.exec(t))) for (const x of m[2].split(',')) { byName.fields.add(`${m[1]}.${x.trim()}`); byName.named++; }
+    if ((m = /(\w+\.\w+): ([\d,]+)\/([\d,]+) lookups resolved via/.exec(t))) { byName.fields.add(m[1]); byName.miss += Math.max(0, num(m[3]) - num(m[2])); }   // the engine writes this line only for a field with values left without a match
     if ((m = /written ([\d,]+) at a time \(this deployment's batch size\)/.exec(t))) batches.add(num(m[1]));
     if ((m = /([\d,]+) new record\(s\) remembered with the source record/.exec(t))) remembered += num(m[1]);
     if ((m = /each new record carries its source record's Id in (\w+)/.exec(t))) stamped = m[1];
@@ -6633,7 +6634,8 @@ function sftkRunResult(entry, lines, o) {
   }
 
   // the engine's notes, each as a few words (the whole line stays in the step-by-step log)
-  if (byName.fields.size) out.facts.push({ key: 'lookups', text: byName.of ? `Lookups filled by name: ${f(byName.hit)} of ${f(byName.of)}` : `Lookups filled by name: ${f(byName.fields.size)} field(s)`, title: [...byName.fields].join(', ') });
+  if (byName.fields.size) out.facts.push({ key: 'lookups', text: `${byName.named ? 'Lookups filled by name' : 'Lookups matched in the target'}: ${f(byName.fields.size)} field(s)${byName.miss ? `, ${f(byName.miss)} value(s) had no match in the target when written` : ''}`,
+    title: [...byName.fields].join(', ') + (byName.miss ? '. Step by step below says, per field, what happened to the values without a match.' : '') });
   if (blend.seen) out.facts.push({ key: 'blending', text: `Data blending: ${[`${f(blend.hashed)} blended value(s)`, blend.nulled ? `${f(blend.nulled)} left empty` : '', blend.fixed ? `${f(blend.fixed)} set to a fixed value` : ''].filter(Boolean).join(', ')}`, title: 'The same value is blended the same way on every run from this computer.' });
   if (batches.size) out.facts.push({ key: 'batch', text: `Batch size: ${[...batches].map(f).join(', ')}`, title: 'The batch size of this deployment: how many records go to Salesforce in one request.' });
   if (auditOk) out.facts.push({ key: 'audit', text: `Audit after the write: ${f(auditOk)} record(s) read back, nothing readable found`, title: 'The written records were read back and searched for values that look like an e-mail, a phone, a card or an ID number outside the blended fields.' });
