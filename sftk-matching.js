@@ -820,11 +820,14 @@ function sftkMatchSuggestionsOfDepth(fields, depth, opts) {
 // every field in it earns its place: it must name more records alone than each key made of fewer of its fields, and
 // more than the best single field. A field whose values never meet across the orgs while another field pairs records
 // (a photo URL, an org's own id kept in a text field) is unique and useless: it is set apart, not ranked.
+// A candidate marked later (2026-12-11: a date or a number in the key of a parent, which the target cannot be asked
+// by) is never a key alone and never leads one: it is left out of singles and of what a combination must beat, a
+// combination holds at least one field that is not later, and that field comes first. opts.depth: 1 to 4.
 // PURE. Returns { singles, combos, apart } — keys as [{ fields, score, exact, src, tgt, cross, gain }], best first;
 // apart: the names of the fields set aside.
 function sftkRankMatchKeys(srcRecs, tgtRecs, cands, opts) {
   const o = opts || {};
-  const depth = Math.min(3, Math.max(1, Number(o.depth) || 1));
+  const depth = Math.min(4, Math.max(1, Number(o.depth) || 1));
   const poolSize = Math.max(2, Number(o.pool) || 8);
   const norm = o.normalize || {};
   const SEP = String.fromCharCode(1);
@@ -845,6 +848,8 @@ function sftkRankMatchKeys(srcRecs, tgtRecs, cands, opts) {
   const alone = k => { let u = 0; for (const c of k.keyCounts.values()) if (c === 1) u++; return u; };
   const KIND = { 'external ID': 0, unique: 1, name: 2 };
   const kindOf = name => { const c = C.find(x => x.name === name); return c && c.kind in KIND ? KIND[c.kind] : 3; };
+  const LATER = new Set(C.filter(c => c.later).map(c => c.name));
+  const usable = fields => fields.some(f => !LATER.has(f));
   const memo = new Map();
   const evalKey = fields => {
     const sig = [...fields].sort().join(SEP);
@@ -860,27 +865,102 @@ function sftkRankMatchKeys(srcRecs, tgtRecs, cands, opts) {
   const meets = r => r.cross.matchedUnique + r.cross.ambiguous;
   const somePair = S.length > 0 && T.length > 0 && held.some(r => r.cross.matchedUnique > 0);
   const apart = somePair ? held.filter(r => meets(r) === 0).map(r => r.fields[0]) : [];
-  const singles = held.filter(r => !apart.includes(r.fields[0])).sort(better);
-  if (depth < 2 || singles.length < 2) return { singles, combos: [], apart };
+  const ranked = held.filter(r => !apart.includes(r.fields[0])).sort(better);
+  const singles = ranked.filter(r => usable(r.fields));
+  if (depth < 2 || ranked.length < 2 || !singles.length) return { singles, combos: [], apart };
   // the fields worth combining: the ones with the most different values, whatever they name alone (a city names no
   // record alone and still splits two people of one name)
   const spread = r => Math.min(...[r.src, r.tgt].filter(k => k.total > 0).map(k => k.keyCounts.size / k.total));
-  const pool = [...singles].sort((a, b) => spread(b) - spread(a) || better(a, b)).slice(0, poolSize).map(r => r.fields[0]);
-  const order = fields => [...fields].sort((a, b) => kindOf(a) - kindOf(b) || evalKey([b]).exact - evalKey([a]).exact || a.localeCompare(b));
+  const pool = [...ranked].sort((a, b) => spread(b) - spread(a) || better(a, b)).slice(0, poolSize).map(r => r.fields[0]);
+  if (!usable(pool)) pool[pool.length - 1] = singles[0].fields[0];
+  const order = fields => [...fields].sort((a, b) => (LATER.has(a) - LATER.has(b)) || kindOf(a) - kindOf(b) || evalKey([b]).exact - evalKey([a]).exact || a.localeCompare(b));
   const combos = [];
   const subsets = fields => { const out = []; for (let m = 1; m < (1 << fields.length) - 1; m++) out.push(fields.filter((_, i) => m & (1 << i))); return out; };
   const tryKey = fields => {
+    if (!usable(fields)) return;
     const r = evalKey(fields);
-    const under = Math.max(...subsets(fields).map(s => evalKey(s).exact));
+    const under = Math.max(...subsets(fields).filter(usable).map(s => evalKey(s).exact));
     if (somePair && meets(r) === 0) return;
     if (r.exact > under + 1e-9 && r.exact > singles[0].exact + 1e-9) combos.push({ ...r, fields: order(fields), gain: r.exact - under });
   };
   for (let a = 0; a < pool.length; a++) for (let b = a + 1; b < pool.length; b++) {
     tryKey([pool[a], pool[b]]);
-    if (depth >= 3) for (let c = b + 1; c < pool.length; c++) tryKey([pool[a], pool[b], pool[c]]);
+    if (depth >= 3) for (let c = b + 1; c < pool.length; c++) {
+      tryKey([pool[a], pool[b], pool[c]]);
+      if (depth >= 4) for (let d = c + 1; d < pool.length; d++) tryKey([pool[a], pool[b], pool[c], pool[d]]);
+    }
   }
   combos.sort(better);
   return { singles, combos, apart };
+}
+
+// The fields of an object a key of its own records can be made of, from its describe: what sftkRankMatchKeys is given
+// to measure for the builder's Suggestions (2026-12-11). The same fields sftkMatchSuggestionsOfDepth builds its list
+// of - external IDs, unique fields, the name, e-mail, phone, short text, and a single-object lookup by the name of
+// the record it points at - with nothing picked by the name of a field: the records decide. A lookup by name is marked
+// later, as in that list: it is never a key alone and never the first field of one.
+// PURE. Returns [{ name, label, kind, type, later }]; kind is 'external ID' | 'unique' | 'name' | ''.
+function sftkMatchKeyCandidates(fields) {
+  const fs = (Array.isArray(fields) ? fields : []).filter(Boolean);
+  const SYS = new Set(['Id', 'OwnerId', 'CreatedById', 'LastModifiedById', 'RecordTypeId', 'MasterRecordId', 'SystemModstamp', 'CreatedDate', 'LastModifiedDate']);
+  const textish = f => ['string', 'email', 'phone', 'url'].includes(f.type) && !f.calculated && !f.autoNumber && f.createable !== false && !f.deprecatedAndHidden && (f.type !== 'string' || (f.length || 0) <= 255);
+  const out = [], seen = new Set();
+  const push = (f, kind) => { if (seen.has(f.name)) return; seen.add(f.name); out.push({ name: f.name, label: f.label || f.name, kind, type: f.type || '', later: f.type === 'reference' }); };
+  const own = fs.filter(f => f.name && !SYS.has(f.name) && f.type !== 'id');
+  own.filter(f => f.externalId === true).forEach(f => push(f, 'external ID'));
+  own.filter(f => f.unique === true).forEach(f => push(f, 'unique'));
+  own.filter(f => f.nameField === true && !f.autoNumber).forEach(f => push(f, 'name'));
+  const text = own.filter(textish);
+  [...text.filter(f => !/^Person/.test(f.name)), ...text.filter(f => /^Person/.test(f.name))].forEach(f => push(f, ''));
+  own.filter(f => f.type === 'reference' && f.relationshipName && (f.referenceTo || []).length === 1 && !f.polymorphicForeignKey && f.createable !== false)
+    .forEach(f => push({ name: `${f.relationshipName}.Name`, label: `${f.label || f.name} (by name)`, type: 'reference' }, ''));
+  return out;
+}
+
+// The builder's Suggestions of a chosen depth, from a ranking (sftkRankMatchKeys) - one list, in the ranking's order,
+// each row with the ranking's score (2026-12-11; before, the list came from field names and types and was graded
+// afterwards). depth 1: the one-field keys. depth 2 to 4: the combinations of exactly that many fields; when there is
+// none, fewer holds the best keys of fewer fields, so the window can say that a key of fewer fields does as well.
+// cands: sftkMatchKeyCandidates' list (kind and type decide the strategy and what the comparison forgives).
+// PURE. Returns { list, fewer, best } - rows shaped like sftkMatchSuggestionsOfDepth's plus { ranked, rankScore, score }.
+function sftkSuggestionsFromRank(ranked, depth, cands) {
+  const n = Math.min(4, Math.max(1, Number(depth) || 1));
+  const R = ranked || {};
+  const singles = Array.isArray(R.singles) ? R.singles : [], combos = Array.isArray(R.combos) ? R.combos : [];
+  const by = new Map((Array.isArray(cands) ? cands : []).filter(Boolean).map(c => [c.name, c]));
+  const WHY = { 'external ID': 'external ID — built for cross-org identity', unique: 'unique field', name: 'name field' };
+  const row = k => {
+    const flds = k.fields.map(f => by.get(f) || { name: f, kind: '', type: '' });
+    const one = flds.length === 1;
+    const strategy = !one ? 'composite' : flds[0].kind === 'external ID' ? 'externalId' : 'field';
+    const normalize = {};
+    if (strategy !== 'externalId') {
+      Object.assign(normalize, { caseFold: true, trim: true, collapseWs: true });
+      if (flds.some(x => x.type === 'email')) normalize.emailLower = true;
+      if (flds.some(x => x.type === 'phone')) normalize.phoneDigits = true;
+    }
+    const pts = Math.round((Number(k.gain) || 0) * 100);
+    const why = one ? (WHY[flds[0].kind] || (flds[0].type === 'email' ? 'e-mail' : flds[0].type === 'phone' ? 'phone' : 'text field'))
+      : `${pts > 0 ? '+' + pts : 'more'} over fewer of these fields`;
+    return { label: k.fields.join(' + '), strategy, fields: [...k.fields], normalize, why, sig: strategy + ':' + k.fields.join(',') + (one ? '' : ':t'),
+      ...(one ? {} : { tiered: true }), ranked: true, rankScore: k.score, score: k.score };
+  };
+  const best = singles.length ? { fields: [...singles[0].fields], score: singles[0].score } : null;
+  if (n === 1) return { list: singles.slice(0, 8).map(row), fewer: [], best };
+  const list = combos.filter(k => k.fields.length === n).slice(0, 6).map(row);
+  const fewer = list.length ? [] : [...combos.filter(k => k.fields.length < n), ...singles].slice(0, 3).map(row);
+  return { list, fewer, best };
+}
+
+// Records read under other field names (the target's, through the field mapping), given back under the names the
+// ranking knows them by. pairs: [[name, readAs]]. PURE.
+function sftkRecordsAs(records, pairs) {
+  const P = (Array.isArray(pairs) ? pairs : []).filter(p => p && p[0]);
+  return (Array.isArray(records) ? records : []).map(r => {
+    const o = { Id: r && r.Id };
+    for (const [name, readAs] of P) o[name] = sftkPathValue(r, readAs || name);
+    return o;
+  });
 }
 
 // ── Global attach (classic-script export) ─────────────────────────────────
@@ -897,6 +977,9 @@ if (typeof globalThis !== 'undefined') {
   globalThis.sftkCrossOrgPreview     = sftkCrossOrgPreview;
   globalThis.sftkMatchKeyScore       = sftkMatchKeyScore;
   globalThis.sftkRankMatchKeys       = sftkRankMatchKeys;
+  globalThis.sftkMatchKeyCandidates  = sftkMatchKeyCandidates;
+  globalThis.sftkSuggestionsFromRank = sftkSuggestionsFromRank;
+  globalThis.sftkRecordsAs           = sftkRecordsAs;
   globalThis.sftkMemoryMerge         = sftkMemoryMerge;
   globalThis.sftkIdentityPrepass     = sftkIdentityPrepass;
   globalThis.sftkTakeIdPairs         = sftkTakeIdPairs;
