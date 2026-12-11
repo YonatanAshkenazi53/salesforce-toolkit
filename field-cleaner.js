@@ -800,6 +800,8 @@ function fcFieldProps(md) {
     masterDetail: /^MasterDetail$/i.test(type),
     formula: typeof md.formula === 'string' && md.formula.trim() !== '',
     picklist: /^(Picklist|MultiselectPicklist)$/i.test(type),
+    // a field dependency has a picklist or a checkbox as its controlling field and a picklist as its dependent one
+    canDepend: /^(Picklist|MultiselectPicklist|Checkbox)$/i.test(type),
   };
 }
 // The line the data box shows for them: { parts, notes } — parts are the three facts, notes say what to do about
@@ -826,12 +828,16 @@ function fcFieldPropsView(p, recordTypes) {
 // statement — Salesforce Help, "Manage Deleted Custom Fields" (platform.fields_managing_deleted_fields.htm) and
 // "Manually Restore Attributes of Deleted Fields" (fields_manually_restore_attributes.htm), read 2026-12-11:
 //   • "_del" is appended to the developer name and remains when the field is restored;
-//   • the field is not on a page layout that changed while it was deleted (unedited layouts and reports keep it);
+//   • the field is not on a page layout or a report that was edited while it was deleted (unedited ones keep it);
 //   • Salesforce removes a deleted field from the packages that contain it;
 //   • the required and the unique attributes are removed;
 //   • a relationship is converted to a lookup;
 //   • a formula field is restored disabled ("#Error!") until it is edited and saved;
-//   • if the list of history-tracked fields changed during the deletion, the field is no longer tracked.
+//   • if the list of history-tracked fields changed during the deletion, the field is no longer tracked;
+//   • Salesforce removes the field dependencies of a deleted field: they are defined again by hand (review
+//     2026-12-11: the line was missing, and the layouts line left the reports out).
+// Read at second hand (the Help pages are script-rendered; the same steps are repeated in
+// salesforceben.com/how-to-restore-deleted-salesforce-fields): open the two Help pages before changing a line.
 // NOT said here: that field history data is lost — the two Help pages disagree ("Field history data for the
 // deleted custom field is restored" / "all of the field history data is deleted"), so the claim is left out.
 // p = fcFieldProps(...) or null (not read: the property lines are said as "if"). PURE.
@@ -840,7 +846,7 @@ function fcUndeleteLosses(p, fieldApi) {
   const del = /__c$/i.test(api) ? api.replace(/__c$/i, '_del__c') : '';
   const out = [
     `Its API name comes back ${del ? `as ${del}` : 'with _del at the end'}: rename it to ${api || 'its old name'} after the undelete, or nothing that names the field finds it.`,
-    'It is not put back on a page layout that was edited while it was deleted: add it to those layouts again.',
+    'It is not put back on a page layout or a report that was edited while it was deleted: add it to those layouts and reports again.',
     'It leaves every package that held it: add it to the package again.',
   ];
   if (!p) {
@@ -848,6 +854,7 @@ function fcUndeleteLosses(p, fieldApi) {
     out.push('A master-detail relationship comes back as a lookup: fill the lookup on every record, then change the field type back.');
     out.push('A formula comes back disabled and shows #Error!: open the field, press Edit, then Save.');
     out.push('If the object’s list of history-tracked fields was changed in the meantime, the field is no longer tracked: tick it again under Set History Tracking.');
+    out.push('If it was the controlling or the dependent field of a field dependency, the dependency is removed: define it again (Fields & Relationships → Field Dependencies).');
     return out;
   }
   if (p.required && p.unique) out.push('Required and Unique are both switched off: tick them on the field again.');
@@ -856,6 +863,7 @@ function fcUndeleteLosses(p, fieldApi) {
   if (p.masterDetail) out.push('The master-detail relationship comes back as a lookup: fill the lookup on every record, then change the field type back to master-detail.');
   if (p.formula) out.push('The formula comes back disabled and shows #Error!: open the field, press Edit, then Save.');
   if (p.history) out.push('If the object’s list of history-tracked fields is changed in the meantime, the field is no longer tracked: tick it again under Set History Tracking.');
+  if (p.canDepend) out.push('A field dependency it controls or depends on is removed: define it again (Fields & Relationships → Field Dependencies).');
   return out;
 }
 

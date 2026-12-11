@@ -88,7 +88,7 @@ describe('what an undelete within the 15 days does not bring back', () => {
     const l = F.fcUndeleteLosses(F.fcFieldProps(text), 'Region__c');
     expect(l).toEqual([
       'Its API name comes back as Region_del__c: rename it to Region__c after the undelete, or nothing that names the field finds it.',
-      'It is not put back on a page layout that was edited while it was deleted: add it to those layouts again.',
+      'It is not put back on a page layout or a report that was edited while it was deleted: add it to those layouts and reports again.',
       'It leaves every package that held it: add it to the package again.',
     ]);
   });
@@ -101,14 +101,20 @@ describe('what an undelete within the 15 days does not bring back', () => {
     expect(of({ type: 'Number', formula: 'A__c + 1' })[0]).toMatch(/^The formula comes back disabled and shows #Error!: open the field, press Edit, then Save\.$/);
     expect(of({ ...text, trackHistory: true })[0]).toMatch(/the field is no longer tracked: tick it again under Set History Tracking\.$/);
   });
+  it('a picklist or a checkbox can be part of a field dependency, which the delete removes; another type cannot', () => {
+    const last = md => F.fcUndeleteLosses(F.fcFieldProps(md), 'X__c').pop();
+    for (const type of ['Picklist', 'MultiselectPicklist', 'Checkbox']) expect(last({ type }), type).toBe('A field dependency it controls or depends on is removed: define it again (Fields & Relationships → Field Dependencies).');
+    expect(F.fcUndeleteLosses(F.fcFieldProps(text), 'X__c').join(' ')).not.toMatch(/dependency/);
+  });
   it('properties not read: the same lines, said as "if" — nothing is claimed about this field', () => {
     const l = F.fcUndeleteLosses(null, 'Region__c');
-    expect(l).toHaveLength(7);
+    expect(l).toHaveLength(8);
+    expect(l[7]).toMatch(/^If it was the controlling or the dependent field of a field dependency, the dependency is removed: define it again/);
     expect(l[3]).toMatch(/^If it was Required or Unique/);
     expect(l[6]).toMatch(/^If the object’s list of history-tracked fields was changed/);
   });
   it('every line says what to do, and none says the field’s history is lost (Salesforce’s pages disagree)', () => {
-    for (const p of [null, F.fcFieldProps({ ...text, required: true, unique: true, trackHistory: true }), F.fcFieldProps({ type: 'MasterDetail' }), F.fcFieldProps({ type: 'Text', formula: 'x' })]) {
+    for (const p of [null, F.fcFieldProps({ ...text, required: true, unique: true, trackHistory: true }), F.fcFieldProps({ type: 'MasterDetail' }), F.fcFieldProps({ type: 'Text', formula: 'x' }), F.fcFieldProps({ type: 'Picklist' })]) {
       for (const line of F.fcUndeleteLosses(p, 'Region__c')) {
         expect(line, line).toMatch(/: \S/);                       // "what happens: what to do"
         expect(line, line).not.toMatch(/history (data )?is (lost|deleted|gone)/i);
