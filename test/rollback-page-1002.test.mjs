@@ -43,7 +43,7 @@ describe('the planner and the executor are DOM-free and drive through io', () =>
     expect(exec).toContain("progress({ phase: 'fetched', obj: `🗑 ${item.objType}`, count: w.created.length });");
     expect(exec).toContain("progress({ phase: 'batch', obj: `↩ ${item.objType}`");
     expect(exec).toContain("r.deletedRecords.push({ id: x.id, name: label(item, x.id) })");
-    expect(exec).toContain("r.restoredRecords.push({ id: x.id, name: label(item, x.id), fields: fieldsOf.get(x.id) || [] })");
+    expect(exec).toContain("r.restoredRecords.push({ id: x.id, name: label(item, x.id), fields: fieldsOf.get(x.id) || [], ...(inPart ? { partial: true, kept: keptOf.get(x.id) } : {}) })");   // 2026-12-11: a record restored in part also names the fields kept
     expect(exec).toContain("'SF_COLLECTIONS_DELETE'");
     expect(exec).not.toContain('SF_HARD_DELETE');
   });
@@ -75,8 +75,8 @@ describe('the page', () => {
     expect(RB).toContain("deleted since the restore point → not restored here (Recycle Bin, within 15 days)");
   });
   it('everything the run did is ticked by default; "delete anyway" is not; the user can untick', () => {
-    expect(RB).toContain('me.sel[it.key] = { del: new Set(it.scoped.created), res: new Set(it.scoped.changed.map(c => c.id)), force: new Set() };');
-    expect(RB).toContain("const set = kind === 'del' ? sel.del : kind === 'res' ? sel.res : sel.force;");
+    expect(RB).toContain('me.sel[it.key] = { del: new Set(it.scoped.created), res: new Set(it.scoped.changed.map(c => c.id)), force: new Set(), part: new Set() };');   // 2026-12-11: "restore in part" is never ticked by default either
+    expect(RB).toContain("const set = kind === 'del' ? sel.del : kind === 'res' ? sel.res : kind === 'part' ? sel.part : sel.force;");
     expect(RB).toContain('if (cb.checked) set.add(id); else set.delete(id);');
   });
   it('ONE confirmation through the shared dialog: ROLLBACK, or the org name for production; then the live run view', () => {

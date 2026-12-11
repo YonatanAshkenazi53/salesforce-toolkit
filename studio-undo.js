@@ -347,7 +347,7 @@ function _sftkUndoLimitsHtml() {
 // The one-line verdict when there is nothing to pick from.
 function _sftkUndoVerdictHtml(ctx) {
   const refused = ctx.plan.filter(it => it.refused);
-  if (ctx.anyWork || ctx.forceable) return '';
+  if (ctx.anyWork || ctx.forceable || ctx.partable) return '';
   if (refused.length) {
     return `<div class="ds-rec-card ds-rec-card-bad"><div class="ds-rec-card-line">❌ <strong>Nothing could be rolled back</strong> — ${refused.length} object(s) could not be read (${esc(refused.map(r => r.objType).join(', '))}); nothing was compared, nothing is written.</div></div>`;
   }
@@ -408,6 +408,7 @@ async function sftkUndoBuildPlan(loaded, io) {
   const plan = [];
   const legs = [];
   let anyWork = false, prod = false;
+  let written = {};   // what the run wrote: { objType: { id: { field: value } } } (2026-12-11)
   const prodUnknown = [];
   const withDates = fields => [...(fields || []), 'CreatedDate', 'LastModifiedDate'];
   try {
@@ -432,6 +433,24 @@ async function sftkUndoBuildPlan(loaded, io) {
       else if (t !== 'sandbox' && t !== 'dev') { prod = true; prodUnknown.push(leg.orgUrl); }
     }
     if (!alive()) return null;
+
+    // 2026-12-11 — what the run WROTE, per record and field, from its own
+    // History entries (every step of a sequence, oldest first so the last
+    // write wins): the full list under its own storage key (sftkFcLoad), else
+    // the first 200 per object the entry itself keeps. One storage read, no
+    // org call. It lets a record edited after the run be judged field by
+    // field (sftkUndoPartPlan) instead of being left alone whole. No values
+    // (counts-only mode, an older run) → {} → such records stay left alone.
+    if (typeof sftkUndoWrittenIndex === 'function') {
+      try {
+        const sibs = ((loaded.siblings && loaded.siblings.length) ? loaded.siblings : [run]).slice()
+          .sort((a, b) => String(a.completedAt || a.startedAt || '').localeCompare(String(b.completedAt || b.startedAt || '')));
+        const full = typeof sftkFcLoad === 'function' ? await sftkFcLoad(sibs.map(h => h.id)) : {};
+        const lines = [];
+        for (const h of sibs) lines.push(...((full && full[h.id]) || (typeof histFieldChanges === 'function' ? histFieldChanges(h) : [])));
+        written = sftkUndoWrittenIndex(lines);
+      } catch (_) { written = {}; }
+    }
 
     // 2. Automation that can reject or re-fire, then the re-read and the diff.
     for (const leg of legs) {
@@ -502,7 +521,15 @@ async function sftkUndoBuildPlan(loaded, io) {
         // The page names records: the current rows by id (created / kept /
         // left alone) and the before-image by id (restore / deleted since).
         const nowById = new Map(); for (const r of nowRows) if (r && r.Id) nowById.set(r.Id, r);
-        const item = { leg, ...o, before, diff, scoped, p, runEndedAt: legEnd, nowCount: nowRows.length, nowById, personIds,
+        // 2026-12-11: the records edited after the run, field by field — which
+        // fields still hold what the run wrote (they can go back) and which
+        // were edited since (they stay). Decided in memory from the read just
+        // made; nothing is picked here — the page offers it, unticked.
+        const dNow = descs[o.objType];
+        const editable = (dNow && Array.isArray(dNow.fields)) ? new Set(dNow.fields.filter(f => f && f.updateable).map(f => f.name)) : null;
+        const part = (scoped.changedLaterIds && scoped.changedLaterIds.length && typeof sftkUndoPartPlan === 'function')
+          ? sftkUndoPartPlan(scoped.changedLaterIds, before.byId, nowById, written[o.objType] || null, editable) : null;
+        const item = { leg, ...o, before, diff, scoped, p, part, runEndedAt: legEnd, nowCount: nowRows.length, nowById, personIds,
           kept: 0, keptForChildren: 0, cascadeNotes: [], cascadeUnknown: [], cascadeUnchecked: [], keptIds: [], personSkipped };
         // What hangs under the records we would delete? Deleting a parent
         // cascade-deletes its children — including ones someone added AFTER
@@ -563,6 +590,8 @@ async function sftkUndoBuildPlan(loaded, io) {
           + `${scoped.createdLater ? ` · ${scoped.createdLater.toLocaleString('en-US')} created after the run → left alone` : ''}`
           + `${scoped.changedLater ? ` · ${scoped.changedLater.toLocaleString('en-US')} edited after the run → left alone` : ''}`
           + `${p.goneCount ? ` · ${p.goneCount.toLocaleString('en-US')} deleted since → not restored here` : ''} · ${p.unchanged.toLocaleString('en-US')} untouched`);
+        if (part && part.eligible) log('🕒', `${o.objType}: ${part.eligible.toLocaleString('en-US')} of the record(s) edited after the run still hold the run's value in ${part.restoreFields.toLocaleString('en-US')} field(s) nobody touched. They stay left alone unless you tick them under 🕒 Left alone to restore only those fields.`);
+        if (part && part.unknown) log('ℹ️', `${o.objType}: for ${part.unknown.toLocaleString('en-US')} record(s) edited after the run, History holds no written values (counts-only mode, a run from before values were kept, or a list that could not be saved), so an edit cannot be told from the run's write. They stay left alone, whole; compare them by hand with "open" on the Left alone tab.`);
       }
     }
   } catch (e) {
@@ -578,7 +607,9 @@ async function sftkUndoBuildPlan(loaded, io) {
   // Parents kept only because a child object could not be READ are the
   // user's call: the page offers "delete anyway — I checked" per record.
   const forceable = plan.some(it => !it.refused && it.keptIds && it.keptIds.length && it.cascadeUnknown && it.cascadeUnknown.length);
-  return { ...loaded, legs, plan, anyWork, forceable, prod, prodUnknown, prodLeg, prodLabel, evLegs };
+  // Left alone records with fields that can go back: the page has something to offer even when nothing else is ticked.
+  const partable = plan.some(it => !it.refused && it.part && it.part.eligible > 0);
+  return { ...loaded, legs, plan, anyWork, forceable, partable, prod, prodUnknown, prodLeg, prodLabel, evLegs };
 }
 
 // Step 4 — deletes first (children before parents), then restores, then the
@@ -604,7 +635,12 @@ async function sftkUndoExecute(ctx, picks, io) {
     const forcedIds = pick && pick.force ? (item.keptIds || []).filter(id => pick.force.has(id)) : [];
     if (forcedIds.length) created = created.concat(forcedIds);
     const changed = pick ? item.scoped.changed.filter(c => pick.res && pick.res.has(c.id)) : item.scoped.changed.slice();
-    return { item, created, changed, forced: forcedIds.length };
+    // 2026-12-11: records edited after the run that the user TICKED on the
+    // Left alone tab — only their fields nobody touched are restored. Never
+    // part of "all" (picks = null): leaving them alone stays the default.
+    const part = (pick && pick.part && pick.part.size && item.part && typeof sftkUndoPartChanged === 'function')
+      ? sftkUndoPartChanged(item.part.rows, pick.part, item.before && item.before.byId) : [];
+    return { item, created, changed: part.length ? changed.concat(part) : changed, forced: forcedIds.length, part };
   });
   if (!work.some(w => w.created.length || w.changed.length)) { _sftkUndoBusy = null; showToast('Nothing selected to roll back.', 'warning', 3500); return { status: 'nothing' }; }
   // 2026-11-14: a verified rollback of a SUBSET (records, a whole object or
@@ -690,6 +726,10 @@ async function sftkUndoExecute(ctx, picks, io) {
         log('↩', `Restoring ${payload.length.toLocaleString('en-US')} ${item.objType} to their values from the restore point, ${Math.ceil(payload.length / SLICE)} call(s) of ${SLICE}…`);
         progress({ phase: 'fetched', obj: `↩ ${item.objType}`, count: payload.length });
         const fieldsOf = new Map(w.changed.map(c => [c.id, c.fields || []]));
+        const keptOf = new Map((w.part || []).map(c => [c.id, c.kept || []]));
+        if (keptOf.size && typeof sftkUndoPartText === 'function') {
+          log('🕒', `${item.objType}: of these, ${sftkUndoPartText(keptOf.size, (w.part || []).reduce((n, c) => n + c.fields.length, 0), (w.part || []).reduce((n, c) => n + (c.kept || []).length, 0))}.`);
+        }
         for (let i = 0; i < payload.length; i += SLICE) {
           const slice = payload.slice(i, i + SLICE);
           try {
@@ -698,7 +738,14 @@ async function sftkUndoExecute(ctx, picks, io) {
             if (res?.error) throw new Error(res.error);
             if (!Array.isArray(res)) throw new Error('no per-record answer');
             for (const x of res) {
-              if (x.success) { r.restored++; if (r.restoredRecords.length < 5000) r.restoredRecords.push({ id: x.id, name: label(item, x.id), fields: fieldsOf.get(x.id) || [] }); continue; }
+              if (x.success) {
+                r.restored++;
+                const inPart = keptOf.has(x.id);
+                if (inPart) r.partRestored = (r.partRestored || 0) + 1;
+                // per record: the fields that went back and, for a record restored in part, the ones kept and why
+                if (r.restoredRecords.length < 5000) r.restoredRecords.push({ id: x.id, name: label(item, x.id), fields: fieldsOf.get(x.id) || [], ...(inPart ? { partial: true, kept: keptOf.get(x.id) } : {}) });
+                continue;
+              }
               r.restoreFailed++;
               if (r.failedRecords.length < 200) r.failedRecords.push({ id: x.id, label: label(item, x.id), error: errMsg(x), op: 'restore' });
               errors.push(`${key}: restore ${x.id || ''} — ${errMsg(x)}`);
@@ -725,9 +772,19 @@ async function sftkUndoExecute(ctx, picks, io) {
           query: sftkUndoSnapshotSoql(item.objType, withDates(item.fields)) });
         if (res && !res.error && !res.incomplete) {
           const d2 = sftkUndoDiff(item.before, res.records || []);
-          const acted = new Set([...w.created, ...w.changed.map(c => c.id)]);
+          // A record restored in part still differs from the restore point in
+          // the fields it kept on purpose — it is verified on the fields that
+          // were written (sftkUndoPartVerify), not on the whole record.
+          const partIds = new Set((w.part || []).map(c => c.id));
+          const acted = new Set([...w.created, ...w.changed.map(c => c.id).filter(id => !partIds.has(id))]);
           const v = sftkUndoVerifyCounts(d2, acted);
           r.remaining = v.remaining; r.leftAlone = v.leftAlone;
+          if (partIds.size && typeof sftkUndoPartVerify === 'function') {
+            const pv = sftkUndoPartVerify(d2, w.part);
+            r.remaining += pv.failed;
+            r.leftAlone = Math.max(0, r.leftAlone - pv.stillDiffer);
+            log(pv.failed ? '⚠' : '✅', `${item.objType}: ${pv.done.toLocaleString('en-US')} edited record(s) restored in part and verified: the fields nobody touched are back, the fields changed since were kept${pv.failed ? `; ${pv.failed.toLocaleString('en-US')} still hold the run's value in a field that should have gone back (see the errors above, fix the cause and roll back again)` : ''}. The full report names the fields per record.`, pv.failed ? 'ds-prog-warn' : '');
+          }
           // Records the RUN deleted are still gone — a rollback restores
           // values, it cannot re-create identity. Said, never folded into "verified".
           r.stillGone = (d2.deleted || []).length;

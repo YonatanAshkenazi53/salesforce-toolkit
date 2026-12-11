@@ -160,7 +160,7 @@ describe('the rollback keeps the laws', () => {
 
   it('matches flows by object LABEL and the verify pass judges the acted-on records by identity', () => {
     expect(fn).toContain('sftkUndoAutomationSummary(results, objs, labels)');
-    expect(fn).toMatch(/const acted = new Set\(\[\.\.\.w\.created, \.\.\.w\.changed\.map\(c => c\.id\)\]\)/);   // exactly what THIS execution acted on
+    expect(fn).toMatch(/const acted = new Set\(\[\.\.\.w\.created, \.\.\.w\.changed\.map\(c => c\.id\)\.filter\(id => !partIds\.has\(id\)\)\]\)/);   // exactly what THIS execution acted on (a record restored in part is verified on its written fields, 2026-12-11)
     expect(fn).toContain('sftkUndoVerifyCounts(d2, acted)');
     expect(fn).toMatch(/Verifying \$\{item\.objType\}: re-reading/);
   });
