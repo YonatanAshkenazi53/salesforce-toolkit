@@ -2080,7 +2080,13 @@ function sftkProbeDupeParts(idxs, batchSize, groups, perCall) {
 //   subs: [{ ref, objType, upsertField, rows: [{ srcId, payload }] }], parents before children
 //   → { windows: [ subs-shaped, same refs, a subset of the rows ], left: { ref: [srcId] } } — left = rows that no
 //     window took (the window count ran out, or a row whose own parents exceed one window).
-function sftkProbeWindows(subs, size, maxWindows) {
+// maxSubs (2026-12-11, owner: "we need to dry run all the child objects as well"): one transaction takes that many
+// object levels (sObject Collections subrequests). A deployment of more objects was refused whole ("nothing was
+// checked"); a window now holds rows of at most maxSubs objects and the other objects go in later windows, each
+// with the parents its rows point at. Only a row whose OWN chain of parents spans more than maxSubs objects fits
+// no transaction: those come back in `deep` (a part of `left`), named, and everything above them is still checked.
+function sftkProbeWindows(subs, size, maxWindows, maxSubs) {
+  const cap = Number(maxSubs) > 0 ? Number(maxSubs) : 0;
   const order = [], byKey = new Map();
   for (const s of (subs || [])) for (const row of s.rows) {
     const e = { ref: s.ref, row, key: s.ref + '#' + row.srcId, parents: [] };
@@ -2103,6 +2109,7 @@ function sftkProbeWindows(subs, size, maxWindows) {
       const need = {};
       for (const x of add) need[x.ref] = (need[x.ref] || 0) + 1;
       if (Object.keys(need).some(r => (count[r] || 0) + need[r] > size)) continue;
+      if (cap && Object.keys(count).length + Object.keys(need).filter(r => !count[r]).length > cap) continue;
       for (const x of add) { inWin.add(x.key); count[x.ref] = (count[x.ref] || 0) + 1; covered.add(x.key); }
       took++;
     }
@@ -2112,7 +2119,64 @@ function sftkProbeWindows(subs, size, maxWindows) {
   }
   const left = {};
   for (const e of pending) if (!covered.has(e.key)) (left[e.ref] = left[e.ref] || []).push(e.row.srcId);
-  return { windows, left };
+  if (!cap) return { windows, left };
+  const deep = {};
+  for (const e of pending) if (!covered.has(e.key) && new Set(closure(e).map(x => x.ref)).size > cap) (deep[e.ref] = deep[e.ref] || []).push(e.row.srcId);
+  return { windows, left, deep };
+}
+
+// A verdict of its own for every record a dry run did not send (owner 2026-11-29: "we need to dry run all the child
+// objects as well"). The children of a refused parent were a count ("3 not checked"); each now says which parent,
+// why it was refused and what to do. PURE.
+//   subs: [{ ref, objType, rows: [{ srcId, payload, label }], earlier: [srcId] }] · verdict: Map(ref → Map(srcId →
+//   { state, errors })) · maxSubs: the object levels one transaction takes (for the wording of 'deep')
+//   → { ref: { srcId: text } } for the rows whose state is 'cascade' or 'deep'
+function sftkProbeChildVerdicts(subs, verdict, maxSubs) {
+  const list = subs || [], out = {};
+  const subOf = new Map(list.map(s => [s.ref, s]));
+  const rowOf = new Map(list.map(s => [s.ref, new Map((s.rows || []).map(r => [r.srcId, r]))]));
+  const stateOf = (ref, id) => ((verdict && verdict.get(ref) && verdict.get(ref).get(id)) || {});
+  const name = (ref, id) => { const r = rowOf.get(ref) && rowOf.get(ref).get(id); return `${subOf.get(ref).objType} ${(r && r.label) || id}`; };
+  const reason = v => { const t = ((v && v.errors) || []).map(e => e && (e.message || e.statusCode)).filter(Boolean).join('; ').replace(/\s+/g, ' '); return t ? (t.length > 240 ? t.slice(0, 240) + '…' : t) : 'Salesforce gave no reason'; };
+  // the record above this one that keeps it out: refused itself, or written by an earlier step and rolled back
+  const cause = (row, seen) => {
+    for (const val of Object.values((row && row.payload) || {})) {
+      const t = sftkProbeParseToken(val);
+      if (!t || !subOf.has(t.ref)) continue;
+      const key = t.ref + '#' + t.srcId;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if ((subOf.get(t.ref).earlier || []).includes(t.srcId)) return { kind: 'earlier', ref: t.ref, id: t.srcId };
+      const v = stateOf(t.ref, t.srcId);
+      if (v.state === 'refused') return { kind: 'refused', ref: t.ref, id: t.srcId, v };
+      if (v.state === 'cascade') {
+        const up = cause(rowOf.get(t.ref) && rowOf.get(t.ref).get(t.srcId), seen);
+        if (up) return { ...up, via: { ref: t.ref, id: t.srcId } };
+      }
+    }
+    return null;
+  };
+  for (const s of list) for (const row of (s.rows || [])) {
+    const st = stateOf(s.ref, row.srcId).state;
+    let text = '';
+    if (st === 'deep') text = `not checked: with its parents it spans more than ${Number(maxSubs) || 5} object levels, the most Salesforce takes in one rolled-back transaction — deploy the upper levels first (a parent already in the target is not a level), then check again`;
+    else if (st === 'cascade') {
+      const c = cause(row, new Set());
+      if (!c) text = 'not sent: a record it points at would not be written in this run — see the refused records of the objects above it, fix them and check again';
+      else if (c.kind === 'earlier') text = `not checked: it points at a ${subOf.get(c.ref).objType} record an earlier step of this run writes, and a dry run rolls that record back — deploy that parent first, then check again`;
+      else if (c.via) text = `not sent: its parent ${name(c.via.ref, c.via.id)} was not sent either, because ${name(c.ref, c.id)} above it was refused (${reason(c.v)}) — fix ${name(c.ref, c.id)} and check again`;
+      else text = `not sent: its parent ${name(c.ref, c.id)} was refused (${reason(c.v)}) — fix the parent and check again`;
+    }
+    if (text) (out[s.ref] = out[s.ref] || {})[row.srcId] = text;
+  }
+  return out;
+}
+
+// A child-first record is inserted BEFORE its parent and linked to it afterwards, so a dry run sends it without
+// that link: its verdict says so (owner 2026-11-29). PURE. '' when the node is not child-first.
+function sftkProbeNoLinkNote(node) {
+  if (!node || node.insertOrder !== 'childFirst' || !node.field) return '';
+  return `checked without its parent link (${node.field}): a child-first record is inserted before its parent and linked afterwards, and a dry run rolls the insert back before that link is written. To have the link checked, set this object to parent first in the deployment and run the dry run again`;
 }
 
 // The verdict of a whole dry run: 'success' = every probed record would be
@@ -2122,7 +2186,7 @@ function sftkProbeStatus(probe, errors) {
   const by = (probe && probe.byObj) || {};
   const objs = Object.values(by);
   const would = objs.reduce((t, a) => t + (a.wouldWrite || 0), 0);
-  const bad = objs.reduce((t, a) => t + (a.refused || 0) + (a.cascade || 0) + (a.unreached || 0) + (a.earlier || 0), 0);
+  const bad = objs.reduce((t, a) => t + (a.refused || 0) + (a.cascade || 0) + (a.unreached || 0) + (a.earlier || 0) + (a.deep || 0), 0);
   // per-record refusals are already in `bad` (one error line each, counted
   // in refusedLines); anything else without the ℹ mark is a hard error
   const hard = Math.max(0, (errors || []).filter(e => !String(e).includes('ℹ')).length - ((probe && probe.refusedLines) || 0));
@@ -3940,16 +4004,18 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
       const dropped = sftkProbeCascade(live, earlierByRef);
       for (const [ref, ids] of Object.entries(dropped)) for (const id of ids) verdict.get(ref).set(id, { state: 'cascade' });
     }
-    if (probeSubs.length > PL.maxSubs) {
-      errors.push(`🧪 dry run: this deployment writes ${probeSubs.length} object levels — Salesforce takes ${PL.maxSubs} in one rolled-back transaction; nothing was checked. Dry-run a smaller selection (${PL.maxSubs} object levels or fewer).`);
-    } else if (probeSubs.length) {
+    // 2026-12-11: more than PL.maxSubs object levels are dealt into several rolled-back transactions
+    // (sftkProbeWindows) — it used to be "nothing was checked" for the whole deployment.
+    if (probeSubs.length) {
       let round = 0;
       // The first verdict a record gets stands: a parent sent again in a later transaction (for the children that
       // did not fit beside it) is not judged twice.
       const setV = (ref, id, v) => { const vm = verdict.get(ref), cur = vm.get(id); if (!cur || cur.state === 'unreached') vm.set(id, v); };
-      const plan = sftkProbeWindows(live, PL.sample, PL.maxWindows);
+      const plan = sftkProbeWindows(live, PL.sample, PL.maxWindows, PL.maxSubs);
       probeResult.windows = plan.windows.length;
-      probeResult.left = Object.values(plan.left).reduce((t, a) => t + a.length, 0);
+      // a row whose own chain of parents is deeper than one transaction: named as such, never "not reached"
+      for (const [ref, ids] of Object.entries(plan.deep || {})) for (const id of ids) verdict.get(ref).set(id, { state: 'deep' });
+      probeResult.left = Object.values(plan.left).reduce((t, a) => t + a.length, 0) - Object.values(plan.deep || {}).reduce((t, a) => t + a.length, 0);
       try {
         for (let w = 0; w < plan.windows.length; w++) {
           if (_runCancelled) { probeStopNote(); break; }
@@ -4117,8 +4183,12 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
       }
       // Verdicts → summary. A node is a subrequest; the same object at two
       // levels (Account under Account) merges into one line.
+      // every record that was not sent says why itself, and a child-first record that it was checked without its link
+      const unsentWhy = typeof sftkProbeChildVerdicts === 'function' ? sftkProbeChildVerdicts(probeSubs, verdict, PL.maxSubs) : {};
       for (const s of probeSubs) {
         const o = s.objType, vm = verdict.get(s.ref);
+        const noLinkNote = (typeof sftkProbeNoLinkNote === 'function' && s.node && s.node !== profile.tree) ? sftkProbeNoLinkNote(s.node) : '';
+        const linkTgt = noLinkNote ? ((s.node.fieldMappings && s.node.fieldMappings[s.node.field]) || s.node.field) : '';
         const agg = probeResult.byObj[o] = probeResult.byObj[o] || { probed: 0, wouldWrite: 0, refused: 0, cascade: 0, unreached: 0, earlier: 0, sampledOf: 0 };
         const info = probeNodeInfo.get(s.node) || {};
         if (info.sampledOf) agg.sampledOf += info.sampledOf;
@@ -4128,8 +4198,12 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
         for (const row of s.rows) {
           const v = vm.get(row.srcId) || { state: 'unreached' };
           agg.probed++;
+          const noLink = (noLinkNote && (row.payload[linkTgt] == null || row.payload[linkTgt] === '')) ? noLinkNote : '';
+          if (noLink && (v.state === 'ok' || v.state === 'refused')) agg.noLink = (agg.noLink || 0) + 1;
+          const unsent = (unsentWhy[s.ref] || {})[row.srcId];
+          if (unsent) { const u = summary[o].probeUnsent = summary[o].probeUnsent || []; if (u.length < 200) u.push({ id: row.srcId, label: row.label || row.srcId, error: unsent }); }
           // the records that would be written are named too, the first 200 an object (owner 2026-12-06: "in the show records, we show only failed")
-          if (v.state === 'ok') { agg.wouldWrite++; const w = summary[o].probeWould = summary[o].probeWould || []; if (w.length < 200) w.push({ id: row.srcId, label: row.label || row.srcId }); }
+          if (v.state === 'ok') { agg.wouldWrite++; const w = summary[o].probeWould = summary[o].probeWould || []; if (w.length < 200) w.push({ id: row.srcId, label: row.label || row.srcId, ...(noLink ? { note: noLink } : {}) }); }
           else if (v.state === 'refused') {
             agg.refused++;
             const msg = (v.errors || []).map(e => (e.statusCode === 'DUPLICATES_DETECTED' && !/DUPLICATES_DETECTED/.test(e.message || '')) ? `${e.message} [DUPLICATES_DETECTED]` : (e.message || e.statusCode || 'refused')).join('; ');
@@ -4137,9 +4211,10 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
             const named = [];
             for (const e of (v.errors || [])) for (const fn of (Array.isArray(e.fields) ? e.fields : [])) if (fn && !named.includes(fn)) named.push(fn);
             const notes = named.slice(0, 5).map(fn => Object.prototype.hasOwnProperty.call(row.payload, fn) ? { field: fn, sent: sftkTruncValue(row.payload[fn], 120) } : { field: fn, absent: true });
-            if (fails.length < 2000) fails.push({ id: row.srcId, error: msg, label: row.label || row.srcId, ...(((v.errors || [])[0] || {}).statusCode ? { code: String(v.errors[0].statusCode) } : {}), ...(notes.length ? { fields: notes } : {}) });
+            if (fails.length < 2000) fails.push({ id: row.srcId, error: msg, label: row.label || row.srcId, ...(((v.errors || [])[0] || {}).statusCode ? { code: String(v.errors[0].statusCode) } : {}), ...(notes.length ? { fields: notes } : {}), ...(noLink ? { note: noLink } : {}) });
           }
           else if (v.state === 'cascade') agg.cascade++;
+          else if (v.state === 'deep') agg.deep = (agg.deep || 0) + 1;
           else agg.unreached++;
         }
       }
@@ -4151,8 +4226,12 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
         delete s.probeFailed;
         if (s.probeWould && s.probeWould.length) s.wouldSourceIds = s.probeWould;
         delete s.probeWould;
+        if (s.probeUnsent && s.probeUnsent.length) s.unsentSourceIds = s.probeUnsent;
+        delete s.probeUnsent;
         postRunProgress({ phase: 'probeDone', obj: o, ...agg });
-        diagnostics.push(`🧪 ${o}: ${agg.probed} record(s) in a transaction Salesforce rolled back — ${agg.wouldWrite} would be written, ${agg.refused} refused${agg.cascade ? `, ${agg.cascade} not checked (their parent would be refused)` : ''}${agg.earlier ? `, ${agg.earlier} not checked (they point at a record an earlier step of this run creates)` : ''}${agg.unreached ? `, ${agg.unreached} not reached` : ''}${agg.sampledOf ? ` · a sample: the first ${agg.probed} of ${agg.sampledOf}` : ''}.`);
+        diagnostics.push(`🧪 ${o}: ${agg.probed} record(s) in a transaction Salesforce rolled back — ${agg.wouldWrite} would be written, ${agg.refused} refused${agg.cascade ? `, ${agg.cascade} not checked (their parent would be refused)` : ''}${agg.earlier ? `, ${agg.earlier} not checked (they point at a record an earlier step of this run creates)` : ''}${agg.unreached ? `, ${agg.unreached} not reached` : ''}${agg.deep ? `, ${agg.deep} not checked (deeper than ${PL.maxSubs} object levels)` : ''}${agg.sampledOf ? ` · a sample: the first ${agg.probed} of ${agg.sampledOf}` : ''}.`);
+        if (agg.deep) diagnostics.push(`🧪 ${o}: ${agg.deep} record(s) were not checked — with their parents they span more than ${PL.maxSubs} object levels, the most Salesforce takes in one rolled-back transaction. Every level above them was checked. To check these too: deploy the upper levels first (a parent already in the target is not a level), then run the dry run again.`);
+        if (agg.noLink) diagnostics.push(`🧪 ${o}: ${agg.noLink} child-first record(s) were checked without their parent link — the link is written after the insert, which a dry run rolls back. To have the link checked, set ${o} to parent first in the deployment and run the dry run again.`);
       }
       if (probeResult.left) diagnostics.push(`🧪 ${probeResult.left} record(s) were not checked: they did not fit the ${PL.maxWindows} rolled-back transactions a dry run sends.`);
       diagnostics.push(`🧪 Dry run limits: every selected record up to ${PL.sample * PL.maxWindows} per object, ${PL.sample} per object in each rolled-back transaction (${probeResult.windows} here); a record of one transaction is not seen by the rules of another; triggers and flows really ran and were rolled back with the transaction (their e-mails and queued jobs were cancelled too; the one exception is a platform event set to “Publish Immediately”, which was sent for real); 🔗 lookups connected after insert and 📎 files were not checked; row locks and limits at full volume can still differ; records that duplicate ANOTHER RECORD OF THIS RUN are looked for by sending the records that passed again in calls that stand for the real run’s batches — a different batch size in the real run can change which of them are refused.`);

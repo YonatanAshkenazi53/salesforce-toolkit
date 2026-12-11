@@ -79,7 +79,7 @@ describe('the table says the operation', () => {
   });
   it('the run sends the updates, counts them in the headline and keeps them in History', () => {
     expect(RC).toContain("const r = await reconcileOverwrite(j.prof, j.obj, j.ids, j.rows, srcSess, tgtSess, _dupFields, { probe: true });");
-    expect(RC).toContain('probe: { byObj: probeAgg, updates: probeUpd, ...probeTotals, skipped: probeSkipped }');
+    expect(RC).toContain('probe: { byObj: probeAgg, updates: probeUpd, ...probeTotals, skipped: probeSkipped, ...(probeLeftOut.length ? { leftOut: probeLeftOut } : {}) }');
     expect(RC).toContain("await _recLogRefused(log, { [j.obj]: { failedSourceIds: r.failedRecords } }, true, tgtSess, 'Update');");
     expect(RC).toContain('<span class="ds-refuse-op">');
     expect(RC).not.toContain('update(s) of changed records');   // no longer "not checked"

@@ -46,7 +46,8 @@ describe('the wiring', () => {
   it('only the finished dry run of this very selection is compared, and never a stopped run', () => {
     expect(RC).toContain("&& window._sftkProbeLast.key === sftkProbeSelKey(profile.id, _recSel, _recChildSel)) ? window._sftkProbeLast.id : null;");
     expect(RC).toContain("window._sftkProbeLast && window._sftkProbeLast.id && !window._sftkProbeLast.incomplete");
-    expect(RC).toContain("window._sftkProbeLast = { id: runId, key: sftkProbeSelKey(profile.id, _recSel, _recChildSel), status: runStatus,");
+    // 2026-12-11: a dry run with an object left unticked did not check the whole selection, so its key is not the selection's
+    expect(RC).toContain("window._sftkProbeLast = { id: runId, key: sftkProbeSelKey(profile.id, _recSel, _recChildSel) + (_pOff ? `|without:${[..._pOff].sort().join(',')}` : ''), status: runStatus,");
     expect(RC).toContain("if (de && re && re.id === runId && !stoppedWhy) {");
   });
   it('the result is kept on the run in History and said in the log; it cannot fail the run', () => {

@@ -225,6 +225,8 @@ function sftkDeployNextStep(st) {
   if (!n) return { step: 2, text: 'Pick what to deploy: tick records in the lists below.', go: 'records', goLabel: 'Go to the records' };
   const rec = f(n) + ' record' + (n === 1 ? '' : 's');
   if (st.probe === 'passed') return { step: 4, text: 'The dry run passed. Deploy the ' + rec + ' into ' + (st.tgt || 'the target') + '.', go: 'run', goLabel: 'Go to Deploy' };
+  // a dry run that refused nothing and still left records unchecked (deeper than one transaction, or behind a record an earlier step writes)
+  if (st.probe === 'refused' && !out) return { step: 3, text: 'The dry run refused none of the ' + rec + ', and could not check every one of them. The result names the ones it did not check and what to do; check them, or deploy as selected.', go: 'result', goLabel: 'Show the result' };
   if (st.probe === 'refused') return { step: 3, text: 'The dry run says ' + f(out) + ' of the ' + rec + ' would be left out. Fix ' + (out === 1 ? 'it' : 'them') + ' from the result, or deploy the other ' + f(Math.max(0, n - out)) + '.', go: 'result', goLabel: 'Show the result' };
   if (st.probe === 'stopped') return { step: 3, text: 'The dry run stopped before it finished, so it says nothing yet. Run it again.', go: 'run', goLabel: 'Go to Dry run' };
   return { step: 3, text: rec + ' selected. Run a dry run first: Salesforce checks every record and nothing is written.', go: 'run', goLabel: 'Go to Dry run' };
@@ -3514,7 +3516,7 @@ function sftkProbeHint(last) {
       text: '🧪 dry run: no record was checked' };
   }
   return { cls: 'ds-rec-tag-fail', title: 'A dry run of exactly these inserts: Salesforce refused some of them. The run log and History name each one.',
-    text: `🧪 dry run: ${f(n('refused'))} would be refused${n('cascade') ? `, ${f(n('cascade'))} not checked` : ''}` };
+    text: `🧪 dry run: ${f(n('refused'))} would be refused${(n('cascade') + n('deep')) ? `, ${f(n('cascade') + n('deep'))} not checked` : ''}` };
 }
 
 // ── the action bar: what ▶ Deploy will do, in words ───────────────────────
