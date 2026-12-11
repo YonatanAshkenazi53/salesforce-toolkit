@@ -5,7 +5,8 @@
 // (field permissions), translations.
 //
 // What the tool OFFERS is what is tested: code has ⇄ (a whole-word rename) and ✎ (a hand edit), never ✂; an email
-// template has ✂ / ⇄ / ✎ and no 🗑; an entitlement process and a service channel have 🗑 only; the rest is listed.
+// template has ✂ / ⇄ / ✎ and no 🗑; a service channel has 🗑 only; an entitlement process has ✂ / ⇄ / 🗑 since
+// 2026-12-11 (test/fc-entitlement-edit-1211); the rest is listed.
 // Every function is the product's own, sliced out of its source file — nothing is re-implemented here.
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -684,7 +685,7 @@ describe('EmailTemplate — Visualforce', () => {
 });
 
 // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
-// Entitlement process — 🗑 only (the shape of docs/fixtures/gap-kinds-fixture, as readMetadata returns it)
+// Entitlement process — 🗑, and ✂ / ⇄ since 2026-12-11 (the shape of docs/fixtures/gap-kinds-fixture, as readMetadata returns it)
 // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
 const EP_ONE = '<fullName>sftk mx ep</fullName><SObjectType>Case</SObjectType><active>false</active><description>SFTK matrix. Safe to delete.</description><entryStartDateField>Case.CreatedDate</entryStartDateField>'
   + '<exitCriteriaFilterItems><field>Case.Status</field><operation>equals</operation><value>Closed</value></exitCriteriaFilterItems>'
@@ -711,25 +712,30 @@ describe('EntitlementProcess', () => {
     expect(cfgRow('EntitlementProcess')).toEqual({ fixable: false, sev: 'blocker' });
     expect(FC).toContain("add('EntitlementProcess', rec.fullName, (sftkMdChildText(rec.innerXml, 'name') || rec.fullName) + offTag(rec.innerXml));");
   });
-  it('✂ / ⇄ are not offered — one mention: the scan sees it, the editor refuses, nothing changes', () => {
+  // 2026-12-11: ✂ / ⇄ are offered (the backlog row "✂ inside an entitlement process"); these two pinned "not edited
+  // here" until then. The full behaviour is in test/fc-entitlement-edit-1211.test.mjs.
+  it('one mention, the only criterion of its milestone: ✂ refuses whole with the reason, ⇄ renames it', () => {
     expect(words(EP_ONE, F)).toBe(1);
     expect(M.sftkMdMentionsField(EP_ONE, 'Case', F)).toBe(true);
-    expect(M.sftkMdEditWays('EntitlementProcess')).toBeNull();
+    expect(M.sftkMdEditWays('EntitlementProcess')).toEqual({ remove: true, replace: true });
     expect(M.sftkMdCodeWays('EntitlementProcess')).toBeNull();
-    for (const nf of [null, NF]) {
-      const r = M.sftkMdEditField('EntitlementProcess', EP_ONE, 'Case', F, nf);
-      expect(r).toEqual({ xml: EP_ONE, changed: false, how: [], refused: 'this kind is not edited here — 🗑 delete it, or edit it in Setup' });
-    }
+    const cut = M.sftkMdEditField('EntitlementProcess', EP_ONE, 'Case', F, null);
+    expect(cut).toEqual({ xml: EP_ONE, changed: false, how: [], refused: 'the field is the only criterion of the milestone “Close Case” — with none left the milestone would apply to every record of the process; ⇄ Replace it, or 🗑 delete the process' });
+    const swap = M.sftkMdEditField('EntitlementProcess', EP_ONE, 'Case', F, NF);
+    expect(swap.refused).toBeNull();
+    expect(swap.xml).toBe(EP_ONE.replace('Case.SFTK_Mx__c', 'Case.SFTK_Mx2__c'));
   });
-  it('✂ / ⇄ are not offered — several mentions (exit criteria + two milestones): refused as a whole, nothing half-done', () => {
+  it('several mentions (numbered exit logic + two milestones): ✂ refuses whole, nothing half-done; ⇄ renames all three', () => {
     expect(words(EP_MANY, F)).toBe(3);
     expect(M.sftkMdMentionsField(EP_MANY, 'Case', F)).toBe(true);
-    for (const nf of [null, NF]) {
-      const r = M.sftkMdEditField('EntitlementProcess', EP_MANY, 'Case', F, nf);
-      expect(r.refused).toBe('this kind is not edited here — 🗑 delete it, or edit it in Setup');
-      expect(r.xml).toBe(EP_MANY);
-      expect(r.changed).toBe(false);
-    }
+    const cut = M.sftkMdEditField('EntitlementProcess', EP_MANY, 'Case', F, null);
+    expect(cut.refused).toMatch(/^the filter logic of the exit criteria numbers its criteria/);
+    expect(cut.xml).toBe(EP_MANY);
+    expect(cut.changed).toBe(false);
+    const swap = M.sftkMdEditField('EntitlementProcess', EP_MANY, 'Case', F, NF);
+    expect(swap.refused).toBeNull();
+    expect(words(swap.xml, F)).toBe(0);
+    expect(words(swap.xml, NF)).toBe(3);
     const back = M.sftkMdPackageFiles('EntitlementProcess', 'sftk mx ep many', EP_MANY);
     expect(words(back[1].text, F)).toBe(3);
     expect(M.sftkMdWellFormed(back[1].text)).toBeNull();
@@ -983,7 +989,8 @@ describe('what each kind is offered', () => {
   it('the table of ways agrees with the matrix above', () => {
     const offered = t => ({ del: !!M.sftkMdDeleteSpec(t), xml: M.sftkMdEditWays(t), code: M.sftkMdCodeWays(t) });
     for (const t of ['ApexClass', 'ApexTrigger', 'ApexPage', 'ApexComponent', 'LightningComponentBundle', 'AuraDefinitionBundle']) expect(offered(t)).toEqual({ del: true, xml: null, code: { replace: true, edit: true, remove: false } });
-    for (const t of ['EntitlementProcess', 'ServiceChannel']) expect(offered(t)).toEqual({ del: true, xml: null, code: null });
+    for (const t of ['ServiceChannel']) expect(offered(t)).toEqual({ del: true, xml: null, code: null });
+    expect(offered('EntitlementProcess')).toEqual({ del: true, xml: { remove: true, replace: true }, code: null });   // ✂ / ⇄ since 2026-12-11
     for (const t of ['EmailTemplate', 'CustomSettingRecord', 'Profile', 'PermissionSet', 'CustomObjectTranslation', 'Translations']) expect(offered(t)).toEqual({ del: false, xml: null, code: null });
   });
 });

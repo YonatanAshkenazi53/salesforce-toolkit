@@ -743,6 +743,24 @@ function fcPkgOfState(manageableState, namespacePrefix) {
 // The kinds of the dependency index whose Tooling object answers NamespacePrefix + ManageableState (checked 2026-12-09).
 const FC_PKG_KINDS = new Set(['ApexClass', 'ApexTrigger', 'ApexPage', 'ApexComponent', 'FlexiPage', 'Layout', 'ValidationRule', 'WorkflowRule', 'CustomField',
   'CompactLayout', 'FieldSet', 'QuickActionDefinition', 'RecordType', 'WebLink', 'AuraDefinitionBundle', 'LightningComponentBundle', 'EmailTemplate']);
+// PURE. A list view answers no ManageableState, only its own NamespacePrefix: it came with a package when it has
+// one that is not the org's own ('' = the org's view; in a packaging org the org's own views carry its namespace).
+function fcListViewPkg(viewNs, orgNs) {
+  const v = String(viewNs || '').trim(), o = String(orgNs || '').trim();
+  return v && v.toLowerCase() !== o.toLowerCase() ? v : '';
+}
+// PURE. The words on the page while the status reads of a deploy get no answer (2026-12-11; the owner's run of
+// 2026-12-02: an item sat two minutes and the page only showed a longer wait). m = the background's
+// SF_DEPLOY_STATUS_MISS { misses (in a row; 0 = it answers again), waitSec }. '' takes the note off. The sixth
+// unanswered read ends the wait (background.js) and the org itself is read for the change (sftk-write.js).
+function fcOrgSilentText(m) {
+  const n = Math.floor(Number(m && m.misses) || 0), w = Number(m && m.waitSec) || 8;
+  if (n <= 0) return '';
+  return `The org is not answering: ${n} status read${n === 1 ? '' : 's'} in a row got no answer (${w} s each), so this item is slow, not lost — the change was sent. `
+    + (n >= 6 ? 'Nothing to do yet: the org itself is now read to see whether the change landed. '
+      : 'Nothing to do yet: it is asked again by itself, and after 6 unanswered reads the org is read to see whether the change landed. ')
+    + 'If most items go this way, press Stop after this one, check your connection and that the org opens in the browser, then run the items that are left again.';
+}
 function fcFieldNamespace(api) {
   const m = /^([A-Za-z](?:[A-Za-z0-9]|_(?!_))*)__[A-Za-z0-9_]+?__c$/.exec(String(api || '').trim());
   return m ? m[1] : '';
@@ -1985,7 +2003,7 @@ const FieldCleaner = (() => {
     let prog = null;
     if (host) {
       host.className = 'fc-plan-run';
-      host.innerHTML = '<div class="fc-plan-run-prog"></div><ol class="sftk-it-list fc-plan-run-list"></ol><button class="btn btn-secondary btn-sm fc-plan-stop" title="The item in work is finished; the ones after it are left as they are">⏹ Stop after this one</button>';
+      host.innerHTML = '<div class="fc-plan-run-prog"></div><div class="fc-prev-logic fc-plan-run-note" role="status" hidden></div><ol class="sftk-it-list fc-plan-run-list"></ol><button class="btn btn-secondary btn-sm fc-plan-stop" title="The item in work is finished; the ones after it are left as they are">⏹ Stop after this one</button>';
       host.querySelector('.fc-plan-stop').addEventListener('click', ev => { if (_planRun) { _planRun.stop = true; ev.currentTarget.disabled = true; ev.currentTarget.textContent = 'Stopping after this one…'; } });
       if (typeof sftkProgress === 'function') prog = sftkProgress(host.querySelector('.fc-plan-run-prog'), { what: `Running ${todo.length} change${todo.length === 1 ? '' : 's'} for ${_fcSubject()}…`, key: 'fc-plan', orgUrl: _orgUrl, total: todo.length, unit: 'changes' });
       try { host.scrollIntoView({ block: 'center' }); } catch (_) { /* not laid out */ }
@@ -3197,6 +3215,28 @@ const FieldCleaner = (() => {
         }
       }
     } catch (_) {/* non-fatal: the rows stay unmarked, and Salesforce refuses a change to a package's component by name */}
+    // …and the LIST VIEWS (2026-12-11). The kind has no Tooling row and answers no ManageableState, but the ListView
+    // record holds the view's own NamespacePrefix: one query per 100 views the scan found, none when it found none.
+    // One more, only when a view carries a prefix, reads the org's own namespace — in a packaging org the org's own
+    // views carry that one, and they stay unmarked. Search layouts are not marked: they have no namespace of their
+    // own, and a packaged object's search layouts are the org's to change (read live 2026-11-17, fixSearchLayout).
+    try {
+      const id15 = x => String(x || '').substring(0, 15);
+      const lvs = typeof fcListViewPkg !== 'function' ? [] : [...(existingDeps || []), ...hits].filter(d => d && !d._pkg && d.MetadataComponentType === 'ListView' && /^00B[a-zA-Z0-9]{12}([a-zA-Z0-9]{3})?$/.test(String(d.MetadataComponentId || '')));
+      const pref = new Map();
+      for (let i = 0; i < lvs.length; i += 100) {
+        const q = await sfQ(`SELECT Id, NamespacePrefix FROM ListView WHERE Id IN (${lvs.slice(i, i + 100).map(d => `'${id15(d.MetadataComponentId)}'`).join(',')})`, false);
+        for (const r of (q.records || [])) if (r.NamespacePrefix) pref.set(id15(r.Id), String(r.NamespacePrefix));
+      }
+      if (pref.size) {
+        const o = await sfQ('SELECT NamespacePrefix FROM Organization LIMIT 1', false);
+        const own = ((o.records || [])[0] || {}).NamespacePrefix || '';
+        for (const d of lvs) {
+          const ns = fcListViewPkg(pref.get(id15(d.MetadataComponentId)), own);
+          if (ns) { d._pkg = ns; d._tag = `package ${ns}`; }
+        }
+      }
+    } catch (_) {/* non-fatal: the views stay unmarked and keep their buttons; Salesforce refuses a change to a package's view by name */}
 
     // A scoping rule and a restriction rule are one kind to Salesforce (RestrictionRule) and one group here: each
     // row says which it is, and whether it is on (user 2026-11-10: "גם אני לא רואה ברשימה scoping rule" — the
@@ -3518,11 +3558,11 @@ const FieldCleaner = (() => {
     AuraText:       { icon: '⚡', label: 'Aura Components (name the field, not the object)', fixable: false, sev: 'silent',
                       note: 'A source of the component holds the field’s name, and none of them names this object — it may read another object’s field of the same name. It does not lock the delete. Open the component in Setup and check which object it reads; if Salesforce refuses the delete over it, its answer in the delete box names it and it moves to the blockers.' },
     EntitlementProcess: { icon: '⏱', label: 'Entitlement Processes', fixable: false, sev: 'blocker',
-                      note: 'The process’s entry, exit or milestone criteria name the field — active or not, Salesforce refuses the delete (live-tested). 🗑 deletes the process (a restore point is kept), or change its criteria in Entitlement Processes.' },
+                      note: 'The process’s entry, exit or milestone criteria name the field — active or not, Salesforce refuses the delete (live-tested). ✂ takes the field’s criterion out where another criterion is left beside it, ⇄ points the criteria at the replacement field, 🗑 deletes the process — a restore point is kept each time — or change its criteria in Setup → Entitlement Processes.' },
     ServiceChannel: { icon: '🎧', label: 'Service Channels', fixable: false, sev: 'blocker',
                       note: 'The Omni-Channel service channel uses the field as its secondary routing priority — Salesforce refuses the delete (live-tested). 🗑 deletes the channel (a restore point is kept), or pick another priority field on the channel.' },
     CustomSettingRecord: { icon: '🧾', label: 'Custom Setting Records', fixable: false, sev: 'silent',
-                      note: 'A record of a custom setting holds the field’s name as text. The delete goes through; whatever reads that value — Apex, a flow, a formula — then looks for a field that is gone. ✂ takes the field’s name out of the value (↩ Undo writes it back), or change the value in the custom setting.' },
+                      note: 'A record of a custom setting holds the field’s name as text. The delete goes through; whatever reads that value — Apex, a flow, a formula — then looks for a field that is gone. ✂ takes the field’s name out of the value, ⇄ writes the replacement field’s name there — the value as it is and as it will be is shown first, and ↩ Undo writes it back — or change the value in Setup → Custom Settings → Manage.' },
     CustomMetadataRecord: { icon: '🗂', label: 'Custom Metadata Records', fixable: false, sev: 'blocker',
                       note: 'A record holds the field’s name in a relationship column (Field Definition) — Salesforce refuses the delete while it does. ✂ takes the value out, ⇄ points it at the replacement, or edit the record in Setup → Custom Metadata Types → Manage Records.' },
     CustomMetadataText: { icon: '🗂', label: 'Custom Metadata Records (text value)', fixable: false, sev: 'silent',
@@ -5533,8 +5573,27 @@ const FieldCleaner = (() => {
     _fixWay = (way === 'keep' || way === 'off' || way === 'delete' || way === 'edit' || way === 'code') ? way : '';
     // 'cancel' = the user said no in the dialog (a bulk walk stops there)
     try { return await _fixOneRun(type, componentId, componentName, fieldId); }
-    finally { _fixSwap = null; _fixWay = ''; _fixingRow = ''; }
+    finally { _orgSilentShow(''); _fixSwap = null; _fixWay = ''; _fixingRow = ''; }
   }
+  // THE ORG IS NOT ANSWERING, said where the wait is (2026-12-11): a run says it once, above its list; a single row
+  // says it under itself. The note goes when a status read answers again and when the row's turn ends.
+  function _orgSilentShow(text) {
+    const run = eid('fcPlanProg') ? eid('fcPlanProg').querySelector('.fc-plan-run-note') : null;
+    if (run) { run.hidden = !text; run.textContent = text ? `⚠ ${text}` : ''; }
+    if (!text) { document.querySelectorAll('.fc-org-silent').forEach(e => e.remove()); return; }
+    const item = (!run && _fixingRow) ? eid(`fcItem_${_fixingRow}`) : null;
+    if (!item) return;
+    let note = item.querySelector('.fc-org-silent');
+    if (!note) { note = document.createElement('div'); note.className = 'fc-org-silent'; note.setAttribute('role', 'status'); item.appendChild(note); }
+    note.textContent = `⚠ ${text}`;
+  }
+  try {
+    chrome.runtime.onMessage.addListener(m => {
+      if (!m || m.type !== 'SF_DEPLOY_STATUS_MISS' || !_fixingRow || typeof fcOrgSilentText !== 'function') return;
+      const host = u => String(u || '').replace(/\/+$/, '').toLowerCase();
+      if (host(m.orgUrl) === host(_orgUrl)) _orgSilentShow(fcOrgSilentText(m));
+    });
+  } catch (_) { /* not an extension page (a test harness): the note is simply never shown */ }
   // the row a fix is working on: every History entry begun meanwhile carries it (sftkHistoryRowFor), so the row's
   // ↩ Undo takes back exactly what that row did
   let _fixingRow = '';
@@ -7894,7 +7953,7 @@ const FieldCleaner = (() => {
   // A WebLink <url> is left as written: text outside {! } there is not a formula, so the safe reading is kept.
   function _editStillNames(type, xml, f) {
     if (!f) return false;
-    const masked = String(xml == null ? '' : xml).replace(/(<(errorConditionFormula|formula|recordFilter|userCriteria)>)([^<]*)(<\/\2>)/g,
+    const masked = String(xml == null ? '' : xml).replace(/(<(errorConditionFormula|formula|recordFilter|userCriteria|exitCriteriaFormula|milestoneCriteriaFormula)>)([^<]*)(<\/\2>)/g,
       (m, open, tag, body, close) => open + sftkMdEscape(sftkMdUnescape(body).replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, '""')) + close);
     const r = sftkMdEditField(type, masked, _selObj.api, f, '__SFTK_PROBE__');
     return !r.refused || !!r.unsure;
