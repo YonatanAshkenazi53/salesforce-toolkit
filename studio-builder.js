@@ -2537,11 +2537,100 @@ function bldPiiTreatmentOptions(fieldType) {
   const out = [];
   for (const id of ids) {
     const p = list.find(x => x.id === id);
-    if (p) out.push({ value: id, label: `🎭 ${p.label}`, title: `${p.caveat ? p.caveat + ' ' : ''}Example: ${p.sample}` });
+    if (p) out.push({ value: id, label: `🎭 ${p.label}`, caveat: p.caveat || '' });
   }
-  if (sftkPiiMaskable({ type: t })) out.push({ value: 'hash', label: '# pseudonym — a code made from the value', title: 'The value is replaced by a code computed from it. The same value always gives the same code, so records still match and join, and the code cannot be turned back into the value. A text becomes letters and digits, an email stays an email (at masked.invalid), a phone stays digits, a number stays a number. Example: Austin → 5t51jzu8fqhr · dana@acme.com → k3f9x2q1a7@masked.invalid' });
-  out.push({ value: 'null', label: '∅ write empty', title: 'The field is written empty. A required field cannot be emptied — the run says so. Example: Austin → (nothing)' });
+  if (sftkPiiMaskable({ type: t })) out.push({ value: 'hash', label: '# pseudonym — a code made from the value', caveat: 'A text becomes letters and digits, an e-mail a code at masked.invalid, a phone ten digits, a number a whole number above zero. Nobody can read the result: use it where the value must stay different for every record and need not look real.' });
+  out.push({ value: 'null', label: '∅ write empty', caveat: 'A required field cannot be emptied — the run says so. Choose another treatment for a required field.' });
+  // what the option does, its note, an example — the hover of the option, and the lines under the list
+  const guide = bldPiiTreatmentGuide();
+  for (const o of out) {
+    const g = guide[o.value] || null;
+    o.how = g ? g.how : '';
+    o.example = bldPiiGuideExample(g);
+    o.title = `${o.how ? o.how + ' ' : ''}${o.caveat ? o.caveat + ' ' : ''}Example: ${o.example || 'none for this treatment'}`;
+  }
   return out;
+}
+
+// 2026-12-11 (owner 2026-11-29, on the treatment list: the screen has to explain each method) — WHAT EACH
+// TREATMENT DOES: one sentence of how the value is made, and one example, source value → blended value. Each
+// sentence was written from the engine (sftkPiiMaskValue, sftkPiiPatternFormatV2, sftkPiiFormat and, for what a
+// run adds, sftkPiiMaskRows in background.js); each example is what the engine writes for that value with the
+// key "example" — test/pii-blend-ui-1211.test.mjs runs it and fails when the engine and the screen disagree.
+// `of` names the record or the field the example assumes, where the value alone does not decide it. PURE.
+function bldPiiTreatmentGuide() {
+  return {
+    'email-person': { how: 'Built from the blended first and last name of the same record, on a .invalid domain named after a made-up company that follows the record\'s Account, so the address agrees with the name fields and cannot receive mail.',
+      from: 'dana.levi@acme.com', to: 'oded.iyer@harvest.invalid', of: 'on the record of Dana Levi, whose name is blended to Oded Iyer' },
+    'email': { how: 'A ten-character code computed from the address, at masked.invalid, a domain that cannot receive mail.',
+      from: 'dana.levi@acme.com', to: '31pe5f0q9w@masked.invalid' },
+    'phone-keep': { how: 'Every separator and the opening digits stay (up to the first three digits of a number written with +, the area code of a ten-digit US number, the 05X or area prefix of an Israeli number) and the other digits are computed from the number; a US number lands on 555-01xx, a range that is never issued.',
+      from: '(415) 867-5309', to: '(415) 555-0125' },
+    'il-mobile': { how: 'A new Israeli mobile number: one of the prefixes 050, 052, 053, 054, 055 or 058, a dash and seven digits, all computed from the value.',
+      from: '052-8461930', to: '052-4979178' },
+    'il-phone': { how: 'A new Israeli landline: an area code (02, 03, 04, 08 or 09), a dash and seven digits, all computed from the value.',
+      from: '03-7241905', to: '04-6692813' },
+    'person-name': { how: 'Another first and last name from built-in lists, chosen by the name parts of the record; in a run every different person gets a full name of their own, the same person always gets the same one, and a Hebrew name becomes a Hebrew name.',
+      from: 'Dana Levi', to: 'Oded Iyer' },
+    'first-name': { how: 'The first name of the new full name chosen for the record\'s person, so it agrees with a blended last name and e-mail of the same record; two people can get the same first name.',
+      from: 'Dana', to: 'Oded', of: 'on the record of Dana Levi, whose name is blended to Oded Iyer' },
+    'last-name': { how: 'The last name of the new full name chosen for the record\'s person, so it agrees with a blended first name and e-mail of the same record; two people can get the same last name.',
+      from: 'Levi', to: 'Iyer', of: 'on the record of Dana Levi, whose name is blended to Oded Iyer' },
+    'company': { how: 'A made-up company name, a word and an ending such as Ltd or Inc from built-in lists, chosen by the value; in a run every different company gets a name of its own.',
+      from: 'Acme Corp', to: 'Prairie Inc' },
+    'street': { how: 'A house number and a street name from a built-in list, chosen by the value; a Hebrew address becomes a Hebrew street.',
+      from: '1 Market St', to: '33 Forest Ave' },
+    'city': { how: 'Another city name from a built-in list of 30, chosen by the value, so the same city always becomes the same one and two cities can become the same one.',
+      from: 'Austin', to: 'Ashford' },
+    'postal': { how: 'Every digit is replaced by a digit and every letter by a letter, computed from the value; spaces, dashes and the length stay.',
+      from: '78767', to: '80048' },
+    'postal-area': { how: 'The opening part that names the area stays (everything before the space or dash, else the first three characters) and the rest is replaced, a digit by a digit and a letter by a letter.',
+      from: 'SW1A 1AA', to: 'SW1A 5EH' },
+    'il-id': { how: 'Eight digits computed from the value and a ninth, the check digit, worked out from them, so the number passes the Israeli ID check.',
+      from: '039128053', to: '450761556' },
+    'us-ssn': { how: 'A number that opens with 900 to 999, an area that is never issued, with the other digits computed from the value.',
+      from: '123-45-6789', to: '901-02-4533' },
+    'credit-card': { how: 'A 16-digit number that opens with 4: fourteen digits computed from the value and a last digit that makes the card check (Luhn) pass.',
+      from: '4539578763621486', to: '4884620527510273' },
+    'card-last4': { how: 'The first digit (the brand), the length and the last four digits stay; the digits between are computed from the value, and one of them is set so the card check (Luhn) passes.',
+      from: '4539 5787 6362 1486', to: '4112 0399 5840 1486' },
+    'iban': { how: 'The country and the length stay, the account part becomes digits computed from the value, and the two check digits are worked out again.',
+      from: 'DE44500105175407324931', to: 'DE83768440664544525645' },
+    'digits': { how: 'As many digits as the value holds, all computed from the value; letters and separators are not kept.',
+      from: '4820193', to: '5022947' },
+    'scrub': { how: 'The text is searched for e-mails, Israeli and US phone numbers, card numbers, IBANs, US SSNs and Israeli IDs; each one found is replaced by a blended value of its own kind, and every other word stays as written.',
+      from: 'Call Dana on 052-8461930 or dana@acme.com', to: 'Call Dana on 052-4979178 or 68yad4afbc@masked.invalid' },
+    'date-shift': { how: 'The date is moved by 1 to 180 days, earlier or later, by a number of days computed from the value, so the same date always moves the same way.',
+      from: '1988-01-30', to: '1988-05-13' },
+    'picklist-pick': { how: 'Another active value of the field\'s own list, chosen by the value; a title such as Mr. beside a blended first name follows the new name instead.',
+      from: 'Gold', to: 'Silver', of: 'in a list of Gold, Silver and Bronze' },
+    'hash': { how: 'A code computed from the value with the key kept on this PC (SHA-256): the same value always gives the same code, so records still match and join, and the code cannot be turned back into the value.',
+      from: 'Austin', to: '5khg7k4qc9cm', of: 'in a text field of 12 characters; a longer field takes a longer code, up to 50' },
+    'null': { how: 'Nothing is written: the field is empty in the target record.',
+      from: 'Austin', to: '(empty)' },
+  };
+}
+// "Austin → Ashford" · "Gold → Silver (in a list of Gold, Silver and Bronze)". PURE.
+function bldPiiGuideExample(g) {
+  return g ? `${g.from} → ${g.to}${g.of ? ` (${g.of})` : ''}` : '';
+}
+
+// 2026-12-11 (owner 2026-12-02: "do we recommend this by default?") — the note under a treatment that repeats by
+// design when the field must be unique or is an external ID: what goes wrong, and which treatment to take instead
+// (the ones this field's list really offers). '' when there is nothing to say. PURE.
+function bldPiiUniqueWarning(desc, treatment, options) {
+  const d = desc || {};
+  if (!d.unique && !d.externalId) return '';
+  const words = (typeof sftkPiiRepeatWords === 'function') ? sftkPiiRepeatWords(treatment) : '';
+  if (!words) return '';
+  const has = v => (options || []).some(o => o && o.value === v);
+  const alt = [has('hash') ? '"pseudonym"' : '', has('digits') ? '"Digits (keep length)"' : ''].filter(Boolean);
+  const todo = alt.length
+    ? `Choose ${alt.join(' or ')} instead: ${alt.length > 1 ? 'each gives' : 'it gives'} every different value a value of its own.`
+    : 'Choose "write empty" instead, or leave the field out of the deployment.';
+  return d.unique
+    ? `This field must be unique. With this treatment ${words}, so two records can get the same value and the target refuses the second one. ${todo}`
+    : `This field is an external ID. With this treatment ${words}, so two records can get the same value and an upsert that matches on this field then stops on the repeat. ${todo}`;
 }
 
 // A rule from a treatment value, and back.
@@ -2626,6 +2715,23 @@ function bldPiiPreviewHtml(pairs) {
   const cut = s => { const t = String(s); return t.length > 60 ? t.slice(0, 57) + '…' : t; };
   // the record an example comes from is named (user 2026-11-07: "show which record the example comes from")
   return pairs.map(p => `<span class="ds-pii-prev-pair"><span class="ds-pii-prev-from" title="${esc(p.from)}">${esc(cut(p.from))}</span> → <b class="ds-pii-prev-to" title="${esc(p.to)}">${esc(cut(p.to))}</b>${p.rec ? ` <span class="ds-pii-prev-rec" title="The record this example comes from">· from the record ${esc(cut(p.rec))}</span>` : ''}</span>`).join('');
+}
+
+// What the chosen treatment does, under the list: how the value is made, an example, then its note.
+function bldPiiOptionHelpHtml(o) {
+  if (!o) return '';
+  return `${o.how ? `<b>How it works.</b> ${esc(o.how)}` : ''}${o.example ? `<span class="ds-pii-guide-ex"><b>Example</b> ${esc(o.example)}</span>` : ''}${o.caveat ? `<span class="ds-pii-guide-note">${esc(o.caveat)}</span>` : ''}`;
+}
+// Every treatment of a list (each once, in the order given), folded: its name, how the value is made, an example.
+function bldPiiGuideHtml(options) {
+  const seen = new Set(), rows = [];
+  for (const o of (options || [])) {
+    if (!o || !o.how || seen.has(o.value)) continue;
+    seen.add(o.value);
+    rows.push(`<div class="ds-pii-guide-row"><b>${esc(o.label)}</b> ${esc(o.how)}${o.example ? `<span class="ds-pii-guide-ex"><b>Example</b> ${esc(o.example)}</span>` : ''}</div>`);
+  }
+  if (!rows.length) return '';
+  return `<details class="ds-pii-sug-more ds-pii-guide"><summary>What each treatment does (${rows.length})</summary>${rows.join('')}<div class="ds-pii-sug-note-line">The examples are computed with a sample key. The key kept on this PC gives other values: the lines under each field show what this deployment writes.</div></details>`;
 }
 
 // The hover of an option, with the example taken from THIS field (owner 2026-11-27: "for every option, i want
@@ -2769,6 +2875,7 @@ async function bldOpenPiiSuggestModal(opts) {
             ${options.map(o => `<option value="${esc(o.value)}" title="${esc(o.title)}" ${o.value === current ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}
           </select>
           <span class="ds-pii-sug-prev" data-pii-prev="${esc(key)}">${sec.records ? '<span class="ds-pii-prev-none">…</span>' : '<span class="ds-pii-prev-none">no rows read</span>'}</span>
+          ${(u => `<span class="ds-pii-sug-warn ds-pii-sug-uniq" data-pii-uniq="${esc(key)}"${u ? '' : ' hidden'}>${u ? '⚠ ' + esc(u) : ''}</span>`)(bldPiiUniqueWarning(sec.descByField[s.field], current, options))}
         </div>`;
       }).join('')}
     </div>`;
@@ -2784,6 +2891,7 @@ async function bldOpenPiiSuggestModal(opts) {
           <div class="ds-pii-sug-note-line">Pre-ticked = a strong signal: the values themselves, the field type, a name part, the label or a compliance group. Each field shows two real values and what they become.</div>
           ${anyCompliance ? '' : '<div class="ds-pii-sug-note-line">This org has no compliance classification on these objects (FieldDefinition.ComplianceGroup is empty or unreadable).</div>'}
         </details>
+        ${bldPiiGuideHtml(sections.flatMap(sec => (sec.sugg || []).flatMap(s => bldPiiTreatmentOptions(sec.typeByField[s.field]))))}
       </div>
       ${anySamples ? '' : '<div class="ds-pii-sug-warn">⚠ No records could be read from the source org — the suggestions come from field types, names and labels only, and there are no examples.</div>'}
       <div class="ds-pii-sug-bar"><span id="dsPiiSugCount" class="ds-pii-sug-barn"></span><span class="ds-dep-sp"></span><button class="ds-btn ds-btn-xs" id="dsPiiSugSure" title="Tick exactly the fields with a strong signal — the way the window opened">✓ Suggested</button>${sections.some(sec => (sec.sugg || []).some(s => s.freeText)) ? '<button class="ds-btn ds-btn-xs" id="dsPiiSugStrict" title="A name or an address written in a sentence is found by no detector. This ticks every long text field and sets it to be written empty. To keep the text of one field, set it back to “Free text: replace what looks like PII”, or untick it.">Long text: write empty</button>' : ''}<button class="ds-btn ds-btn-xs" id="dsPiiSugAll">All</button><button class="ds-btn ds-btn-xs" id="dsPiiSugNone">None</button></div>
@@ -2836,6 +2944,12 @@ async function bldOpenPiiSuggestModal(opts) {
     const cell = document.querySelector(`#dsModalBox [data-pii-prev="${CSS.escape(key)}"]`);
     const cb = document.querySelector(`#dsModalBox [data-pii-key="${CSS.escape(key)}"]`);
     if (cb) { cb.checked = true; piiCount(); }   // changing the treatment means "apply it"
+    // a unique field given a treatment that repeats: the row says so, and what to choose instead
+    const uq = document.querySelector(`#dsModalBox [data-pii-uniq="${CSS.escape(key)}"]`);
+    if (uq && sec) {
+      const u = bldPiiUniqueWarning(sec.descByField[field], sel.value, bldPiiTreatmentOptions(sec.typeByField[field]));
+      uq.textContent = u ? '⚠ ' + u : ''; uq.hidden = !u;
+    }
     if (!sec || !cell) return;
     cell.innerHTML = bldPiiPreviewHtml(await bldPiiPreviewPairs(p, sec.obj, field, sec.descByField[field], bldPiiRuleFromTreatment(sel.value), sec.records, 2));
   }));
@@ -2891,7 +3005,9 @@ async function bldOpenPiiFieldModal(objectApi, field, opts) {
       <label class="ds-pii-field-treat">Write it as
         <select class="ds-select ds-select-sm" id="dsPiiFieldTreat">${options.map(o => `<option value="${esc(o.value)}" title="${esc(o.title)}" ${o.value === current ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select>
       </label>
-      <div class="ds-pii-field-caveat" id="dsPiiFieldCaveat">${esc((options.find(o => o.value === current) || {}).title || '')}</div>
+      <div class="ds-pii-field-caveat" id="dsPiiFieldCaveat">${bldPiiOptionHelpHtml(options.find(o => o.value === current))}</div>
+      ${(u => `<div class="ds-pii-sug-warn" id="dsPiiFieldUniq"${u ? '' : ' hidden'}>${u ? '⚠ ' + esc(u) : ''}</div>`)(bldPiiUniqueWarning(desc, current, options))}
+      ${bldPiiGuideHtml(options)}
       <div class="ds-pii-field-prev-hd">${records.length ? 'Three recent values and what they become:' : 'No value could be read from the source org to preview.'}</div>
       <div class="ds-pii-field-prev" id="dsPiiFieldPrev"><span class="ds-pii-prev-none">…</span></div>
     </div>
@@ -2904,7 +3020,9 @@ async function bldOpenPiiFieldModal(objectApi, field, opts) {
   const paint = async () => {
     const sel = eid('dsPiiFieldTreat'); if (!sel) return;
     const o = options.find(x => x.value === sel.value);
-    const cav = eid('dsPiiFieldCaveat'); if (cav) cav.textContent = (o && o.title) || '';
+    const cav = eid('dsPiiFieldCaveat'); if (cav) cav.innerHTML = bldPiiOptionHelpHtml(o);
+    const uq = eid('dsPiiFieldUniq');
+    if (uq) { const u = bldPiiUniqueWarning(desc, sel.value, options); uq.textContent = u ? '⚠ ' + u : ''; uq.hidden = !u; }
     const prev = eid('dsPiiFieldPrev');
     if (prev) prev.innerHTML = bldPiiPreviewHtml(await bldPiiPreviewPairs(p, objectApi, field, desc, bldPiiRuleFromTreatment(sel.value), records, 3));
   };
