@@ -72,7 +72,7 @@ describe('the dialog: copies as rows, a field as its distinct values, the lookup
     expect(flow).toContain('return names[t] ? `${esc(names[t])} <span class="ds-dep-muted">${esc(t)}</span>` : esc(t);');
   });
   it('one row per copy with its radio, chips, dates, open link and "take all its values"; the suggested copy is ticked', () => {
-    expect(flow).toContain('const keep0 = sftkMergeSuggestKeep(recs, okFields);');
+    expect(flow).toContain('const keep0 = keepAt >= 0 ? keepAt : sftkMergeSuggestKeep(recs, okFields);');   // 2026-12-11: a caller may name the record ticked to stay (opts.keepId)
     expect(flow).toMatch(/<div class="ds-merge-copy\$\{i === keep0 \? ' ds-merge-keep' : ''\}" data-merge-copy="\$\{i\}">/);
     expect(flow).toContain('<input type="radio" name="dsMergeKeep" value="${i}" ${i === keep0 ? \'checked\' : \'\'}> Copy ${i + 1}</label>');
     expect(flow).toContain('💡 suggested');

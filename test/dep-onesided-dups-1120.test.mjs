@@ -34,7 +34,7 @@ describe('names only one org holds, more than once', () => {
 
 describe('the tab', () => {
   it('lists them under the questions, on the tab of any object (a child too, 2026-11-22), filtered like the rows', () => {
-    expect(DP).toContain("const oneSidedAll = tabDef.k === 'amb' ? sftkDepOneSidedDups(s, key).filter(g => !q || g.name.toLowerCase().includes(q)) : [];");
+    expect(DP).toContain("const oneSidedAll = tabDef.k === 'amb' ? sftkDepOneSidedDups(s, key).filter(g => !(g.side === 'tgt' && tgtCopiesAll.some(c => c.name === g.name))).filter(g => !q || g.name.toLowerCase().includes(q)) : [];");   // 2026-12-11: a name listed with its paired target record is left to that list
     expect(DP).toContain('${_depOneSidedHtml(p, oneSided, oneSidedAll.length)}');
   });
   it('says there is nothing to decide, and what a run does with the copies', () => {
@@ -46,7 +46,7 @@ describe('the tab', () => {
     expect(DP).toContain('if (g) _depMergeCopies(p, g.side, g.name, g.ids, isRoot ? {} : { obj: cur.obj });');
   });
   it('an empty question list no longer says "nothing" over a list of copies', () => {
-    expect(DP).toContain("(oneSided.length ? '' : `<div class=\"ds-dep-empty\">");
+    expect(DP).toContain("(oneSided.length || tgtCopiesAmb.length ? '' : `<div class=\"ds-dep-empty\">");   // 2026-12-11: a copy under In target only is listed here too (sftkDepTargetCopies)
   });
   it('the warning above points at the tab', () => {
     expect(RC).toContain('names only one org holds are listed under them.');
