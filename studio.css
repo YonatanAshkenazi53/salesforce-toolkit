@@ -7242,6 +7242,12 @@ a.ds-dep-open:hover { text-decoration: underline; }
 .ds-refuse-or { font-size: 12px; color: var(--subtext); }
 .ds-refuse-recs a { color: var(--brand); text-decoration: none; border-bottom: 1px dotted currentColor; }
 .ds-refuse-recs a:hover { border-bottom-style: solid; }
+/* a lookup key more than one target record carries: one line per value, with its records and the merge */
+.ds-lkdup { border-left-color: var(--warning); }
+.ds-lkdup .ds-refuse-n { color: var(--warning); }
+.ds-lkdup-key { margin-top: 8px; font-size: 12.5px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ds-lkdup-key a { color: var(--brand); text-decoration: none; border-bottom: 1px dotted currentColor; }
+.ds-lkdup-key a:hover { border-bottom-style: solid; }
 /* the notes above a record list as chips (2026-12-04) */
 .ds-dep-chips { display: flex; flex-wrap: wrap; gap: 6px 8px; padding: 8px 12px; border-bottom: 1px solid var(--border-light, var(--border)); }
 .ds-dep-chip > summary { cursor: pointer; list-style: none; display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border: 1px solid var(--c-warn-fg, var(--border)); border-radius: 999px; font-size: 12px; color: var(--c-warn-fg, var(--text)); background: color-mix(in srgb, var(--c-warn-fg, var(--border)) 9%, transparent); }
