@@ -183,6 +183,7 @@ function sftkVrPauseMaybeOff(rules, results) {
     const x = (results || [])[k];
     if (!x || x.ok) return false;
     if (x.accepted) return !(x.verified && x.detail && x.detail.isOn === true);
+    if (x.resent === true) return true;   // sent twice, refused the second time: the first send may have switched it off
     const t = String(x.text || '');
     if (r.pkg && /was submitted|may still finish/i.test(t)) return true;
     if (/HTTP 4[0-9][0-9]/.test(t)) return false;

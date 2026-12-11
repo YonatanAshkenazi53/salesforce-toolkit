@@ -631,6 +631,21 @@ window.sftkOpenDeployView = function () {
   _currentView = 'deploy';
   renderReconcile();            // the seam at the top of renderReconcile routes here
 };
+// Classic page → one tab of this page's records panel (the 🔀 Show them with their merge button of the duplicate
+// note, which the classic page draws too). The tab is asked for, and taken by renderDeploy AFTER its opening reset.
+let _depTabAsk = null;
+// PURE. What a [data-dep-tab-go] button asks for: { tab, obj } — obj '' is the root object.
+function sftkDepTabAsk(dataset) {
+  const ds = dataset || {};
+  return { tab: String(ds.depTabGo || 'ins'), obj: String(ds.depTabObj || '') };
+}
+window.sftkOpenDeployTab = function (ask) {
+  if (!_reconcileProfile) return;
+  _depTabAsk = ask || null;
+  _depOpenRecordsFold();
+  _currentView = 'deploy';
+  Promise.resolve(renderReconcile()).then(() => eid('dsDepRecords')?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
+};
 // This page → classic Transfer, for this visit only (the switch stays on).
 window.sftkDeployToClassic = function () {
   _currentView = 'reconcile';
@@ -737,6 +752,8 @@ async function renderDeploy() {
   if (opening) { _depForProfile = p.id; _depObjPath = ''; _depTab = 'ins'; _depFilter = ''; if (!_depRetry) _depRetryNote = ''; _depLastRunLog = null; _depSelNote = '';
     // the duplicate board starts closed on every opening, whatever it was left as (owner 2026-12-03); opened, it stays open while the page is worked on
     try { if (typeof _settings === 'object' && _settings && _settings.deployFolds) delete _settings.deployFolds.dups; } catch (_) { /* no settings yet */ } }
+  // a tab asked for from the classic page (sftkOpenDeployTab); a tab this object does not have falls back to its first
+  if (_depTabAsk) { _depObjPath = _depTabAsk.obj || ''; _depTab = _depTabAsk.tab || 'ins'; _depFilter = ''; _depTabAsk = null; }
   // The post-run refresh repaints this page and used to wipe the run log with
   // it (live run 2026-09-22) — keep the last one and show it under the bar.
   // Mid-run the log is LIVE: keep the node itself (the progress handler and

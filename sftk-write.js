@@ -19,12 +19,25 @@
 // calls the background itself, the caller hands it the two functions.
 //
 // Result shape:
-//   { ok, accepted, verified, text, detail, raw }
+//   { ok, accepted, verified, text, detail, raw, resent? }
 //     accepted  Salesforce took the request (no error / no throw)
 //     verified  the org was re-read and answered
 //     ok        accepted AND verified AND the org shows the intended state
 //   ok is never true without verified — a caller that shows ✅ on ok alone
 //   can only be right.
+// PURE. Reads the background's answer to a write Salesforce did not accept → { resent, text }. An answer marked
+// `resent` is the answer to the SECOND send of the request: the first got a server error (5xx) and may still have
+// been saved, so the refusal of the second does not prove that nothing changed. Example: a PATCH that switches a
+// validation rule off gets HTTP 503, is sent again and gets HTTP 400 — the rule may be off already.
+function sftkWriteRefusalRead(describe, r) {
+  const d = String(describe || 'the change');
+  const err = String((r && (r.error || r.errorMessage || r.message)) || 'the request was not accepted');
+  if (r && r.resent === true) {
+    return { resent: true, text: `${d}: may have gone through — check. It was sent twice: the first send got a server error with no clear answer, and Salesforce refused the second (${err}). Read it in the org: when the change is there, nothing more is needed; when it is not, run this again.` };
+  }
+  return { resent: false, text: `${d}: refused — ${err}` };
+}
+
 async function _sftkWriteVerifiedCore(spec) {
   const describe = String((spec && spec.describe) || 'the change');
   const out = { ok: false, accepted: false, verified: false, text: '', detail: null, raw: null };
@@ -56,6 +69,12 @@ async function _sftkWriteVerifiedCore(spec) {
         return out;
       }
       out.text = `${describe}: sent, and its result could not be read (${String(r.error)}) — the org does not show the change yet`;
+      return out;
+    }
+    // sent twice (a re-send after a 5xx) and refused the second time: not a plain refusal
+    if (r.resent === true && typeof sftkWriteRefusalRead === 'function') {
+      out.resent = true;
+      out.text = sftkWriteRefusalRead(describe, r).text;
       return out;
     }
     out.text = `${describe}: refused — ${String(r.error)}`;
@@ -157,4 +176,5 @@ async function sftkWriteVerifiedAll(items, opts) {
 if (typeof window !== 'undefined') {
   window.sftkWriteVerified = sftkWriteVerified;
   window.sftkWriteVerifiedAll = sftkWriteVerifiedAll;
+  window.sftkWriteRefusalRead = sftkWriteRefusalRead;
 }
