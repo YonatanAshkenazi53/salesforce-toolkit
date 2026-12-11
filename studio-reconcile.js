@@ -4444,9 +4444,17 @@ async function runReconcile(profile, objType, buckets, opts) {
   // lines of the run folded under it (see sftkRunDrawers)
   const _drawers = sftkRunDrawers(runRecs, { [objType]: { created: counts.inserted, updated: counts.updated, failed: (counts.insertedFailed || 0) + (counts.updatedFailed || 0) },
     ...Object.fromEntries(Object.entries(childCounts).filter(([o]) => o !== objType).map(([o, c]) => [o, { created: c.created, updated: c.overwritten, failed: (c.failed || 0) + (c.overwriteFailed || 0) }])) });
+  // 2026-12-11: and the table of the run, its notes as one line of facts, a way out on every reason (sftkRunResult)
+  let _runRes = null;
+  try {
+    if (typeof sftkRunResult === 'function' && _endEntry && _endEntry.id === runId) {
+      const _logLines = prog ? [...prog.querySelectorAll('.ds-prog-row')].filter(n => !n.classList.contains('ds-prog-note') && !n.classList.contains('ds-prog-block') && !n.classList.contains('ds-prog-card')).map(n => ({ text: n.textContent, cls: n.className })) : [];
+      _runRes = sftkRunResult({ ..._endEntry, ...(stoppedWhy ? { stopped: stoppedWhy } : {}) }, [..._logLines, ...allErrors]);
+    }
+  } catch (_) { _runRes = null; /* the result is drawn without its table */ }
   window._sftkRunRecs = { map: runRecs, profile, srcOf: runSrcOf };
   _recRunVerdictTop(prog, runStatus, (runStatus === 'success' && !stoppedWhy) ? `✅ Deploy complete: ${Number(totalOk || 0).toLocaleString('en-US')} record(s) written.` : `${endLine.icon} ${endLine.text.replace(' — refreshing state…', '')}`,
-    { real: true, fold: true, drawersHtml: _recRunDrawersHtml(_drawers, profile.targetOrg, profile.sourceOrg) });
+    { real: true, fold: true, drawersHtml: _recRunDrawersHtml(_drawers, profile.targetOrg, profile.sourceOrg), tableHtml: _runRes ? _recRunResultHtml(_runRes, 'table') : '', resultHtml: _runRes ? _recRunResultHtml(_runRes, 'notes') : '', openSteps: !!(_runRes && _runRes.openSteps) });
   window._sftkRunActive = false;
   eid('dsRunPauseBar')?.remove();
   // The run is in History from here on, and what follows still reads both orgs and then clears every selection. A
@@ -6489,6 +6497,186 @@ function sftkRunLineIsNote(cls, text) {
   if (c.includes(' ds-prog-err ') || c.includes(' ds-prog-warn ') || c.includes(' ds-prog-card ')) return false;
   return c.includes(' ds-prog-note ') || /^\s*ℹ/.test(String(text || ''));
 }
+// ── The result of a REAL run as one verdict, one table and cards (owner 2026-11-29, on the full log of a real run,
+// some twenty-five lines: "all of this info is a mess no one will read it"). The dry run has had this since
+// 2026-11-23; the real run got its headline, drawers and fold on 2026-12-03. What was still missing is here: the
+// table of the run (a row per object), the engine's notes as one line of facts, a way out on every reason, and the
+// step-by-step log open by itself when the run did not finish. Nothing of the run or of its log changes: both
+// functions read what the run already produced. ──
+// PURE. What to do about one reason a record was not written. src = sftkRefusalSource(...) → a sentence.
+function sftkRunRefusalTodo(src, obj) {
+  const what = String((src && src.what) || ''), by = String((src && src.by) || ''), o = obj || 'this object';
+  const again = 'Then scan again and deploy the records that are still listed.';
+  if (/not confirmed/i.test(what)) return 'What to do: scan again. A record that reads Synced was written; tick and deploy again the ones that are still listed.';
+  if (/still shows a different value/i.test(what)) return `What to do: something in the target changed the value after the write (a flow, a trigger, a workflow rule on ${o}). Scan again; if the record is still listed as changed, tick that automation in the Automation panel and deploy it again.`;
+  if (what === 'a validation rule' && by) return `What to do: change the value in the source record so it passes ${by}, or tick ${by} in the Automation panel so the next run switches it off while it writes. ${again}`;
+  if (/duplicate rule/.test(what)) return 'What to do: if the record really is a copy of one the target holds, leave it out, or fix the matching so the two are seen as one record. To write it anyway, tick the rule in the Automation list, or “bypass duplicate rules” under Options: a rule set to Alert then lets it through, a rule set to Block never does. The rule itself is never switched off.';
+  if (/record-triggered flow/.test(what)) return by
+    ? `What to do: tick ${by} in the Automation panel so the next run switches it off while it writes, or give the record what the flow needs. Records written while it is off are never processed by it. ${again}`
+    : `What to do: tick the record-triggered flows of ${o} in the Automation panel one at a time and press Dry run to find the one that fails; the run then switches it off while it writes. ${again}`;
+  if (/Apex trigger that failed/.test(what)) return `What to do: an Apex trigger cannot be switched off from here. Change the value the message names in the source record, or ask the developer of the target org${by ? ` about ${by}` : ''}. ${again}`;
+  if (/validation rule|custom error/.test(what)) return `What to do: the message is the org's own. Change the value it names in the source record, or tick the rules and flows of ${o} in the Automation panel and press Dry run to see which one raises it. ${again}`;
+  if (/required field/.test(what)) return `What to do: fill ${by || 'the field the message names'} in the source record, or press View on the record and type a value for it there. ${again}`;
+  if (/restricted picklist/.test(what)) return `What to do: add the value to the picklist${by ? ` ${by}` : ''} in the target org (Setup, Object Manager), or change the value in the source record. ${again}`;
+  if (/lookup filter/.test(what)) return `What to do: point the lookup at a record its filter accepts, or relax the lookup filter in the target org. ${again}`;
+  if (/longer than the field/.test(what)) return `What to do: shorten the value in the source record, or lengthen the field in the target org. ${again}`;
+  if (/unique field/.test(what)) return `What to do: another record of the target holds this value${by ? ` in ${by}` : ''}. Change the value, or match the two records so the run updates the one that exists instead of inserting a second. ${again}`;
+  if (/reference or field/.test(what)) return `What to do: a lookup points at a record the target does not have, or a field cannot be written there. Deploy the record it points at first, or choose how that lookup is filled in Lookup Resolution. ${again}`;
+  if (/access/.test(what)) return `What to do: ask an admin of the target org for edit access to ${o} and the fields this run writes, or to unlock the record. ${again}`;
+  if (/record lock/.test(what)) return 'What to do: deploy these records again; the lock ends with the process that held it. If it comes back, lower the batch size or the threads of this deployment.';
+  if (/storage limit/.test(what)) return `What to do: free storage in the target org (delete records, empty its Recycle Bin). ${again}`;
+  if (/field does not accept/.test(what)) return `What to do: change the value in the source record to one the field takes (its type, range or format). ${again}`;
+  return `What to do: read the message of Salesforce above and fix the record in the source org. ${again}`;
+}
+// PURE. A finished real run → what its result shows.
+//   entry: the run's History entry { status, stopped, summary: { [obj]: { inserted, insertedFailed, updated,
+//          updatedFailed, overwritten, overwrittenFailed, relinked, relinkFailed, connected, connectFailed, deleted,
+//          deletedFailed, pulled, pulledFailed, updatedSource, updatedSourceFailed, unconfirmed, writeError,
+//          failedSourceIds: [{ id, label, error, code }], failedRecords: [{ id, label, error }] } } }
+//   lines: the lines of the run, [{ text, cls }] or strings: the log's own lines (without the engine notes it shows,
+//          the log holds the first five of a step) and the run's whole list of engine lines. A reason both name is one card.
+//   o.headline: the words the run already ends on (its end line); o.refusalSource: sftkRefusalSource
+// → { verdict: { tone: 'ok' | 'warn' | 'bad', finished, text },
+//     rows: [{ obj, inserted, updated, refused, skipped, why: [text] }], total: { inserted, updated, refused, skipped },
+//     cards: [{ kind, obj, op, n, title, message, code, names, todo, shown }], facts: [{ key, text, title, tone }],
+//     openSteps }
+//   shown = the log already carries a card for this reason (a refused insert): the result does not draw it twice.
+function sftkRunResult(entry, lines, o) {
+  o = o || {};
+  const f = v => Number(v || 0).toLocaleString('en-US');
+  const num = v => Array.isArray(v) ? v.length : Math.max(0, Number(String(v == null ? '' : v).replace(/,/g, '')) || 0);
+  const sum = (entry && entry.summary) || {};
+  const L = (lines || []).map(l => String((l && typeof l === 'object' ? l.text : l) || '')).filter(Boolean);
+  const srcOf = typeof o.refusalSource === 'function' ? o.refusalSource : (typeof sftkRefusalSource === 'function' ? sftkRefusalSource : () => ({ what: 'Salesforce', by: '' }));
+  const out = { verdict: null, rows: [], total: { inserted: 0, updated: 0, refused: 0, skipped: 0 }, cards: [], facts: [], openSteps: false };
+
+  // what the run left out without Salesforce refusing it: said by the log, per object
+  const skips = {};
+  const skip = (obj, n, why) => { if (!obj || !n) return; (skips[obj] = skips[obj] || []).push({ n, why }); };
+  const blend = { hashed: 0, nulled: 0, fixed: 0, seen: false }, byName = { fields: new Set(), hit: 0, of: 0 }, batches = new Set();
+  let remembered = 0, auditOk = 0, auditFail = '', stamped = '', noStamp = '', dry = '';
+  for (const t of L) {
+    let m;
+    if ((m = /Relinked [\d,]+ (\w+).*?, ([\d,]+) skipped \(no parent in target\)/.exec(t))) skip(m[1], num(m[2]), 'no parent in the target');
+    if ((m = /(\w+): ([\d,]+) Person Account contact\(s\) left out/.exec(t))) skip(m[1], num(m[2]), 'written with their Person Account');
+    if ((m = /(\w+): ([\d,]+) of [\d,]+ hand-picked record\(s\) are NOT in this run/.exec(t))) skip(m[1], num(m[2]), 'hand-picked, their parent is outside the run');
+    if ((m = /(\w+): ([\d,]+) lookup value\(s\) left empty \(([^)]+)\) — the (\w+) record/.exec(t))) {
+      out.cards.push({ kind: 'lookup', obj: m[1], n: num(m[2]), title: `${f(num(m[2]))} ${m[1]} lookup value(s) left empty (${m[3]})`,
+        message: `The ${m[4]} record they point at is neither in the target nor created by this run.`,
+        todo: `What to do: deploy the ${m[4]} records they point at first, or widen this deployment to include ${m[4]}. Then deploy these ${m[1]} again to fill ${m[3]}.` });
+    }
+    if ((m = /back on; NOT: (.+?) — the Deploy page lists them/.exec(t))) {
+      out.cards.push({ kind: 'automation', obj: '', n: m[1].split(' · ').length, title: 'Automation of the target is still switched off', message: m[1],
+        todo: 'What to do: the Deploy page lists each one with a button that switches it back on. Press it now: a record written while it is off is never processed by it.' });
+    }
+    if ((m = /(\w+): PII audit after the write — ([\d,]+) record\(s\).*?: (.+?) in field\(s\) the policy does not cover/.exec(t))) {
+      out.cards.push({ kind: 'audit', obj: m[1], n: num(m[2]), title: `${m[1]}: the audit after the write found readable values`, message: m[3],
+        todo: 'What to do: roll the run back from History, add those fields to the data blending policy, and deploy again.' });
+    } else if ((m = /PII audit after the write — ([\d,]+) record\(s\).*nothing that looks like/.exec(t))) auditOk += num(m[1]);
+    else if (/the PII audit could not read the written records back/.test(t)) auditFail = t;
+    if ((m = /data blending: (.*?)(?:\. The same value|$)/.exec(t))) {
+      blend.seen = true;
+      const g = re => { const x = re.exec(m[1]); return x ? num(x[1]) : 0; };
+      blend.hashed += g(/([\d,]+) value\(s\) written disguised/); blend.nulled += g(/([\d,]+) left empty/); blend.fixed += g(/([\d,]+) set to a fixed value/);
+    }
+    if ((m = /(\w+): (?:🔗 )?these lookups are filled by finding the record with the same Name in the target: (.+?)\. To leave/.exec(t))) for (const x of m[2].split(',')) byName.fields.add(`${m[1]}.${x.trim()}`);
+    if ((m = /(\w+\.\w+): ([\d,]+)\/([\d,]+) lookups resolved via/.exec(t))) { byName.fields.add(m[1]); byName.hit += num(m[2]); byName.of += num(m[3]); }
+    if ((m = /written ([\d,]+) at a time \(this deployment's batch size\)/.exec(t))) batches.add(num(m[1]));
+    if ((m = /([\d,]+) new record\(s\) remembered with the source record/.exec(t))) remembered += num(m[1]);
+    if ((m = /each new record carries its source record's Id in (\w+)/.exec(t))) stamped = m[1];
+    if (/so the pairing lives in this deployment's memory only/.test(t)) noStamp = t.replace(/^\s*\S+\s+/, '');
+    if (/Dry run and real run agree/.test(t)) dry = 'same'; else if (/Dry run and real run differ/.test(t)) dry = t.replace(/^\s*\S+\s+/, '');
+  }
+
+  // the table: a row per object, from the numbers History keeps
+  let done = 0;
+  for (const [obj, s0] of Object.entries(sum)) {
+    const s = s0 || {};
+    const row = { obj, inserted: num(s.inserted), updated: num(s.updated) + num(s.overwritten),
+      refused: num(s.insertedFailed) + num(s.updatedFailed) + num(s.overwrittenFailed) + num(s.relinkFailed) + num(s.connectFailed) + num(s.deletedFailed) + num(s.pulledFailed) + num(s.updatedSourceFailed),
+      skipped: (skips[obj] || []).reduce((t, x) => t + x.n, 0), why: [] };
+    const other = [[num(s.relinked), 'relinked'], [num(s.connected), 'connected to their parent'], [num(s.deleted), 'deleted from the target'], [num(s.pulled), 'pulled into the source'], [num(s.updatedSource), 'updated in the source']];
+    for (const [n, w] of other) if (n) row.why.push(`${f(n)} ${w}`);
+    if (num(s.unconfirmed)) row.why.push(`${f(num(s.unconfirmed))} not confirmed written`);
+    for (const x of (skips[obj] || [])) row.why.push(`${f(x.n)} skipped: ${x.why}`);
+    done += row.inserted + row.updated + other.reduce((t, x) => t + x[0], 0);
+    if (!row.inserted && !row.updated && !row.refused && !row.skipped && !row.why.length) continue;
+    out.rows.push(row);
+    for (const k of Object.keys(out.total)) out.total[k] += row[k];
+
+    // the reasons: one card per message of Salesforce, each with its way out
+    const group = (list, op) => {
+      const by = new Map();
+      for (const x of (Array.isArray(list) ? list : [])) {
+        const why = String((x && typeof x === 'object' && x.error) || 'Salesforce gave no reason');
+        if (!by.has(why)) by.set(why, { names: [], code: '' });
+        const g = by.get(why); g.names.push(String((x && typeof x === 'object' && (x.label || x.id)) || x));
+        if (!g.code && x && x.code) g.code = String(x.code);
+      }
+      for (const [why, g] of by) {
+        const own = /^not confirmed/i.test(why) ? { what: 'not confirmed', by: '' } : /still shows a different value/i.test(why) ? { what: 'still shows a different value', by: '' } : null;
+        const src = own || srcOf(g.code, why, undefined) || { what: 'Salesforce', by: '' };
+        const n = g.names.length;
+        out.cards.push({ kind: 'refused', obj, op, n, shown: op === 'Insert',
+          title: own ? `${f(n)} ${obj} ${own.what === 'not confirmed' ? 'not confirmed written' : 'written, and the org still shows another value'}`
+            : `${f(n)} ${obj} ${n === 1 ? 'was' : 'were'} refused by ${src.what}${src.by ? `: ${src.by}` : ''}`,
+          message: why, code: g.code, names: g.names.slice(0, 12), more: Math.max(0, n - 12), todo: sftkRunRefusalTodo(src, obj) });
+      }
+    };
+    group(s.failedSourceIds, 'Insert');
+    group(s.failedRecords, 'Update');
+    if (num(s.unconfirmed)) {
+      out.cards.push({ kind: 'unconfirmed', obj, n: num(s.unconfirmed), title: `${f(num(s.unconfirmed))} ${obj} not confirmed written`,
+        message: s.writeError ? String(s.writeError) : 'Salesforce did not answer for these records, so they may or may not be in the target.',
+        todo: 'What to do: scan again. A record that reads Synced was written; tick and deploy again the ones that are still listed.' });
+    }
+  }
+
+  // the engine's notes, each as a few words (the whole line stays in the step-by-step log)
+  if (byName.fields.size) out.facts.push({ key: 'lookups', text: byName.of ? `Lookups filled by name: ${f(byName.hit)} of ${f(byName.of)}` : `Lookups filled by name: ${f(byName.fields.size)} field(s)`, title: [...byName.fields].join(', ') });
+  if (blend.seen) out.facts.push({ key: 'blending', text: `Data blending: ${[`${f(blend.hashed)} blended value(s)`, blend.nulled ? `${f(blend.nulled)} left empty` : '', blend.fixed ? `${f(blend.fixed)} set to a fixed value` : ''].filter(Boolean).join(', ')}`, title: 'The same value is blended the same way on every run from this computer.' });
+  if (batches.size) out.facts.push({ key: 'batch', text: `Batch size: ${[...batches].map(f).join(', ')}`, title: 'The batch size of this deployment: how many records go to Salesforce in one request.' });
+  if (auditOk) out.facts.push({ key: 'audit', text: `Audit after the write: ${f(auditOk)} record(s) read back, nothing readable found`, title: 'The written records were read back and searched for values that look like an e-mail, a phone, a card or an ID number outside the blended fields.' });
+  else if (auditFail) out.facts.push({ key: 'audit', tone: 'warn', text: 'Audit after the write: the records could not be read back', title: 'The blending counts are the engine\'s own. To check a value yourself, open a written record from the list of its object above.' });
+  if (remembered) out.facts.push({ key: 'remembered', text: `Remembered: ${f(remembered)} new record(s) paired with their source`, title: 'The next scan recognises these records whatever their values are. Kept with this deployment, on this computer.' });
+  if (stamped) out.facts.push({ key: 'identity', text: `Identity field: ${stamped}`, title: 'Each new record carries the Id of its source record in this field, so it is recognised from any computer.' });
+  else if (noStamp) out.facts.push({ key: 'identity', tone: 'warn', text: 'Identity field: none in the target', title: noStamp });
+  if (dry === 'same') out.facts.push({ key: 'dry', text: 'Same as the dry run', title: 'This run did what the dry run of the same selection said it would.' });
+  else if (dry) out.facts.push({ key: 'dry', tone: 'warn', text: 'Differs from the dry run', title: `${dry} Step by step below names each difference.` });
+
+  // the verdict. A run did not finish when it was stopped, or when a step of it broke (a line of the log that opens
+  // on the error mark; the run's own end line and the engine's per-record lines, which are indented, are not that).
+  const broke = L.some(t => /^❌/.test(t) && !/^❌\s*(The run did not complete|Finished with errors)/.test(t));
+  const status = String((entry && entry.status) || 'failed'), stopped = !!(entry && entry.stopped);
+  const finished = !stopped && !broke;
+  const t = out.total;
+  out.verdict = { tone: status === 'success' ? 'ok' : status === 'partial' ? 'warn' : 'bad', finished,
+    text: o.headline ? String(o.headline)
+      : (status === 'success' && finished) ? `Deploy complete: ${f(done)} record(s) written.`
+      : `${finished ? 'Finished with errors' : 'The run did not finish'}: ${done ? `${f(done)} record(s) written` : 'nothing was written'}${t.refused ? `, ${f(t.refused)} failed` : ''}${t.skipped ? `, ${f(t.skipped)} skipped` : ''}. ${finished ? 'The reasons are below, each with what to do.' : 'Step by step below shows where it stopped. Scan again and deploy the records that are still listed.'}` };
+  out.openSteps = !finished;
+  const seenCards = new Set();
+  out.cards = out.cards.filter(c => { const k = `${c.kind}|${c.op || ''}|${c.title}|${c.message || ''}`; if (seenCards.has(k)) return false; seenCards.add(k); return true; });
+  return out;
+}
+// The table, the facts and the cards of sftkRunResult, in the dry run's own classes (one family). part: 'table' = the
+// table alone (it stands where the dry run's table stands, above the drawers), 'notes' = the facts and the cards.
+function _recRunResultHtml(r, part) {
+  if (!r) return '';
+  const f = v => Number(v || 0).toLocaleString('en-US');
+  const cell = (n, cls) => `<td class="ds-probe-n${n ? ` ${cls}` : ' ds-probe-zero'}">${n ? f(n) : '–'}</td>`;
+  const tr = (x, total) => `<tr${total ? ' class="ds-probe-total"' : ''}><th scope="row">${esc(x.obj)}</th>${cell(x.inserted, 'ds-probe-ok')}${cell(x.updated, 'ds-probe-ok')}${cell(x.refused, 'ds-probe-bad')}${cell(x.skipped, 'ds-probe-warn')}<td class="ds-probe-why">${esc((x.why || []).join(' · '))}</td></tr>`;
+  const table = r.rows.length ? '<table class="ds-probe-table ds-run-table"><thead><tr><th scope="col">Object</th><th scope="col" class="ds-probe-n">Inserted</th><th scope="col" class="ds-probe-n">Updated</th><th scope="col" class="ds-probe-n" title="Salesforce refused the record, or the write did not hold. The reasons are below, each with what to do.">Failed</th><th scope="col" class="ds-probe-n" title="Left out by the run itself, not refused by Salesforce. The last column says why.">Skipped</th><th scope="col"></th></tr></thead><tbody>'
+    + r.rows.map(x => tr(x, false)).join('') + (r.rows.length > 1 ? tr({ obj: 'Total', ...r.total, why: [] }, true) : '') + '</tbody></table>' : '';
+  const facts = r.facts.length ? `<div class="ds-prog-verdict-note ds-run-facts">${r.facts.map(x => `<span class="ds-diff-chip${x.tone === 'warn' ? ' ds-run-fact-warn' : ''}" title="${esc(x.title || '')}">${esc(x.text)}</span>`).join(' ')}</div>` : '';
+  const own = r.cards.filter(c => !c.shown);
+  const unesc = typeof sftkUnescapeSf === 'function' ? sftkUnescapeSf : (x => String(x == null ? '' : x));
+  const cards = own.length ? `<div class="ds-run-notices">${own.map(c => `<div class="ds-refuse${c.kind === 'refused' || c.kind === 'audit' ? '' : ' ds-refuse-warn'}"><div class="ds-refuse-hd">${c.op ? `<span class="ds-refuse-op">${esc(c.op)}</span> ` : ''}${esc(c.title)}</div>`
+    + (c.message ? `<div class="ds-refuse-msg">${esc(unesc(c.message))}${c.code ? ` <span class="ds-refuse-code">${esc(c.code)}</span>` : ''}</div>` : '')
+    + (c.names && c.names.length ? `<div class="ds-refuse-recs">${c.n === 1 ? 'Record' : 'Records'}: ${esc(c.names.join(' · '))}${c.more ? ` · and ${f(c.more)} more, in the list of the object above` : ''}</div>` : '')
+    + `<div class="ds-refuse-note">${esc(c.todo)}</div></div>`).join('')}</div>` : '';
+  return part === 'table' ? table : part === 'notes' ? facts + cards : table + facts + cards;
+}
 function _recRunDrawersHtml(drawers, tgtUrl, srcUrl) {
   if (!drawers || !drawers.length) return '';
   const base = side => String((side === 'src' ? srcUrl : tgtUrl) || '').replace(/\/+$/, '');
@@ -6533,8 +6721,9 @@ function _recRunVerdictTop(prog, status, verdictText, o) {
   const top = document.createElement('div');
   top.className = `ds-prog-verdict ds-prog-verdict-${status === 'success' ? 'ok' : status === 'partial' ? 'warn' : 'bad'}`;
   top.innerHTML = (verdictText ? `<div class="ds-prog-verdict-hd">${esc(verdictText)}</div>` : '')
-    + _recProbeTableHtml(o.table)
+    + _recProbeTableHtml(o.table) + (o.tableHtml || '')
     + (o.drawersHtml || '')
+    + (o.resultHtml || '')
     + (o.notes || []).map(n => `<div class="ds-prog-verdict-note">${esc(n)}</div>`).join('')
     + (cards.length ? `<div class="ds-prog-verdict-why"><span>${cards.length === 1 ? 'Why:' : `Why — ${cards.length} reasons:`}</span>${sftkRefuseAllHtml(cards.filter(c => c.querySelector('[data-refuse-fix]')).length)}</div>` : '');
   for (const c of cards) top.appendChild(c);
@@ -6547,7 +6736,8 @@ function _recRunVerdictTop(prog, status, verdictText, o) {
     const rest = []; for (let n = top.nextSibling; n; n = n.nextSibling) rest.push(n);
     // an error line of the run is never folded away: it is said again under the table (the headline's own line is not)
     const errs = [...new Set(rest.filter(n => n.nodeType === 1 && n.classList.contains('ds-prog-err') && /^\s*❌/.test(n.textContent) && !/🧪 Dry run (complete|stopped before it finished):/.test(n.textContent) && !(o.real && verdictText && verdictText.includes(n.textContent.replace(/^\s*❌\s*/, '').trim()))).map(n => n.textContent.replace(/^\s*❌\s*/, '').trim()))];
-    if (o.real && cards.length) { const told = cards.map(c => c.textContent || '').join(' '); for (let i = errs.length - 1; i >= 0; i--) { const tail = errs[i].replace(/^[^:]{1,80}:\s*/, ''); if (tail && told.includes(tail)) errs.splice(i, 1); } }
+    const said = top.querySelector('.ds-run-notices');   // the result's own cards say a reason too
+    if (o.real && (cards.length || said)) { const told = cards.map(c => c.textContent || '').join(' ') + ' ' + ((said && said.textContent) || ''); for (let i = errs.length - 1; i >= 0; i--) { const tail = errs[i].replace(/^[^:]{1,80}:\s*/, ''); if (tail && told.includes(tail)) errs.splice(i, 1); } }
     if (errs.length) {
       const h = document.createElement('div'); h.className = 'ds-prog-verdict-why'; h.textContent = errs.length === 1 ? 'Error:' : `Errors (${errs.length}):`; top.appendChild(h);
       for (const t of errs.slice(0, 6)) { const e = document.createElement('div'); e.className = 'ds-prog-verdict-err'; e.textContent = t; top.appendChild(e); }
@@ -6577,6 +6767,7 @@ function _recRunVerdictTop(prog, status, verdictText, o) {
       const lines = rest.reduce((t, n) => t + (n.nodeType === 1 && n.classList.contains('ds-prog-row') ? 1 : 0), 0);
       s.textContent = o.real ? 'Step by step: what the run did, and the engine\'s notes' : `Step by step: what the dry run did, and the engine's notes${lines ? ` (${lines} lines${notes.length ? ` + ${notes.length} notes` : ''})` : ''}`;
       d.appendChild(s); for (const n of rest) d.appendChild(n);
+      if (o.openSteps) d.open = true;   // a run that did not finish: where it stopped is in sight
       if (notes.length) {
         const nd = document.createElement('details'); nd.className = 'ds-prog-notes';
         const ns = document.createElement('summary'); ns.textContent = `Notes of the engine (${notes.length}): lookups, skipped fields, data blending`;
@@ -6627,7 +6818,7 @@ async function _recLogRefused(log, summary, probe, tgtSess, op) {
       const head = `${n} ${obj} ${probe ? 'would be refused' : (n === 1 ? 'was refused' : 'were refused')} by ${src.what}${src.by ? `: ${src.by}` : ''}`;
       // A dry run switches off what is ticked, like the real run (2026-12-06). Say which of its
       // refusals a real run would NOT meet (owner 2026-11-13).
-      const note = probe ? sftkProbePauseNote(src, obj, window._sftkProbePaused) : '';
+      const note = probe ? sftkProbePauseNote(src, obj, window._sftkProbePaused) : (typeof sftkRunRefusalTodo === 'function' ? sftkRunRefusalTodo(src, obj) : '');
       const recs = `${g.names.slice(0, 12).join(' · ')}${n > 12 ? ` · and ${n - 12} more (⬇ Report lists them all)` : ''}`;
       // each refused record opens in the source org, where its value is fixed (2026-12-04)
       const srcBase = String((typeof _reconcileProfile !== 'undefined' && _reconcileProfile && _reconcileProfile.sourceOrg) || '').replace(/\/+$/, '');
