@@ -484,24 +484,82 @@ Salesforce answered, it says that instead.
   with no automation and no duplicate rule: a scan of 100,000 records (40 seconds), a dry
   run of all of them (8 minutes), one run of 100,000 through Bulk in two uploads (under 3
   minutes, none refused), and its rollback (6 minutes, verified). Not tested at that size:
-  child objects, updates, PII masking, and an org with flows, triggers or duplicate rules.
-  A restore point is taken when the target object holds up to 100,000 records; above that
-  the run says it cannot be rolled back. Try a large deployment in a sandbox first.
+  child objects, updates, data blending, and an org with flows, triggers or duplicate rules.
+  A restore point is taken when the target object holds up to 100,000 records, or up to
+  250,000 when the run only inserts into it (only Ids are kept then); above that the run says
+  it cannot be rolled back for that object. Example: a run that updates Contacts in an org
+  holding 130,000 Contacts has no restore point for Contact: export them first, or run it in
+  a sandbox. Try a large deployment in a sandbox first.
 - **How many records — a dry run.** Never Bulk. 200 records of an object in each rolled-back
   transaction. It checks the first 5,000 inserts and 5,000 updates of an object and says how
   many it left out, or, when you choose so in its dialog, every selected record up to 100,000.
   Measured on an object with no automation: about 1 minute for the first 5,000 of 50,000
   selected, about 4 minutes for all 50,000, about 8 minutes for 100,000; flows, triggers and rules make it longer. Duplicates inside the run are looked for among the
-  first 1,000 records of an object that passed (200 when the batch size is small).
+  first 1,000 records of an object that passed (the first 200 at some batch sizes, 50 and 100 among them).
   Up to 5 object levels in one dry run; a deeper
   deployment is not checked, so dry-run a smaller selection. Above 2,000 records the real
   run goes through a different API than the dry run did.
-- **How many records — PII masking.** Every record a deployment writes is masked before it
-  is sent, through both APIs; masking sets no limit of its own, so the deployment's limits
-  above are the ones that count. Masking has not been tested on a very large Bulk job. The check after the run
-  re-reads the first 2,000 written records of an object, and Suggest PII treatments reads
-  200 records of an object to make its proposals.
+- **How many records — data blending.** Every record a deployment writes is blended before
+  it is sent, through both APIs; data blending sets no limit of its own, so the deployment's
+  limits above are the ones that count. It has not been tested on a very large Bulk job. The
+  check after the run re-reads the first 2,000 written records of an object (example: of
+  8,000 written Contacts, 2,000 are read back and the line says so; the other 6,000 went
+  through the same code but were not read again), and Suggest PII treatments reads 200
+  records of an object to make its proposals.
 - **How many records — a scan.** Each list of an object (insert, changed, in target only,
   synced, needs a decision) holds its first 100,000 records, and link differs its first
   2,000. The page says when a list is cut, and how many records there are in all.
-
+- **How many records — a rollback.** Never Bulk: 200 records in each call, for the deletes of
+  what the run created and for the restores of what it changed. It needs the restore point
+  of the run (see a deployment, above). Restore points are kept for the newest 10 runs; an
+  older run can no longer be rolled back, so roll back soon or keep an export. Every record
+  is counted, and the report names the first 5,000 deleted and the first 5,000 restored
+  records of an object and the first 200 that Salesforce refused. Where a report holds no
+  names they are read from the Recycle Bin of the org, up to 50,000 records. Example: a run
+  that inserted 100,000 records is taken back in 500 calls, and its report names 5,000 of
+  them and counts 100,000.
+- **How many records — parents outside the deployment.** Before a run, the records that the
+  ticked ones point at and the target does not hold are looked up and brought along: up to
+  2,000 records in one run, up to 3 levels up (a parent, its parent, and the parent of that
+  one), and only for an object with up to 10,000 records in the run. Past a limit no record
+  of that object is brought along, its lookup stays empty and the run says so. Example: a
+  run of 12,000 Contacts whose Accounts are not in the target looks up no Account: deploy
+  Account first from Start with parents first, or run the Contacts in smaller selections.
+- **How many records — files.** 📎 Files on an object copies the latest version of each file
+  attached to the records the run wrote, each file downloaded and uploaded on its own, with
+  no limit of our own on how many. A file larger than 35 MB is skipped and named in the
+  result (example: a 40 MB video stays behind while the 2 MB PDF beside it is copied):
+  upload it in the target by hand. A file the target record already holds is not copied
+  again. No file is copied while data blending is on, because the body of a file cannot be
+  blended: upload those files in the target by hand. With 📎 Files on the root object, a
+  scan also compares the files of its first 1,000 records that are in both orgs, and says so
+  when there are more: a record past those can read in sync while a file of it is missing,
+  so scan a filtered part to check the rest.
+- **How many records — Field Cleaner.** 📦 Stored values copies the values of a field into
+  another for up to 100,000 records in one run, 200 in each call; with more, the page says
+  so and a second run takes the rest. History can take a copy back when it wrote up to
+  1,000 records; a larger copy has no undo, so tick the receipt CSV before it runs. The
+  data verdict of a field counts every record; where Salesforce cannot count a field (a
+  long text or an encrypted one) it reads the first 5,000 records and says the verdict is
+  partial. 💾 Back up values (CSV) saves the first 50,000 records that hold a value; for a
+  larger object export the field with Data Loader before deleting it.
+- **How many records — Flows.** The paused and failed interviews of an org are read from
+  its newest 2,000. Whether a workflow rule is active is read for the first 150 rules, one
+  call each; the others say "state not read", and Setup shows their state.
+- **How many entries — History.** History keeps its newest 100 entries at hand; older ones
+  move to the archive kept on this PC.
+- **How many records — Org Seeder (Labs).** A seed runs the deployment engine on every record
+  of each chosen object, so the limits of a deployment above apply, Bulk API 2.0 from 2,000
+  records included. A wipe deletes every record of an object, 200 in each call.
+- **Which objects a data deployment takes.** Any object the API can read and create, standard
+  or custom. The deployment builder marks the others where an object is picked, with the
+  reason and what to do in the badge: "not deployable" for an object the API cannot read or
+  create (field history, feeds, custom metadata records) and for files and attachments as
+  objects of their own (use 📎 Files); "read the note" for one that needs care. Contact
+  roles, campaign members, cases, tasks and other objects with no name of their own are
+  matched by an external ID, a unique field, or the records they point at: check the key
+  in 🎯 Pick Records before the first run. Price book entries are best added as a child of
+  Product2, standard price book first. Users, record types, price books and other setup
+  records are never created on the way: a lookup at one is matched, not copied. The Contact
+  that belongs to a Person Account is left out and counted, because Salesforce creates it
+  with the account.
