@@ -89,8 +89,22 @@ describe('the background tells an unanswered status read as it happens', () => {
     expect(() => E.sftkDeployTellMiss('https://x', 'J', 1)).not.toThrow();
   });
   it('the deploy alone (as other tests slice it) runs without the helper', () => {
-    expect(BG).toContain("if (typeof sftkDeployTellMiss === 'function') sftkDeployTellMiss(orgUrl, jobId, pollMisses + 1);");
-    expect(BG).toContain("if (pollMisses && typeof sftkDeployTellMiss === 'function') sftkDeployTellMiss(orgUrl, jobId, 0);");
+    expect(BG).toContain("if (checkOnly !== true && typeof sftkDeployTellMiss === 'function') sftkDeployTellMiss(orgUrl, jobId, pollMisses + 1);");
+    expect(BG).toContain("if (pollMisses && checkOnly !== true && typeof sftkDeployTellMiss === 'function') sftkDeployTellMiss(orgUrl, jobId, 0);");
+  });
+  // review 2026-12-11: the note says "the change was sent"; a check-only deploy sends none (the XML box's check, the
+  // delete check), so its unanswered status reads are not told to a page that has another row in work
+  it('a check-only deploy tells nothing, whether its reads answer again or never do', async () => {
+    vi.useFakeTimers();
+    const told = [];
+    world(2, told);
+    const { v } = await settle(E.sfMetadataDeploy('https://x.my.salesforce.com', 'S', btoa('zip'), undefined, true));
+    expect(v.success).toBe(true);
+    world(99, told);
+    const { e } = await settle(E.sfMetadataDeploy('https://x.my.salesforce.com', 'S', btoa('zip'), undefined, true));
+    expect(e).toBeInstanceOf(Error);
+    expect(e.sftkSubmitted).toBeUndefined();
+    expect(told).toEqual([]);
   });
 });
 

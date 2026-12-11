@@ -6133,7 +6133,7 @@ async function sfMetadataDeploy(orgUrl, sid, zipBase64, testLevel, checkOnly) {
         throw unread(`Session expired while waiting for deployment ${jobId} — it was submitted and may still finish in Salesforce. Check Setup → Deployment Status before deploying again.`);
       }
       // a poll that could not be made is not a deployment that failed (QA 2026-11-11): the job is submitted
-      if (typeof sftkDeployTellMiss === 'function') sftkDeployTellMiss(orgUrl, jobId, pollMisses + 1);
+      if (checkOnly !== true && typeof sftkDeployTellMiss === 'function') sftkDeployTellMiss(orgUrl, jobId, pollMisses + 1);   // a check sends no change: the page's note says "the change was sent"
       if (++pollMisses <= 5) continue;
       throw unread(stillRunning(String((e && e.message) || e)));
     }
@@ -6141,7 +6141,7 @@ async function sfMetadataDeploy(orgUrl, sid, zipBase64, testLevel, checkOnly) {
       if (++pollMisses <= 3) continue;
       throw unread(stillRunning(sfErrorMsg(statusRes.status, statusRes.body, statusUrl)));
     }
-    if (pollMisses && typeof sftkDeployTellMiss === 'function') sftkDeployTellMiss(orgUrl, jobId, 0);   // it answers again
+    if (pollMisses && checkOnly !== true && typeof sftkDeployTellMiss === 'function') sftkDeployTellMiss(orgUrl, jobId, 0);   // it answers again
     pollMisses = 0;
 
     let payload;
