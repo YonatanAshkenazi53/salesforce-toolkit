@@ -161,6 +161,6 @@ describe('step 4 — no pair clone: opening a deployment against another target 
     expect(fn).toContain('p.targetOrg = targetUrl;');
     expect(fn).toContain('delete p.sourcePinned; delete p.targetOrgs; delete p._srcCrownMoved;');
     expect(fn).toContain('_reconcileProfile = p;');
-    expect(fn).toContain("showToast('Source and target must be two different orgs.'");
+    expect(fn).toContain("showToast('Source and target must be two different orgs. Pick another org for one of them.'");
   });
 });

@@ -24,7 +24,7 @@ describe('Hard delete says that Roll back cannot undo it, before it is used', ()
   it('next to the mode, on the change, and in the confirmation', () => {
     expect(SD).toContain('id="dsDepHardNote"');
     expect(SD).toContain('↩ Roll back cannot bring them back');
-    expect(SD).toContain("showToast('🔥 Hard delete: deleted records cannot be brought back by ↩ Roll back — they skip the Recycle Bin.', 'warning', 7000);");
+    expect(SD).toContain("showToast('🔥 Hard delete: deleted records cannot be brought back by ↩ Roll back — they skip the Recycle Bin. Choose 🗑 Recycle Bin to keep them recoverable.', 'warning', 7000);");
     expect(SR).toContain('↩ Roll back will not bring them back; switch Delete mode to Recycle Bin if you may need to.');
     expect(SR).toContain('cannot be recovered</strong>. ↩ Roll back will not bring them back.</div>');
   });

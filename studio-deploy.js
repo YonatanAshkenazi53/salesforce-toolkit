@@ -703,7 +703,7 @@ function _depOrgPickerHtml(p, actionsHtml) {
 async function _depSetPair(p, srcKey, tgtKey) {
   const open = (typeof sftkOpenOrgs === 'function') ? sftkOpenOrgs() : [];
   const src = open.find(o => o.key === srcKey), tgt = open.find(o => o.key === tgtKey);
-  if (src && tgt && src.key === tgt.key) { showToast('Source and target must be two different orgs.', 'warning', 3500); return; }
+  if (src && tgt && src.key === tgt.key) { showToast('Source and target must be two different orgs. Pick another org for one of them.', 'warning', 3500); return; }
   const prevTgt = p.targetOrg;
   if (src) p.sourceOrg = src.url;
   if (tgt) p.targetOrg = tgt.url;
@@ -879,8 +879,8 @@ async function renderDeploy() {
   const notes = [];
   const locked = u => (typeof window.sftkOrgLocked === 'function') && window.sftkOrgLocked(u);
   const srcLocked = locked(p.sourceOrg), tgtLocked = locked(p.targetOrg);
-  if (srcLocked) notes.push(`🔒 Writes to <b>${esc(srcL)}</b> are locked — every ← control is off.`);
-  if (tgtLocked) notes.push(`🔒 Writes to <b>${esc(tgtL)}</b> are locked — ▶ Deploy will refuse anything that writes into it.`);
+  if (srcLocked) notes.push(`🔒 Writes to <b>${esc(srcL)}</b> are locked — every ← control is off. Unlock it in Connected Orgs to use them.`);
+  if (tgtLocked) notes.push(`🔒 Writes to <b>${esc(tgtL)}</b> are locked — ▶ Deploy will refuse anything that writes into it. Unlock it in Connected Orgs first.`);
   // The full sanctioned wording lives on the truncated tab itself; here, one line.
   if (scan.bucketCapNote) notes.push(`⚠ ${esc(String(scan.bucketCapNote).replace(/^[⚠\s]+/, '').split(/\. /)[0])}. Open that tab for what it means for ▶ Deploy.`);
   // Phase 5 — the ambiguous copies are listed, not guessed: say where.
@@ -1051,7 +1051,7 @@ async function renderDeploy() {
   document.querySelectorAll('[data-dep-scan]').forEach(b => b.addEventListener('click', async () => {
     b.disabled = true; b.textContent = '⏳ reading…';
     const res = await scanReconcileChild(p, b.dataset.depScan);
-    if (res?.error) showToast(`Child scan: ${res.error}`, 'error', 7000);
+    if (res?.error) showToast(`Child scan: ${res.error}. Scan it again; if it stays, reload the tabs of both orgs.`, 'error', 7000);
     else _depObjPath = b.dataset.depScan;
     renderDeploy();
   }));
@@ -1071,7 +1071,7 @@ async function renderDeploy() {
     _recDeleteMode = e.target.value;
     // the consequence is said the moment the mode is picked, not only at the confirmation
     const note = eid('dsDepHardNote'); if (note) note.style.display = _recDeleteMode === 'hard' ? '' : 'none';
-    if (_recDeleteMode === 'hard') showToast('🔥 Hard delete: deleted records cannot be brought back by ↩ Roll back — they skip the Recycle Bin.', 'warning', 7000);
+    if (_recDeleteMode === 'hard') showToast('🔥 Hard delete: deleted records cannot be brought back by ↩ Roll back — they skip the Recycle Bin. Choose 🗑 Recycle Bin to keep them recoverable.', 'warning', 7000);
   });
   // Engine settings: the same rules and the same save as the classic page.
   eid('dsDepApiMode')?.addEventListener('change', async e => { await sftkRecSetEngine(p, 'apiMode', e.target.value); renderDeploy(); });
@@ -1214,7 +1214,7 @@ async function _depPaintTree(p, scan) {
     b.disabled = true; b.textContent = '⏳ reading both orgs…';
     let res = null;
     try { res = await scanReconcileChild(p, b.dataset.treeScan); } catch (err) { res = { error: (err && err.message) || String(err) }; }
-    if (res && res.error) showToast(`Could not count it: ${res.error}`, 'error', 7000);
+    if (res && res.error) showToast(`Could not count it: ${res.error}. Count it again; if it stays, reload the tabs of both orgs.`, 'error', 7000);
     if (_currentView === 'deploy') renderDeploy();
   }));
   eid('dsDepIdBtn')?.addEventListener('click', () => sftkOpenIdentityModal(p, scan));
@@ -1561,7 +1561,7 @@ async function _depParentMatchEdit(p, scan, step) {
   const sess = await getOrgSession(p.sourceOrg);
   if (!sess) return showToast(`Open ${orgLabel(p.sourceOrg)} in a Salesforce tab first — the fields of ${step.refObj} are read from there.`, 'error', 7000);
   const desc = await describe(step.refObj, sess.orgUrl, sess.sid);
-  if (!desc || !Array.isArray(desc.fields)) return showToast(`${step.refObj} could not be described in ${orgLabel(p.sourceOrg)}.`, 'error', 7000);
+  if (!desc || !Array.isArray(desc.fields)) return showToast(`${step.refObj} could not be described in ${orgLabel(p.sourceOrg)}. Reload that org's tab and try again.`, 'error', 7000);
   const tSess = p.targetOrg ? await getOrgSession(p.targetOrg) : null;
   const tDesc = tSess ? await describe(step.refObj, tSess.orgUrl, tSess.sid).catch(() => null) : null;
   const tgtNames = new Set(((tDesc && tDesc.fields) || []).map(f => f.name));
@@ -1777,7 +1777,7 @@ async function _depPiiSuggest(p, recordsByObj, scope, more) {
   const before = JSON.stringify(p.piiPolicy || {});
   const prevEditing = _editingProfile;
   _editingProfile = p;
-  try { await bldOpenPiiSuggestModal({ recordsByObj, scope, saved: true, ...(more || {}) }); } catch (e) { _editingProfile = prevEditing; return showToast(`The suggestions could not open: ${e?.message || e}`, 'error', 6000); }
+  try { await bldOpenPiiSuggestModal({ recordsByObj, scope, saved: true, ...(more || {}) }); } catch (e) { _editingProfile = prevEditing; return showToast(`The suggestions could not open: ${e?.message || e}. Press it again; if it stays, reload this page.`, 'error', 6000); }
   await new Promise(res => { const t = setInterval(() => { const ov = eid('dsModal'); if (!ov || ov.style.display === 'none' || !document.querySelector('#dsModalBox #dsPiiSugApply')) { clearInterval(t); res(); } }, 400); });
   _editingProfile = prevEditing;
   if (JSON.stringify(p.piiPolicy || {}) === before) return;
@@ -1813,7 +1813,7 @@ async function _depOpenMatching(p, pathKey) {
   if (typeof attachMeta === 'function') attachMeta(p.tree);
   const prevEditing = _editingProfile;
   _editingProfile = p;
-  try { await openRecordPickerModal(pathKey); } catch (e) { _editingProfile = prevEditing; return showToast(`The Matching window could not open: ${e?.message || e}`, 'error', 6000); }
+  try { await openRecordPickerModal(pathKey); } catch (e) { _editingProfile = prevEditing; return showToast(`The Matching window could not open: ${e?.message || e}. Press it again; if it stays, reload this page.`, 'error', 6000); }
   // the window is the builder's own: wait for it to close, then put the builder's profile back
   // closeModal only hides the overlay (the window's DOM stays): closed = the overlay hidden, or another window in the box
   await new Promise(res => { const t = setInterval(() => { const ov = eid('dsModal'); if (!ov || ov.style.display === 'none' || !document.querySelector('#dsModalBox #dsRecSave')) { clearInterval(t); res(); } }, 400); });
@@ -2047,7 +2047,7 @@ function _depDupBoardWire(p, board) {
       if (r === null) { showToast(`Merge all stopped at ${i} of ${plan.length}${done ? ` — ${done} merged` : ''}.`, 'info', 6000); break; }
       if (r) done++; else failed++;
     }
-    if (done || failed) { showToast(`Merge all: ${done} merged${failed ? `, ${failed} failed` : ''} — reading both orgs again…`, failed ? 'warning' : 'success', 6000); await _depRescan(p); }
+    if (done || failed) { showToast(`Merge all: ${done} merged${failed ? `, ${failed} failed (they stay listed: merge those one by one to see why)` : ''} — reading both orgs again…`, failed ? 'warning' : 'success', 6000); await _depRescan(p); }
   }));
 }
 
@@ -2286,14 +2286,14 @@ async function _depMergeCopies(p, side, name, ids, opts = {}) {
   const obj = opts.obj || (p.tree && p.tree.objectType) || '';   // opts.obj: a child object of the deployment
   const uniq = [...new Set((ids || []).filter(Boolean))];
   if (!obj || uniq.length < 2) { showToast('Nothing to merge: this name has one record on that side.', 'info', 5000); return null; }
-  if (!uniq.every(sftkMergeIdOk)) { showToast('These records could not be merged: an id is not a Salesforce id.', 'error', 6000); return null; }
+  if (!uniq.every(sftkMergeIdOk)) { showToast('These records could not be merged: an id is not a Salesforce id. Press 🔄 Rescan and try again.', 'error', 6000); return null; }
   const sess = await getOrgSession(orgUrl);
   if (!sess) { showToast(`No open session for ${orgLabel(orgUrl)} — open it in a Salesforce tab first.`, 'error', 7000); return null; }
   showToast(`Reading the ${uniq.length} copies of "${name}" in ${orgLabel(orgUrl)}…`, 'info', 3000);
   const desc = await describe(obj, sess.orgUrl, sess.sid);
-  if (!desc || !Array.isArray(desc.fields)) { showToast(`${obj} could not be described in ${orgLabel(orgUrl)}.`, 'error', 7000); return null; }
+  if (!desc || !Array.isArray(desc.fields)) { showToast(`${obj} could not be described in ${orgLabel(orgUrl)}. Reload that org's tab and try again.`, 'error', 7000); return null; }
   const read = await sftkMergeRead({ send: sendBg, orgUrl: sess.orgUrl, sid: sess.sid, obj, fields: desc.fields, ids: uniq });
-  if (read.error) { showToast(`The copies could not be read: ${read.error}`, 'error', 8000); return null; }
+  if (read.error) { showToast(`The copies could not be read: ${read.error}. Reload that org's tab and try again.`, 'error', 8000); return null; }
   const recs = read.records;
   if (recs.length < 2) { showToast(`Only ${recs.length} of the ${uniq.length} copies could be read — one is gone already? Read both orgs again.`, 'error', 8000); return null; }
   const diff = sftkMergeDiff(desc.fields, recs);
@@ -2507,7 +2507,7 @@ async function _depRescan(p, opts) {
     try { const res = await scanReconcileChild(fp, kids[i]); if (res?.error) failed.push(`${_depObjName(fp, kids[i])}: ${res.error}`); }
     catch (e) { failed.push(`${_depObjName(fp, kids[i])}: ${e?.message || e}`); }
   }
-  if (failed.length) showToast(`Child scan: ${failed.join(' · ')}`, 'error', 9000);
+  if (failed.length) showToast(`Child scan: ${failed.join(' · ')}. Scan them again; if it stays, reload the tabs of both orgs.`, 'error', 9000);
   } finally { _depRescanBusy--; if (!_depRescanBusy) _depLoaderDone(); }
   if (_currentView === 'deploy') renderDeploy();
 }
@@ -2530,7 +2530,7 @@ async function _depScanAll(p, keys) {
     try { const res = await scanReconcileChild(p, order[i]); if (res?.error) failed.push(`${_depObjName(p, order[i])}: ${res.error}`); }
     catch (e) { failed.push(`${_depObjName(p, order[i])}: ${e?.message || e}`); }
   }
-  if (failed.length) showToast(`Child scan: ${failed.join(' · ')}`, 'error', 9000);
+  if (failed.length) showToast(`Child scan: ${failed.join(' · ')}. Scan them again; if it stays, reload the tabs of both orgs.`, 'error', 9000);
   if (!_depRescanBusy) _depLoaderDone();
   renderDeploy();
 }
@@ -2545,7 +2545,7 @@ function _depPaintList(p, scan, cur, s, tabDef, opts) {
     host.querySelector('[data-dep-scan-here]')?.addEventListener('click', async e => {
       e.target.disabled = true; e.target.textContent = '⏳ reading…';
       const res = await scanReconcileChild(p, cur.pathKey);
-      if (res?.error) showToast(`Child scan: ${res.error}`, 'error', 7000);
+      if (res?.error) showToast(`Child scan: ${res.error}. Scan it again; if it stays, reload the tabs of both orgs.`, 'error', 7000);
       renderDeploy();
     });
     return;
@@ -2728,7 +2728,7 @@ function _depPaintList(p, scan, cur, s, tabDef, opts) {
     if (!lost) for (const [sId] of learn) _depAmbPick.delete(sId);   // the memory is the answer now
     return lost;
   };
-  const ambNotKept = n => showToast(`${n.toLocaleString('en-US')} decision(s) could not be remembered — this deployment is not a saved one, so it has no memory to keep them in. Nothing changed.`, 'error', 9000);
+  const ambNotKept = n => showToast(`${n.toLocaleString('en-US')} decision(s) could not be remembered — this deployment is not a saved one, so it has no memory to keep them in. Nothing changed. Save the deployment, then decide again.`, 'error', 9000);
   // one record in the target can be the same as only ONE record in the source
   const ambTwice = recs => {
     const sId = sftkAmbTwice(recs.map(r => [r.sourceId, ambPick(r)]));
@@ -2772,7 +2772,7 @@ function _depPaintList(p, scan, cur, s, tabDef, opts) {
       if (r === null) { showToast(`Merge all stopped at ${i} of ${plan.length}${done ? ` — ${done} merged` : ''}.`, 'info', 6000); break; }
       if (r) done++; else failed++;
     }
-    if (done || failed) { showToast(`Merge all: ${done} merged${failed ? `, ${failed} failed` : ''} — reading both orgs again…`, failed ? 'warning' : 'success', 6000); await _depRescan(p); }
+    if (done || failed) { showToast(`Merge all: ${done} merged${failed ? `, ${failed} failed (they stay listed: merge those one by one to see why)` : ''} — reading both orgs again…`, failed ? 'warning' : 'success', 6000); await _depRescan(p); }
   });
   // 🔀 the copies of one name, on the side that holds more than one, merged into one record
   host.querySelectorAll('[data-dep-dup-merge]').forEach(b => b.addEventListener('click', () => {
@@ -3192,7 +3192,7 @@ async function _depDupePauseWire(p) {
   _depPausePaint(p);
   try {
     const sess = await getOrgSession(p.targetOrg);
-    if (!sess) throw new Error(`${orgLabel(p.targetOrg)} is not open in a Chrome tab`);
+    if (!sess) throw new Error(`${orgLabel(p.targetOrg)} is not open in a Chrome tab — open it in a tab and press again`);
     const list = await sftkDupeRuleList(sess, objects);
     const packed = await _depAutoGet(p);
     // the saved ticks say which objects are bypassed; they count only while the deployment bypasses and at least one is ticked
@@ -3230,7 +3230,7 @@ async function _depFlowPauseWire(p) {
     paint();
     try {
       const sess = await getOrgSession(p.targetOrg);
-      if (!sess) throw new Error(`${orgLabel(p.targetOrg)} is not open in a Chrome tab`);
+      if (!sess) throw new Error(`${orgLabel(p.targetOrg)} is not open in a Chrome tab — open it in a tab and press again`);
       const list = await sftkFlowPauseList(sess, objects);
       // listed up front (2026-11-13): every flow starts UNTICKED — it stays on unless the user ticks it or the box
       // above. A ⏰ scheduled flow does not run on a write: the box above never ticks it (2026-11-10).
@@ -3275,7 +3275,7 @@ async function _depFlowLeftovers(p) {
     const sess = await getOrgSession(p.targetOrg);
     if (!sess) { showToast(`${orgLabel(p.targetOrg)} is not open in a Chrome tab — open it first`, 'warning', 6000); return; }
     const r = await sftkFlowPauseOn(sess, flows);
-    showToast(r.failed.length ? `⚠ ${r.done.length} back on; ${r.failed.length} NOT: ${r.failed.join(' · ')}` : `▶ ${r.done.length} flow(s) back on — verified by re-reading the org`, r.failed.length ? 'error' : 'success', r.failed.length ? 15000 : 7000);
+    showToast(r.failed.length ? `⚠ ${r.done.length} back on; ${r.failed.length} NOT: ${r.failed.join(' · ')} — press the button again, or activate them in Setup of the target (Flows)` : `▶ ${r.done.length} flow(s) back on — verified by re-reading the org`, r.failed.length ? 'error' : 'success', r.failed.length ? 15000 : 7000);
     _depFlowLeftovers(p);
   });
 }
@@ -3296,7 +3296,7 @@ async function _depRulePauseWire(p) {
     paint();
     try {
       const sess = await getOrgSession(p.targetOrg);
-      if (!sess) throw new Error(`${orgLabel(p.targetOrg)} is not open in a Chrome tab`);
+      if (!sess) throw new Error(`${orgLabel(p.targetOrg)} is not open in a Chrome tab — open it in a tab and press again`);
       const list = await sftkVrPauseList(sess, objects, undefined, { light: true });   // names only; the definitions are read just before a switch
       if (!sftkDepAutoApply('rule', list.rules || [], _depPauseSkip, await _depAutoGet(p)))   // the ticks left here last time come back
         for (const r of (list.rules || [])) if (!_depRulePause.all) _depPauseSkip.add(sftkPauseKey('rule', r));   // unticked until chosen
@@ -3338,7 +3338,7 @@ async function _depRuleLeftovers(p) {
     const sess = await getOrgSession(p.targetOrg);
     if (!sess) { showToast(`${orgLabel(p.targetOrg)} is not open in a Chrome tab — open it first`, 'warning', 6000); return; }
     const r = await sftkVrPauseOn(sess, rules);
-    showToast(r.failed.length ? `⚠ ${r.done.length} back on; ${r.failed.length} NOT: ${r.failed.join(' · ')}` : `▶ ${r.done.length} validation rule(s) back on — verified by re-reading the org`, r.failed.length ? 'error' : 'success', r.failed.length ? 15000 : 6000);
+    showToast(r.failed.length ? `⚠ ${r.done.length} back on; ${r.failed.length} NOT: ${r.failed.join(' · ')} — press the button again, or activate them in Setup of the target (Object Manager → Validation Rules)` : `▶ ${r.done.length} validation rule(s) back on — verified by re-reading the org`, r.failed.length ? 'error' : 'success', r.failed.length ? 15000 : 6000);
     _depRuleLeftovers(p);
   });
 }

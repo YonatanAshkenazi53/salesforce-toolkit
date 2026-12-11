@@ -748,7 +748,7 @@ function sftkScanPiiBlindLine(objType, blind) {
   const parts = [];
   if (blind.keys.length) parts.push(`${blind.keys.join(', ')} — the field${blind.keys.length === 1 ? '' : 's'} ${objType} records are matched by`);
   if (blind.filter.length) parts.push(`${blind.filter.join(', ')} — named in the record filter`);
-  return `🎭 the PII policy disguises ${parts.join('; and ')}. ${blind.filter.length ? 'If records listed under Insert are ones this deployment already wrote, the filter may not find them in the target under their fabricated value' : 'Some records are left over in both orgs. If those in the target are ones this deployment wrote before, they are held under their fabricated value and this scan cannot recognise them'}: they are listed under Insert again, and deploying them again creates duplicates. ${blind.keys.length ? 'Create the 🪪 identity field (Identity… on the Deploy page) and stamp after deploying, or match by a field the policy leaves alone. ' : ''}${blind.filter.length ? 'Filter by a field the policy leaves alone.' : ''}`.trim();
+  return `🎭 the PII policy disguises ${parts.join('; and ')}. ${blind.filter.length ? 'If records listed under Insert are ones this deployment already wrote, the filter may not find them in the target under their blended value' : 'Some records are left over in both orgs. If those in the target are ones this deployment wrote before, they are held under their blended value and this scan cannot recognise them'}: they are listed under Insert again, and deploying them again creates duplicates. ${blind.keys.length ? 'Create the 🪪 identity field (Identity… on the Deploy page) and stamp after deploying, or match by a field the policy leaves alone. ' : ''}${blind.filter.length ? 'Filter by a field the policy leaves alone.' : ''}`.trim();
 }
 async function runDiffScan(profile, node = null, scope = null) {
   if (!profile)                  return { error: 'no profile' };
@@ -1381,7 +1381,7 @@ async function runDiffScan(profile, node = null, scope = null) {
       memoryMatched = pre.memory; stampMatched = pre.stamp;
     } catch (e) {
       memPairedSrc.clear(); memPairedTgt.clear(); memRows = []; memoryMatched = 0; stampMatched = 0; forcedNew = [];
-      memWarnings.push(`match memory skipped (fell back to key matching): ${e?.message || e}`);
+      memWarnings.push(`match memory skipped (fell back to key matching): ${e?.message || e}. Press 🔄 Rescan; until it reads, records are matched by the match key only`);
       window.SFToolkitDebug?.log('scan', 'warn',
         'M3c memory pre-pass failed — falling back to key matching', e?.message || String(e));
     }
@@ -1508,7 +1508,7 @@ async function runDiffScan(profile, node = null, scope = null) {
       }
     } catch (e) {
       diffFields = [];
-      memWarnings.push(`memory pair compare failed for ${sr.Id}: ${e?.message || e}`);
+      memWarnings.push(`memory pair compare failed for ${sr.Id}: ${e?.message || e}. Press 🔄 Rescan to compare it again`);
     }
     if (diffFields.length) changed.push({ matchKey: mk0, sourceId: sr.Id, targetId: tr.Id, fields: diffFields, ...how });
     else if (!linkDiff)    identical.push({ matchKey: mk0, sourceId: sr.Id, targetId: tr.Id, ...how });
@@ -2758,11 +2758,11 @@ function renderDriftCompareTable(srcRec, tgtRec, srcFields, tgtFields, lookupMap
 // every other prod write gets.
 async function sftkPushFieldsToTarget(profile, objType, srcId, tgtId, picks) {
   const out = { ok: false, applied: [], errors: [] };
-  if (!picks || !picks.length) { out.errors.push('nothing selected'); return out; }
+  if (!picks || !picks.length) { out.errors.push('nothing selected — tick at least one field'); return out; }
   const allSess = _buildAllSessions();
   const srcSess = _resolveSession(profile.sourceOrg, allSess);
   const tgtSess = _resolveSession(profile.targetOrg, allSess);
-  if (!srcSess?.sid || !tgtSess?.sid) { out.errors.push('both orgs must be open (or stored) to push'); return out; }
+  if (!srcSess?.sid || !tgtSess?.sid) { out.errors.push('both orgs must be open (or stored) to push — open the source and the target in Chrome tabs and try again'); return out; }
 
   const desc = await describe(objType, srcSess.orgUrl, srcSess.sid);
   const node = _findTreeNode(profile.tree, objType);
@@ -2798,7 +2798,7 @@ async function sftkPushFieldsToTarget(profile, objType, srcId, tgtId, picks) {
   }
   const sq = await sendBg({ type: 'SF_QUERY', tooling: false, orgUrl: srcSess.orgUrl, sid: srcSess.sid,
     query: `SELECT ${[...sel].join(',')} FROM ${objType} WHERE Id = '${srcId}'` });
-  if (sq?.error || !sq?.records?.length) { out.errors.push(`source read failed: ${sq?.error || 'record not found'}`); return out; }
+  if (sq?.error || !sq?.records?.length) { out.errors.push(`source read failed: ${sq?.error || 'record not found'} — press 🔄 Rescan and try again`); return out; }
   const srcRec = sq.records[0];
 
   const body = {};
@@ -2824,7 +2824,7 @@ async function sftkPushFieldsToTarget(profile, objType, srcId, tgtId, picks) {
     const vals = mfs.map(mf => (rel ? rel[mf] : null));
     // no parent in the source is "empty"; a parent that lacks ONE field of a several-field key cannot be found by it
     if (rel && mfs.length > 1 && vals.some(v => v == null || v === '') && vals.some(v => v != null && v !== '')) {
-      out.errors.push(`${p.srcField}: the source's ${by} is not complete for this record (one of the fields is empty) — it cannot be found by that key in the target`);
+      out.errors.push(`${p.srcField}: the source's ${by} is not complete for this record (one of the fields is empty) — it cannot be found by that key in the target. Fill it on that record in the source, or pick another match field in Lookup Resolution`);
       continue;
     }
     const key = (!rel || vals[0] == null || vals[0] === '') ? null : (mfs.length === 1 ? vals[0] : vals.map(String).join(' + '));
@@ -2837,7 +2837,7 @@ async function sftkPushFieldsToTarget(profile, objType, srcId, tgtId, picks) {
     const f = byName[p.srcField] || {};
     const cfg = (node?.lookupResolutions || {})[p.srcField];
     const parentObj = cfg?.matchObject || (f.referenceTo || [])[0];
-    if (!parentObj) { out.errors.push(`${p.srcField}: cannot tell which object this lookup points at`); continue; }
+    if (!parentObj) { out.errors.push(`${p.srcField}: cannot tell which object this lookup points at — set the object it is matched on in Lookup Resolution`); continue; }
     const coveredMf = mfs.find(mf => piiCovered(parentObj, mf));
     if (coveredMf) {
       out.errors.push(`${p.srcField}: refused — the match field ${parentObj}.${coveredMf} is under this deployment's PII policy, and resolving it would send the raw value to the target org. Match on a field that is not PII.`);

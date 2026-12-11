@@ -75,7 +75,7 @@ describe('wiring', () => {
   });
   it('picking saves the pair as last-used, refuses the same org twice, and starts selections over', () => {
     const fn = DV.slice(DV.indexOf('async function _depSetPair('), DV.indexOf('\n}\n', DV.indexOf('async function _depSetPair(')));
-    expect(fn).toContain("if (src && tgt && src.key === tgt.key) { showToast('Source and target must be two different orgs.'");
+    expect(fn).toContain("if (src && tgt && src.key === tgt.key) { showToast('Source and target must be two different orgs. Pick another org for one of them.'");
     expect(fn).toContain('if (src) p.sourceOrg = src.url;');
     expect(fn).toContain('if (tgt) p.targetOrg = tgt.url;');
     expect(fn).toContain("if (!p.ephemeral && typeof storageSaveProfiles === 'function')");

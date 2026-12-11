@@ -20,7 +20,7 @@ window.openReconcile = function(profileId, targetUrl) {
   // step. The old scan is for the old pair: the page asks to read again.
   if (targetUrl && _orgKey(targetUrl) !== _orgKey(p.targetOrg || '')) {
     if (_orgKey(targetUrl) === _orgKey(p.sourceOrg || '')) {
-      showToast('Source and target must be two different orgs.', 'warning', 3500);
+      showToast('Source and target must be two different orgs. Pick another org for one of them.', 'warning', 3500);
     } else {
       const prevTgt = p.targetOrg;
       p.targetOrg = targetUrl;
@@ -204,7 +204,7 @@ async function sftkMoveSelectedFiles(p, scan) {
   // engine's files pass and the relink path enforce; QA sweep 2026-08-16
   // found this path hard-coding piiActive=false).
   if (Object.keys(p?.piiPolicy || {}).length) {
-    showToast('📎 blocked: a PII policy is active on this deployment and file bodies cannot be masked (fail-closed).', 'error', 6000);
+    showToast('📎 blocked: a PII policy is active on this deployment and file bodies cannot be masked (fail-closed). Upload the files in the target by hand if they are needed there.', 'error', 6000);
     return;
   }
   // The scan must describe THIS pair — org identity, not object identity,
@@ -248,7 +248,7 @@ async function sftkMoveSelectedFiles(p, scan) {
     await window.refreshProfileState?.(p.id);
     renderReconcile();
   } catch (e) {
-    showToast(`📎 move failed: ${e?.message || String(e)}`, 'error', 6000);
+    showToast(`📎 move failed: ${e?.message || String(e)}. Try again; if it stays, reload the tabs of both orgs.`, 'error', 6000);
     if (btn) { btn.disabled = false; btn.textContent = `📎 Move ${_recFileSel.size} selected`; }
   } finally {
     _fileMoveInFlight = false;
@@ -386,7 +386,7 @@ function sftkWirePicklistFixButtons() {
       return;
     }
     try { window.sftkOpenPicklistFix(arg); }
-    catch (e) { showToast(`Couldn't open the Picklist Manager: ${e?.message || e}`, 'error', 6000); }
+    catch (e) { showToast(`Couldn't open the Picklist Manager: ${e?.message || e}. Reload this page and try again, or add the value in Salesforce Setup (Object Manager → the field → Values).`, 'error', 6000); }
   }));
 }
 
@@ -1838,7 +1838,7 @@ async function renderReconcile() {
     const k = b.dataset.reccScan;
     b.disabled = true; b.textContent = '⏳ scanning…';
     const res = await scanReconcileChild(p, k);
-    if (res?.error) showToast(`Child scan: ${res.error}`, 'error', 6000);
+    if (res?.error) showToast(`Child scan: ${res.error}. Scan it again; if it stays, reload the tabs of both orgs.`, 'error', 6000);
     else _recChildOpen[k] = true;
     renderReconcile();
   }));
@@ -2165,7 +2165,7 @@ function openMatchReview(p) {
           madeHere.push({ srcRow, tgtRow });
           if (!p.ephemeral) await storageSaveProfiles();   // persist the bucket edit
         } catch (e) {
-          showToast(`Couldn't record the pair: ${e?.message || e}`, 'error', 5000);
+          showToast(`Couldn't record the pair: ${e?.message || e}. Try again; if it stays, reload this page.`, 'error', 5000);
         }
         render();
       }));
@@ -2183,7 +2183,7 @@ function openMatchReview(p) {
           selSrcId = m.srcRow.sourceId;
           if (!p.ephemeral) await storageSaveProfiles();
         } catch (e) {
-          showToast(`Couldn't take the pair back: ${e?.message || e}`, 'error', 5000);
+          showToast(`Couldn't take the pair back: ${e?.message || e}. Try again; if it stays, reload this page.`, 'error', 5000);
         }
         render();
       }));
@@ -2205,7 +2205,7 @@ function openMatchReview(p) {
         await storageSaveProfiles();
         showToast(`Every remembered pair for ${tgtL} is forgotten — the next scan matches by name only`, 'success', 4500);
       } catch (e) {
-        showToast(`Couldn't clear match memory: ${e?.message || e}`, 'error', 5000);
+        showToast(`Couldn't clear match memory: ${e?.message || e}. Try again; if it stays, reload this page.`, 'error', 5000);
       }
       render();
     });
@@ -3334,7 +3334,7 @@ async function runReconcile(profile, objType, buckets, opts) {
   // ⏸ after the confirmation, before the first write (see opts above)
   if ((_fp || _vp) && opts && typeof opts.beforeWrites === 'function') {
     let go = false;
-    try { go = await opts.beforeWrites(tgtSess, log); } catch (e) { log('❌', `Pausing the automation failed — the run did not start: ${e?.message || e}`, 'ds-prog-err'); go = false; }
+    try { go = await opts.beforeWrites(tgtSess, log); } catch (e) { log('❌', `Pausing the automation failed — the run did not start: ${e?.message || e}. Nothing was written; press the run again, or untick that item in the Automation panel`, 'ds-prog-err'); go = false; }
     if (!go) { _recRunBtnsLock(false); window._sftkRunActive = false; return; }
   }
 
@@ -3799,7 +3799,7 @@ async function runReconcile(profile, objType, buckets, opts) {
     const _att = sftkRecParentOverrides(a.groupB, a.cs.missingInTarget || [], _pairs, a.node.field, a.node.lookupOverrides || {}, profile.targetOrg);
     if (_att.exact) log('🔗', `${obj}: ${_att.exact} of ${a.groupB.length} attached to their existing ${pObj} by the scan's own pairing${_att.missing ? ` — ${_att.missing} fall back to matching by ${pMatch}` : ''}`);
     if (_att.missing && pScanM && ((pScanM.fields || []).length > 1 || Object.values(pScanM.normalize || {}).some(Boolean))) {
-      const mW = `⚠ ${obj}: parent matching uses ${(pScanM.fields || []).length > 1 ? 'a composite key' : 'normalization'} — the insert bridge attaches by ${pMatch} with exact values (engine limit), so parents that differ only ${(pScanM.fields || []).length > 1 ? 'in later key components' : 'by case/spacing'} may not attach`;
+      const mW = `⚠ ${obj}: parent matching uses ${(pScanM.fields || []).length > 1 ? 'a composite key' : 'normalization'} — the insert bridge attaches by ${pMatch} with exact values (engine limit), so parents that differ only ${(pScanM.fields || []).length > 1 ? 'in later key components' : 'by case/spacing'} may not attach. If a record is left out, match ${pObj} by one field with exact values (✏ Edit → Records → Matching) and run again`;
       allErrors.push(mW); log('⚠', mW, 'ds-prog-warn');
     }
     const _bRides = onePass.b[a.pathKey]?.rides || {};
@@ -3910,7 +3910,7 @@ async function runReconcile(profile, objType, buckets, opts) {
     // Salesforce rejects the update. Skip defensively with a warning (the UI
     // disables these toggles, but stale in-session selections could linger).
     if (a.cs?.linkMasterDetail && a.cs?.linkUpdateable === false) {
-      const m = `⚠ relink ${obj}: skipped — ${linkField} is a master-detail relationship that isn't reparentable (Salesforce blocks changing it after insert)`;
+      const m = `⚠ relink ${obj}: skipped — ${linkField} is a master-detail relationship that isn't reparentable (Salesforce blocks changing it after insert). To move such a record, allow reparenting on that field in Setup of the target, or delete the record there and insert it again under the right parent`;
       allErrors.push(m); log('⚠', m, 'ds-prog-warn');
       continue;
     }
@@ -3956,7 +3956,7 @@ async function runReconcile(profile, objType, buckets, opts) {
       const piiCoveredAnchor = pmSrcFields.find(f => Object.keys(piiPol).some(k =>
         piiPol[k] && k.toLowerCase() === `${String(relParentObj)}.${String(f)}`.toLowerCase()));
       if (piiCoveredAnchor) {
-        const mW = `🔒 relink ${obj}: parent matching uses ${relParentObj}.${piiCoveredAnchor}, which is under the PII policy — skipped so raw values never reach the target org; deploy through the engine's masked bridge instead`;
+        const mW = `🔒 relink ${obj}: parent matching uses ${relParentObj}.${piiCoveredAnchor}, which is under the PII policy — skipped so raw values never reach the target org. Match ${relParentObj} by a field the PII policy leaves alone (✏ Edit → Records → Matching), then run again`;
         allErrors.push(mW); log('🔒', mW, 'ds-prog-warn');
         continue;
       }
@@ -3991,7 +3991,7 @@ async function runReconcile(profile, objType, buckets, opts) {
           e0?.message || String(e0));
       }
       if (!fullKeys && pmSrcFields.length > 1) {
-        const mW = `⚠ relink ${obj}: parent matching is a composite key but only its first component (${pmSrcFields[0]}) could be read — matching by that component alone`;
+        const mW = `⚠ relink ${obj}: parent matching is a composite key but only its first component (${pmSrcFields[0]}) could be read — matching by that component alone. Check the relinked records in the target; where one sits under the wrong parent, set its parent there by hand`;
         allErrors.push(mW); log('⚠', mW, 'ds-prog-warn');
       }
 
@@ -4401,7 +4401,7 @@ async function runReconcile(profile, objType, buckets, opts) {
   if (dryCmp && dryCmp.rows.length) {
     log(dryCmp.same ? '✅' : '⚠', dryCmp.same
       ? 'Dry run and real run agree: this run did what the dry run of the same selection said it would.'
-      : 'Dry run and real run differ: this run did not do what the dry run of the same selection said. A dry run cannot see a record that duplicates another record of the same run, a rule that depends on records written earlier in the run, or a change made in the target since.', dryCmp.same ? '' : 'ds-prog-warn');
+      : 'Dry run and real run differ: this run did not do what the dry run of the same selection said. A dry run cannot see a record that duplicates another record of the same run, a rule that depends on records written earlier in the run, or a change made in the target since. The lines below show where; press 🔄 Rescan to see what the target holds now.', dryCmp.same ? '' : 'ds-prog-warn');
     for (const l of dryCmp.lines) log(l.ok ? '✓' : '✗', l.text, l.ok ? '' : 'ds-prog-warn');
   }
 
@@ -4468,7 +4468,7 @@ async function runReconcile(profile, objType, buckets, opts) {
   for (const k of scannedChildKeys) {
     log('🔎', `Re-scanning child section ${k}…`);
     const res2 = await scanReconcileChild(_reconcileProfile, k);
-    if (res2?.error) log('⚠', `Child rescan: ${res2.error}`, 'ds-prog-warn');
+    if (res2?.error) log('⚠', `Child rescan: ${res2.error} — press 🔄 Rescan to read it again`, 'ds-prog-warn');
   }
   _recSel = { push: new Set(), overwrite: new Set(), updSrc: new Set(), del: new Set(), pull: new Set() };
   _recChildSel = {};
@@ -4656,7 +4656,7 @@ async function sftkIdDeployTo(orgUrls, objects) {
   for (const orgUrl of orgs) {
     const label = orgLabel(orgUrl);
     const sess = await getOrgSession(orgUrl);
-    if (!sess?.sid) { out.errors.push(`${label}: not open in a Chrome tab`); continue; }
+    if (!sess?.sid) { out.errors.push(`${label}: not open in a Chrome tab — open it in a tab and press again`); continue; }
     // what the permission set already grants here
     let covered = [];
     const fp = await sendBg({ type: 'SF_QUERY_ALL', tooling: false, orgUrl: sess.orgUrl, sid: sess.sid, _suppressError: true,
@@ -4824,7 +4824,7 @@ async function reconcileStampPairs(p, scan) {
   if (!pairs.length) { showToast('No matched pairs to stamp — run a scan first.', 'warning', 5000); return; }
   const allSess = _buildAllSessions();
   const tgtSess = _resolveSession(p.targetOrg, allSess);
-  if (!tgtSess?.sid) { showToast(`${orgLabel(p.targetOrg)} is not reachable`, 'error', 6000); return; }
+  if (!tgtSess?.sid) { showToast(`${orgLabel(p.targetOrg)} is not reachable — open it in a Chrome tab and try again`, 'error', 6000); return; }
   // The field must exist AND be visible — an invisible field would make
   // every chunk fail with "No such column" and no hint of the real cause.
   const probe = await sendBg({ type: 'SF_QUERY', tooling: false, orgUrl: tgtSess.orgUrl, sid: tgtSess.sid,
@@ -5046,8 +5046,8 @@ async function _recProbeUpdates(objType, payloads, rowMeta, tgtSess, dupFields, 
     const after = await stamp();
     const changed = (before && after) ? ids.filter(id => before.get(id) !== after.get(id)) : null;
     if (changed && changed.length) { out.broke = true; out.errors.push(`the dry run CHANGED ${changed.length} ${objType} in the target — it must write nothing. Check them: ${changed.slice(0, 10).join(', ')}`); }
-    else if (!changed && !unread) { unread = true; out.errors.push(`⚠ ${objType}: the target could not be re-read to confirm the dry run of the updates wrote nothing`); }
-    if (pr.error) { out.broke = true; out.errors.push(`the dry run of the ${objType} updates was not answered: ${pr.error}`); break; }
+    else if (!changed && !unread) { unread = true; out.errors.push(`⚠ ${objType}: the target could not be re-read to confirm the dry run of the updates wrote nothing — open a few of them in the target and check Last Modified, or press 🧪 Dry run again`); }
+    if (pr.error) { out.broke = true; out.errors.push(`the dry run of the ${objType} updates was not answered: ${pr.error}. Press 🧪 Dry run again; if it stays, reload the target org's tab`); break; }
     out.checked += pr.rows.length;
     for (const r of pr.rows) {
       if (r.state === 'ok') { out.ok++; if (out.okRecords.length < 200) out.okRecords.push({ id: r.id, label: labelOf.get(r.id) || r.id }); continue; }
@@ -5230,7 +5230,7 @@ async function reconcileOverwrite(profile, objType, sourceIds, driftBucket, srcS
         warnings.push(`⚠ skipped ${badTgt.length} mapped field(s) the target org can't accept: ${badTgt.join(', ')} — open ✏ Edit → Fields & mapping to fix`);
       }
       if (wantOwners && tgtUpd.size && !tgtUpd.get('OwnerId')) {
-        warnings.push('⚠ owners: OwnerId is not updateable in the target — owner matching skipped');
+        warnings.push('⚠ owners: OwnerId is not updateable in the target — owner matching skipped. A record on the detail side of a master-detail takes the owner of its parent, and nothing is to be done; otherwise ask an admin of the target for the right to change owners (Transfer Record), then update again');
         wantOwners = false;
       }
     }
@@ -5291,7 +5291,7 @@ async function reconcileOverwrite(profile, objType, sourceIds, driftBucket, srcS
       const q = await sendBg({ type: 'SF_QUERY_ALL', tooling: false, orgUrl: tgtSess.orgUrl, sid: tgtSess.sid,
         query: `SELECT Id, ${rp.matchFields.join(', ')} FROM ${rp.parentObj} WHERE ${rp.matchFields[0]} IN (${lit})` });
       if (q?.error) {
-        warnings.push(`⚠ ${rp.sf}: couldn't look up ${rp.parentObj} by ${rp.by} in the target (${q.error}) — this lookup left unchanged`);
+        warnings.push(`⚠ ${rp.sf}: couldn't look up ${rp.parentObj} by ${rp.by} in the target (${q.error}) — this lookup left unchanged. Run the update again; if it stays, pick another match field for it in Lookup Resolution`);
         rp.failed = true;
         break;
       }
@@ -5326,7 +5326,7 @@ async function reconcileOverwrite(profile, objType, sourceIds, driftBucket, srcS
     };
     const tq = await ownerUsers(tgtSess, 'IsActive = true LIMIT 4000');
     if (!tq || tq.error) {
-      warnings.push(`⚠ owners: couldn't load target users (${(tq && tq.error) || 'no response'}) — owner matching skipped`);
+      warnings.push(`⚠ owners: couldn't load target users (${(tq && tq.error) || 'no response'}) — owner matching skipped. Reload the target org's tab and run the update again`);
       wantOwners = false;
     } else {
       const idx = sftkOwnerAutoIndex(tq.records || []);
@@ -5365,8 +5365,8 @@ async function reconcileOverwrite(profile, objType, sourceIds, driftBucket, srcS
       if (tq && tq.error) {
         queuesUnread = true;
         warnings.push(fbIsQueue
-          ? `⚠ owners: the target's queues could not be read (${tq.error}) — queue owners are not matched and the fallback queue is not used on ${objType}, so those records keep their current target owner`
-          : `⚠ owners: the target's queues could not be read (${tq.error}) — queue-owned records go to the fallback`);
+          ? `⚠ owners: the target's queues could not be read (${tq.error}) — queue owners are not matched and the fallback queue is not used on ${objType}, so those records keep their current target owner. Run the update again; if it stays, check that this user may read queues in the target`
+          : `⚠ owners: the target's queues could not be read (${tq.error}) — queue-owned records go to the fallback. Run the update again; if it stays, check that this user may read queues in the target`);
       }
       qMap = sftkQueueOwnerMap(sg, (tq && !tq.error && tq.records) || []);
     }
@@ -5399,8 +5399,8 @@ async function reconcileOverwrite(profile, objType, sourceIds, driftBucket, srcS
       // A failed read is said as a failed read, never as "not in target" (audit 2026-11-11). The record type is left
       // unchanged either way — an unmapped id is never written.
       const rtErr = (!srcRtRes || srcRtRes.error) ? `source: ${(srcRtRes && srcRtRes.error) || 'no answer'}` : ((!tgtRtRes || tgtRtRes.error) ? `target: ${(tgtRtRes && tgtRtRes.error) || 'no answer'}` : '');
-      if (rtErr) ovwErrors.push(`the record types could not be read (${rtErr}) — RecordTypeId left unchanged on every record of this write`);
-      else if (unmatched.length) ovwErrors.push(`record type(s) ${unmatched.join(', ')} not in target — left unchanged on those records`);
+      if (rtErr) ovwErrors.push(`the record types could not be read (${rtErr}) — RecordTypeId left unchanged on every record of this write. Run the update again; if it stays, check that this user may read record types in both orgs`);
+      else if (unmatched.length) ovwErrors.push(`record type(s) ${unmatched.join(', ')} not in target — left unchanged on those records. Create the record type in the target under the same API name, then update again`);
     }
   }
 
@@ -5525,8 +5525,8 @@ async function reconcileOverwrite(profile, objType, sourceIds, driftBucket, srcS
   if (typeof sftkRecOwnerWarnings === 'function') {
     warnings.push(...sftkRecOwnerWarnings({ fellBack: ownerFellBack, kept: ownerKept, fallbackId: ownerFallback, nodeFallback, objType, queuesUnread }));
   } else {
-    if (ownerFellBack) warnings.push(`⚠ owners: ${ownerFellBack} record(s) reassigned to the fallback user (the owner was not found in the target)`);
-    if (ownerKept)     warnings.push(`⚠ owners: ${ownerKept} record(s) kept their current target owner (not found in the target and no fallback user set)`);
+    if (ownerFellBack) warnings.push(`⚠ owners: ${ownerFellBack} record(s) reassigned to the fallback user (the owner was not found in the target). To keep the owner, make sure that user exists and is active in the target, then update again`);
+    if (ownerKept)     warnings.push(`⚠ owners: ${ownerKept} record(s) kept their current target owner (not found in the target and no fallback user set). Set a fallback user in the deployment's owner settings, or create the missing users in the target, then update again`);
   }
 
   for (const rp of refPairs) {
@@ -5540,7 +5540,7 @@ async function reconcileOverwrite(profile, objType, sourceIds, driftBucket, srcS
   if (lkpOvUsed) warnings.push(`🔗 ${lkpOvUsed} lookup value(s) written from hand-picked targets (your Transfer 🔗 picks — they beat name-matching)`);
   // ℹ / ⚠ first: the run log paints a line without one of them as a failure (test/hand-test-findings-1001)
   if (valOvUsed) warnings.push(`ℹ ✏ ${valOvUsed} value(s) typed on the Deploy page written in place of the source's`);
-  if (valOvMasked) warnings.push(`⚠ ✏ ${valOvMasked} typed value(s) NOT written — the PII policy covers those fields and wins`);
+  if (valOvMasked) warnings.push(`⚠ ✏ ${valOvMasked} typed value(s) NOT written — the PII policy covers those fields and wins — to write a typed value there, take the field out of the PII policy first`);
 
   if (opts && opts.probe) return _recProbeUpdates(objType, payloads, rowMeta, tgtSess, dupFields, warnings);   // 🧪 a dry run: checked and rolled back, nothing below runs
 
@@ -6240,13 +6240,13 @@ function sftkRecOwnerWarnings(o) {
   const isQueue = /^00G/.test(String(x.fallbackId || ''));
   const obj = String(x.objType || 'this object');
   if (fellBack) out.push(isQueue
-    ? `⚠ owners: ${fellBack} record(s) reassigned to the fallback queue (owner had no match in the target)`
-    : `⚠ owners: ${fellBack} record(s) reassigned to the fallback user (the owner was not found in the target)`);
+    ? `⚠ owners: ${fellBack} record(s) reassigned to the fallback queue (owner had no match in the target). To keep the owner, create the queue in the target under the same API name and update again`
+    : `⚠ owners: ${fellBack} record(s) reassigned to the fallback user (the owner was not found in the target). To keep the owner, make sure that user exists and is active in the target, then update again`);
   if (kept) {
     if (isQueue && !x.nodeFallback) out.push(x.queuesUnread
-      ? `⚠ owners: ${kept} record(s) with no matching owner kept their current target owner (the fallback queue could not be checked for ${obj}, so it was not used)`
-      : `⚠ owners: the fallback queue does not take ${obj} records in the target, so ${kept} record(s) with no matching owner kept their current target owner`);
-    else out.push(`⚠ owners: ${kept} record(s) kept their current target owner (not found in the target and no fallback user set)`);
+      ? `⚠ owners: ${kept} record(s) with no matching owner kept their current target owner (the fallback queue could not be checked for ${obj}, so it was not used). Run the update again once the queues of the target can be read`
+      : `⚠ owners: the fallback queue does not take ${obj} records in the target, so ${kept} record(s) with no matching owner kept their current target owner. Add ${obj} to the objects that queue takes in the target, or choose another fallback in the deployment's owner settings`);
+    else out.push(`⚠ owners: ${kept} record(s) kept their current target owner (not found in the target and no fallback user set). Set a fallback user in the deployment's owner settings, or create the missing users in the target, then update again`);
   }
   return out;
 }
@@ -6680,7 +6680,7 @@ async function sftkOpenParentsFirst(p, refObj, forObj) {
     _parentOf: { profileId: p.id, objType: forObj, ...(p.ephemeral ? { profile: p } : {}) },
   };
   const res = await runDiffScan(eph);
-  if (res?.error) { showToast(`Scan failed: ${res.error}`, 'error', 6000); return false; }
+  if (res?.error) { showToast(`Scan failed: ${res.error}. Try again; if it stays, reload the tabs of both orgs.`, 'error', 6000); return false; }
   eph.lastScan = res;
   _reconcileProfile = eph;
   renderReconcile();
