@@ -777,6 +777,88 @@ function fcPartialAskLock(kind, open) {
   if (kind === 'error') return { disabled: true, note: open ? null : '🔒 The scan could not read everything and Salesforce could not be asked — press 🔍 Re-scan.' };
   return null;
 }
+// ── The field's own properties, and what an undelete leaves behind (2026-12-11) ──────────────────────────
+// Read from the field's own Tooling record (CustomField.Metadata, one read). Metadata API, CustomField:
+// trackHistory, trackFeedHistory, required, unique, type, formula, and encryptionScheme (Shield Platform Encryption:
+// ProbabilisticEncryption, CaseSensitiveDeterministicEncryption, CaseInsensitiveDeterministicEncryption, None);
+// Classic Encryption is the field type EncryptedText.
+// developer.salesforce.com/docs/platform/api-metadata/references/meta-types/metadata-customfield.html
+// md = that Metadata. Returns null when it was not read — never a guess. PURE.
+function fcFieldProps(md) {
+  if (!md || typeof md !== 'object') return null;
+  const type = String(md.type || '');
+  const scheme = String(md.encryptionScheme || '');
+  return {
+    type,
+    history: md.trackHistory === true,
+    feed: md.trackFeedHistory === true,
+    encryption: /^EncryptedText$/i.test(type) ? 'classic'
+      : /^ProbabilisticEncryption$/i.test(scheme) ? 'probabilistic'
+      : /DeterministicEncryption$/i.test(scheme) ? 'deterministic' : '',
+    required: md.required === true,
+    unique: md.unique === true,
+    masterDetail: /^MasterDetail$/i.test(type),
+    formula: typeof md.formula === 'string' && md.formula.trim() !== '',
+    picklist: /^(Picklist|MultiselectPicklist)$/i.test(type),
+  };
+}
+// The line the data box shows for them: { parts, notes } — parts are the three facts, notes say what to do about
+// one. recordTypes = how many record types the object has (asked for a picklist only; null = not asked / not
+// read). A record type keeps its own list of each picklist's values (Metadata API, RecordType.picklistValues):
+// nothing documents that it blocks a delete, and the list goes with the field. PURE.
+function fcFieldPropsView(p, recordTypes) {
+  if (!p) return { parts: [], notes: [] };
+  const parts = [
+    `History tracking ${p.history ? 'on' : 'off'}`,
+    `Feed tracking ${p.feed ? 'on' : 'off'}`,
+    p.encryption === 'classic' ? 'Encrypted (Classic Encryption, an Encrypted Text field)'
+      : p.encryption === 'probabilistic' ? 'Encrypted (Shield Platform Encryption, probabilistic)'
+      : p.encryption === 'deterministic' ? 'Encrypted (Shield Platform Encryption, deterministic)'
+      : 'Not encrypted',
+  ];
+  const notes = [];
+  if (p.history) notes.push('History tracking is on: Salesforce’s own pages disagree on whether the tracked history comes back with an undelete, so export the field’s history first if it must be kept.');
+  const n = Number(recordTypes);
+  if (p.picklist && recordTypes != null && Number.isFinite(n) && n > 0) notes.push(`${n.toLocaleString('en-US')} record type${n === 1 ? '' : 's'} on this object ${n === 1 ? 'keeps its' : 'each keep their'} own list of this picklist’s values. That list goes with the field: note it first if the field may be rebuilt (Object Manager → Record Types → the record type → this picklist).`);
+  return { parts, notes };
+}
+// What an undelete within the 15 days does NOT bring back, each with what to do. Every line is Salesforce's own
+// statement — Salesforce Help, "Manage Deleted Custom Fields" (platform.fields_managing_deleted_fields.htm) and
+// "Manually Restore Attributes of Deleted Fields" (fields_manually_restore_attributes.htm), read 2026-12-11:
+//   • "_del" is appended to the developer name and remains when the field is restored;
+//   • the field is not on a page layout that changed while it was deleted (unedited layouts and reports keep it);
+//   • Salesforce removes a deleted field from the packages that contain it;
+//   • the required and the unique attributes are removed;
+//   • a relationship is converted to a lookup;
+//   • a formula field is restored disabled ("#Error!") until it is edited and saved;
+//   • if the list of history-tracked fields changed during the deletion, the field is no longer tracked.
+// NOT said here: that field history data is lost — the two Help pages disagree ("Field history data for the
+// deleted custom field is restored" / "all of the field history data is deleted"), so the claim is left out.
+// p = fcFieldProps(...) or null (not read: the property lines are said as "if"). PURE.
+function fcUndeleteLosses(p, fieldApi) {
+  const api = String(fieldApi || '');
+  const del = /__c$/i.test(api) ? api.replace(/__c$/i, '_del__c') : '';
+  const out = [
+    `Its API name comes back ${del ? `as ${del}` : 'with _del at the end'}: rename it to ${api || 'its old name'} after the undelete, or nothing that names the field finds it.`,
+    'It is not put back on a page layout that was edited while it was deleted: add it to those layouts again.',
+    'It leaves every package that held it: add it to the package again.',
+  ];
+  if (!p) {
+    out.push('If it was Required or Unique, both are switched off: tick them on the field again.');
+    out.push('A master-detail relationship comes back as a lookup: fill the lookup on every record, then change the field type back.');
+    out.push('A formula comes back disabled and shows #Error!: open the field, press Edit, then Save.');
+    out.push('If the object’s list of history-tracked fields was changed in the meantime, the field is no longer tracked: tick it again under Set History Tracking.');
+    return out;
+  }
+  if (p.required && p.unique) out.push('Required and Unique are both switched off: tick them on the field again.');
+  else if (p.required) out.push('Required is switched off: tick Required on the field again.');
+  else if (p.unique) out.push('Unique is switched off: tick Unique on the field again.');
+  if (p.masterDetail) out.push('The master-detail relationship comes back as a lookup: fill the lookup on every record, then change the field type back to master-detail.');
+  if (p.formula) out.push('The formula comes back disabled and shows #Error!: open the field, press Edit, then Save.');
+  if (p.history) out.push('If the object’s list of history-tracked fields is changed in the meantime, the field is no longer tracked: tick it again under Set History Tracking.');
+  return out;
+}
+
 function fcScopeNorm(s) { return (s === 'blockers' || s === 'mentions') ? s : 'both'; }
 function fcScopeKeeps(scope, sev) {
   const sc = fcScopeNorm(scope);
@@ -3614,10 +3696,10 @@ const FieldCleaner = (() => {
         so a report that uses this field can be missing here. Before deleting, press 📊 Scan the reports below (it reads every report itself),
         or open the field in Setup and press “Where is this used?” — that page lists reports.
         <strong>Not read, and not a blocker</strong> (the delete goes through; these break or lose the field quietly):
-        a Lightning web component that names the field only in its HTML,
-        related-list columns on other objects’ layouts, record-type picklist values, dependent-picklist settings,
-        Experience Cloud pages, and any text that holds the field’s name (dynamic Apex, custom settings, custom
-        labels). <strong>Not readable</strong>: territory assignment rules and managed-package components.
+        the list of a picklist’s values that each record type keeps (it goes with the field), and dashboards,
+        Experience Cloud pages, custom labels and text static resources that hold the field’s name — the 🧭 full
+        metadata text scan below reads all five.
+        <strong>Not readable</strong>: territory assignment rules and managed-package components.
       </div>`;
   }
 
@@ -3748,6 +3830,7 @@ const FieldCleaner = (() => {
         </div>
         ${_unreadBlockHtml(unread0, true)}
         <div id="fcDataVerdict" class="fc-data-verdict fc-data-loading">${sftkCatSm('Measuring how much data is stored in this field…')}</div>
+        <div id="fcFieldProps"></div>
         <div id="fcCopyVals"></div>
         <div id="fcDepZone"></div>
         <div id="fcFlsPanel"></div>
@@ -3757,6 +3840,7 @@ const FieldCleaner = (() => {
       if (eid('fcDelFreeBtn')) eid('fcDelFreeBtn').onclick = () => confirmDelete(fieldId);   // a packaged field has no delete button
       _autoAsk();
       runDataUsage();
+      renderFieldProps(fieldId);
       renderDeprecationZone(fieldId);
       renderFlsPanel();
       renderReportScan();
@@ -3813,6 +3897,7 @@ const FieldCleaner = (() => {
         </div>
         ${_foldHtml('data', '📈', 'The field’s data', 'how much is stored, who sees it, and what moves with a replace', `
         <div id="fcDataVerdict" class="fc-fact fc-data-verdict fc-data-loading"><span class="fc-fact-ico">📈</span><span class="fc-fact-text">${sftkCatSm('Measuring how much data is stored in this field…')}</span></div>
+        <div id="fcFieldProps"></div>
         <div id="fcCopyVals"></div>
         <div id="fcFlsPanel"></div>`)}
         ${_foldHtml('further', '🔭', 'Look further than the index', 'every report, and a full metadata text scan — on request', `
@@ -3981,6 +4066,7 @@ const FieldCleaner = (() => {
     _preflight();
 
     runDataUsage();              // F1: fill the verdict placeholder asynchronously
+    renderFieldProps(fieldId);   // history / feed tracking and encryption, as properties of the field
     renderDeprecationZone(fieldId);  // F3: stage banner / deprecate button
     renderFlsPanel();            // F5: who can see this field
     renderReportScan();          // the opt-in report sweep
@@ -5233,6 +5319,33 @@ const FieldCleaner = (() => {
   //   • a checkbox is never null — COUNT(field) equals COUNT(Id) on every org, "100% populated" for
   //     a box nobody ticks. A checkbox is counted by how many records have it TICKED.
   let _dataRun = 0;
+  // The field's own properties in the data box (2026-12-11): history tracking, feed tracking and encryption, from
+  // one read of the field's Tooling record; a picklist also asks how many record types the object has (one count).
+  // Kept for the delete dialog, which says what an undelete does not bring back for THIS field.
+  let _fieldProps = null;   // { subject, props } | null
+  async function renderFieldProps(fieldId) {
+    _fieldProps = null;
+    const el = () => eid('fcFieldProps');
+    if (!el() || !fieldId || !_selObj?.api || !_selField?.api) return;
+    const subject = _fcSubject(), stale = () => subject !== _fcSubject();
+    const r = await bg({ type: 'SF_TOOLING_GET', orgUrl: _orgUrl, sid: _sid, sobject: 'CustomField', id: fieldId, _suppressError: true });
+    if (stale() || !el()) return;
+    const props = fcReadError(r) ? null : fcFieldProps(r.Metadata);
+    if (!props) {
+      el().innerHTML = `<div class="fc-fact"><span class="fc-fact-ico">🏷</span><span class="fc-fact-text"><strong>The field’s properties could not be read</strong>${fcReadError(r) ? ` (${esc(String(fcReadError(r)).slice(0, 160))})` : ''}. Open the field in Object Manager → Fields &amp; Relationships to see its history tracking, feed tracking and encryption.</span></div>`;
+      return;
+    }
+    let recordTypes = null;
+    if (props.picklist) {
+      const q = await bg({ type: 'SF_QUERY', orgUrl: _orgUrl, sid: _sid, tooling: false, _suppressError: true,
+        query: `SELECT COUNT(Id) n FROM RecordType WHERE SobjectType = ${fcSoqlLit(_selObj.api)}` });
+      if (stale() || !el()) return;
+      if (q && !q.error) recordTypes = Number(((q.records || [])[0] || {}).n) || 0;
+    }
+    _fieldProps = { subject, props };
+    const v = fcFieldPropsView(props, recordTypes);
+    el().innerHTML = `<div class="fc-fact"><span class="fc-fact-ico">🏷</span><span class="fc-fact-text"><strong>The field’s properties</strong> · ${v.parts.map(esc).join(' · ')}${v.notes.map(n => `<div class="fc-fact-sub">${esc(n)}</div>`).join('')}</span></div>`;
+  }
   async function runDataUsage() {
     _dataVerdict = null;
     const run = ++_dataRun, stale = () => run !== _dataRun;
@@ -8914,6 +9027,10 @@ const FieldCleaner = (() => {
   // Uses the shared destructive-confirm (C4): names the field, states the
   // 15-day-Recycle-Bin-then-gone reality, requires the permanent checkbox,
   // and carries the F4 CSV-backup offer when data still exists.
+  // what an undelete does not bring back, for THIS field when its properties were read (fcUndeleteLosses)
+  function _undeleteLost(target) {
+    return fcUndeleteLosses((_fieldProps && _fieldProps.subject === `${target.objApi}.${target.fldApi}`) ? _fieldProps.props : null, target.fldApi);
+  }
   async function confirmDelete(fieldId) {
     // QA 1.1 C1: the field is fixed here, before the first wait — what the dialog names is what doDelete deletes
     const target = fcDeleteTarget(_selObj, _selField, _orgUrl);
@@ -8928,12 +9045,16 @@ const FieldCleaner = (() => {
         needsCheckbox: true,
       },
       confirmLabel: '🗑 Delete field',
-      extraHtml: hasValues ? `
+      extraHtml: `
+        <div class="fc-backup-offer fc-undelete-note">
+          <strong>An undelete within the 15 days does not bring everything back:</strong>
+          <ul>${_undeleteLost(target).map(t => `<li>${esc(t)}</li>`).join('')}</ul>
+        </div>` + (hasValues ? `
         <div class="fc-backup-offer">
           💾 <strong>${_dataVerdict.filled.toLocaleString('en-US')}${_dataVerdict.sampled ? '+' : ''}</strong>
           record(s) still hold a value. Download them first?
           <button class="btn btn-secondary btn-sm" id="fcBackupBtn" style="margin-left:6px" title="A text value that starts with = + - or @ is written with an apostrophe (') in front, so a spreadsheet shows it as text and does not run it as a formula. Take the apostrophe off before loading such a value back.">💾 Back up values (CSV)</button>
-        </div>` : '',
+        </div>` : ''),
       onRender: () => {
         eid('fcBackupBtn')?.addEventListener('click', e => backupFieldValues(e.currentTarget));
       },

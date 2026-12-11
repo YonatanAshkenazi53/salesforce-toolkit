@@ -6158,6 +6158,10 @@ body.sftk-dark .fc-badge-del { background: #4a1b1f; color: #ffb4b0; border-color
   margin-top: 10px; padding: 8px 10px; font-size: 12px; line-height: 1.5;
   background: var(--bg); border: 1px dashed var(--border); border-radius: 6px;
 }
+/* what an undelete does not bring back, in the same modal (2026-12-11) */
+.fc-undelete-note { text-align: left; }
+.fc-undelete-note ul { margin: 4px 0 0; padding-left: 18px; }
+.fc-undelete-note li { margin: 2px 0; }
 .fc-item-warn  { background: rgba(245, 158, 11, 0.08); border-left: 3px solid #f59e0b; padding-left: 8px; }
 .fc-item-partial {
   font-size: 11px; color: #92400e;
