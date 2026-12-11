@@ -23,6 +23,7 @@
           <button class="adbg-log-font-btn" id="alvFontReset" title="Reset text size" aria-label="Reset log text size">A</button>
           <button class="adbg-log-font-btn" id="alvFontUp" title="Larger text" aria-label="Larger log text">A+</button>
         </span>
+        <button class="btn btn-secondary btn-sm" id="alvReplayBtn" aria-pressed="false" title="Step through this log like a debugger: forward and back, with the call stack, the variables and breakpoints">Replay</button>
         <button class="btn btn-primary btn-sm"   id="alvCopyReportBtn" data-adbg-icon="copy">Copy Report</button>
         <button class="btn btn-secondary btn-sm" id="alvDlReportBtn" data-adbg-icon="doc">Download Report</button>
         <button class="btn btn-secondary btn-sm" id="alvDlRawBtn" data-adbg-icon="download">Raw Log</button>
@@ -54,9 +55,32 @@
       <input type="text" id="alvLogFilter" class="adbg-log-filter" placeholder="Filter to matching lines only…" aria-label="Filter log to matching lines">
     </div>
 
-    <!-- Log view — fills the rest of the viewport -->
-    <div class="adbg-log-view alv-log-view" id="alvLogView">
-      <div class="adbg-detail-none">Loading log…</div>
+    <!-- Replay bar — text labels only, each with its key (sftk-apex-replay.js answers, apex-log-viewer.js draws) -->
+    <div class="alv-replay-bar" id="alvReplayBar" role="toolbar" aria-label="Replay" hidden>
+      <button class="btn btn-secondary btn-sm" data-replay="back" title="One step back (key B)">Step back <kbd>B</kbd></button>
+      <button class="btn btn-secondary btn-sm" data-replay="forward" title="One step forward, into a method that is called (key N)">Step forward <kbd>N</kbd></button>
+      <button class="btn btn-secondary btn-sm" data-replay="over" title="To the next step of this method: a method called here is run through (key O)">Step over <kbd>O</kbd></button>
+      <button class="btn btn-secondary btn-sm" data-replay="out" title="To the first step after this method has returned (key U)">Step out <kbd>U</kbd></button>
+      <button class="btn btn-secondary btn-sm" data-replay="continue" title="Forward to the next breakpoint; with none ahead, to the last step (key C)">Run to breakpoint <kbd>C</kbd></button>
+      <button class="btn btn-secondary btn-sm" data-replay="rewind" title="Back to the previous breakpoint; with none behind, to the first step (keys Shift+C)">Run back <kbd>Shift+C</kbd></button>
+      <button class="btn btn-secondary btn-sm" data-replay="bp" title="Set or remove a breakpoint on the current step; a click on a line number does the same for that line (key P)">Breakpoint <kbd>P</kbd></button>
+      <span class="alv-replay-status" id="alvReplayStatus" aria-live="polite"></span>
+    </div>
+
+    <!-- Log view — fills the rest of the viewport; the Replay panels sit beside it while Replay is on -->
+    <div class="alv-main">
+      <div class="adbg-log-view alv-log-view" id="alvLogView">
+        <div class="adbg-detail-none">Loading log…</div>
+      </div>
+      <aside class="alv-replay-side" id="alvReplaySide" aria-label="Replay: call stack, variables and breakpoints" hidden>
+        <div class="alv-replay-notes" id="alvReplayNotes"></div>
+        <h2 class="alv-replay-h">Call stack</h2>
+        <div class="alv-replay-list" id="alvReplayStack"></div>
+        <h2 class="alv-replay-h" id="alvReplayVarsH">Variables</h2>
+        <div class="alv-replay-list" id="alvReplayVars"></div>
+        <h2 class="alv-replay-h">Breakpoints</h2>
+        <div class="alv-replay-list" id="alvReplayBps"></div>
+      </aside>
     </div>
 
   </div>
@@ -65,6 +89,7 @@
   <!-- The licence gate. Loads before every view so no page can start
        work before the user has accepted. -->
   <script src="sftk-terms.js"></script>
+  <script src="sftk-apex-replay.js"></script>
   <script src="apex-log-viewer.js"></script>
 </body>
 </html>
