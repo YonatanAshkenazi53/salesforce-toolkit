@@ -92,13 +92,18 @@ async function sftkVrPauseList(sess, objects, send, opts) {
 // without its definition). Mutates and returns the rules; throws naming the first rule that could not be read.
 async function sftkVrPauseHydrate(sess, rules, send) {
   const bg = typeof send === 'function' ? send : sendBg;
-  for (const r of (rules || [])) {
-    if (r.metadata || r.xml) continue;
-    if (r.pkg) { r.xml = await _sftkVpReadPkg(sess, r, bg); continue; }
+  const read = async r => {
+    if (r.metadata || r.xml) return;
+    if (r.pkg) { r.xml = await _sftkVpReadPkg(sess, r, bg); return; }
     const rec = await bg({ type: 'SF_TOOLING_GET', orgUrl: sess.orgUrl, sid: sess.sid, sobject: 'ValidationRule', id: r.id, _suppressError: true });
     if (!rec || rec.error || !rec.Metadata) throw new Error(`the definition of ${r.name} (${r.object}) could not be read (${(rec && rec.error) || 'no Metadata'}) — nothing would bring it back`);
     r.metadata = rec.Metadata;
-  }
+  };
+  // reads only — four at a time (2026-12-11); the first rule in the list that could not be read is the one named
+  if (typeof sftkRunBounded === 'function') {
+    const bad = (await sftkRunBounded(rules || [], read, { limit: 4 })).find(x => x.error);
+    if (bad) throw bad.error;
+  } else for (const r of (rules || [])) await read(r);
   return rules;
 }
 
@@ -190,6 +195,12 @@ function sftkVrPauseMaybeOff(rules, results) {
   });
 }
 
+// PURE. What a rule's switch must not share a moment with: the other rules of its object — or everything ('*'),
+// for a packaged rule (a deploy) and for a rule whose object is not known.
+function sftkVrPauseLockOf(rule) {
+  return rule && !rule.pkg && rule.object ? `obj:${String(rule.object).toLowerCase()}` : '*';
+}
+
 // One switch pass: active = wantOn for each rule, then ONE re-read of all of
 // them. → { done: [rule], failed: [text], maybe: [rule] } — maybe (a switch-OFF pass only): not confirmed off, yet
 // possibly off (sftkVrPauseMaybeOff).
@@ -207,6 +218,9 @@ async function _sftkVpSwitch(sess, rules, wantOn, journal, send) {
     },
   })), {
     journal,
+    // four at a time (2026-12-11), never two rules of one object together: a rule is part of its object's
+    // definition. A packaged rule is a Metadata deploy of itself and goes alone, as before.
+    concurrency: 4, lockOf: (it, k) => sftkVrPauseLockOf(rules[k]),
     verifyAll: async results => {
       // a switch-off that got no clear answer is re-read too: it may have gone through (sftkVrPauseMaybeOff)
       const unsure = wantOn ? [] : sftkVrPauseMaybeOff(rules, results);
@@ -315,4 +329,5 @@ if (typeof window !== 'undefined') {
   window.sftkVrPausedLeftovers = sftkVrPausedLeftovers;
   window.sftkVrPausePkgFiles = sftkVrPausePkgFiles;
   window.sftkVrPauseMaybeOff = sftkVrPauseMaybeOff;
+  window.sftkVrPauseLockOf = sftkVrPauseLockOf;
 }
