@@ -32,11 +32,11 @@ describe('#12 the update says why an unmatched owner was kept', () => {
     expect(warn({ kept: 2, fallbackId: null, nodeFallback: null, objType: 'Account' }))
       .toEqual(['⚠ owners: 2 record(s) kept their current target owner (not found in the target and no fallback user set). Set a fallback user in the deployment\'s owner settings, or create the missing users in the target, then update again']);
     expect(warn({ fellBack: 4, kept: 0, fallbackId: USER, nodeFallback: USER, objType: 'Account' }))
-      .toEqual(['⚠ owners: 4 record(s) reassigned to the fallback user (the owner was not found in the target). To keep the owner, make sure that user exists and is active in the target, then update again']);
+      .toEqual(['⚠ owners: 4 record(s) reassigned to the fallback user (the owner was not found in the target). To keep the owner of the source, the target needs it: an active user with the same e-mail or name, or a queue with the same API name that takes these records. Then update again']);
   });
   it('a fallback queue that takes the object is called a queue; nothing to say → no line', () => {
     expect(warn({ fellBack: 4, fallbackId: QUEUE, nodeFallback: QUEUE, objType: 'Case' }))
-      .toEqual(['⚠ owners: 4 record(s) reassigned to the fallback queue (owner had no match in the target). To keep the owner, create the queue in the target under the same API name and update again']);
+      .toEqual(['⚠ owners: 4 record(s) reassigned to the fallback queue (owner had no match in the target). To keep the owner of the source, the target needs it: an active user with the same e-mail or name, or a queue with the same API name that takes these records. Then update again']);
     expect(warn({ fellBack: 0, kept: 0, fallbackId: QUEUE, nodeFallback: null, objType: 'Case' })).toEqual([]);
     expect(warn(null)).toEqual([]);
   });

@@ -5525,7 +5525,7 @@ async function reconcileOverwrite(profile, objType, sourceIds, driftBucket, srcS
   if (typeof sftkRecOwnerWarnings === 'function') {
     warnings.push(...sftkRecOwnerWarnings({ fellBack: ownerFellBack, kept: ownerKept, fallbackId: ownerFallback, nodeFallback, objType, queuesUnread }));
   } else {
-    if (ownerFellBack) warnings.push(`⚠ owners: ${ownerFellBack} record(s) reassigned to the fallback user (the owner was not found in the target). To keep the owner, make sure that user exists and is active in the target, then update again`);
+    if (ownerFellBack) warnings.push(`⚠ owners: ${ownerFellBack} record(s) reassigned to the fallback user (the owner was not found in the target). To keep the owner of the source, the target needs it: an active user with the same e-mail or name, or a queue with the same API name that takes these records. Then update again`);
     if (ownerKept)     warnings.push(`⚠ owners: ${ownerKept} record(s) kept their current target owner (not found in the target and no fallback user set). Set a fallback user in the deployment's owner settings, or create the missing users in the target, then update again`);
   }
 
@@ -6240,8 +6240,8 @@ function sftkRecOwnerWarnings(o) {
   const isQueue = /^00G/.test(String(x.fallbackId || ''));
   const obj = String(x.objType || 'this object');
   if (fellBack) out.push(isQueue
-    ? `⚠ owners: ${fellBack} record(s) reassigned to the fallback queue (owner had no match in the target). To keep the owner, create the queue in the target under the same API name and update again`
-    : `⚠ owners: ${fellBack} record(s) reassigned to the fallback user (the owner was not found in the target). To keep the owner, make sure that user exists and is active in the target, then update again`);
+    ? `⚠ owners: ${fellBack} record(s) reassigned to the fallback queue (owner had no match in the target). To keep the owner of the source, the target needs it: an active user with the same e-mail or name, or a queue with the same API name that takes these records. Then update again`
+    : `⚠ owners: ${fellBack} record(s) reassigned to the fallback user (the owner was not found in the target). To keep the owner of the source, the target needs it: an active user with the same e-mail or name, or a queue with the same API name that takes these records. Then update again`);
   if (kept) {
     if (isQueue && !x.nodeFallback) out.push(x.queuesUnread
       ? `⚠ owners: ${kept} record(s) with no matching owner kept their current target owner (the fallback queue could not be checked for ${obj}, so it was not used). Run the update again once the queues of the target can be read`

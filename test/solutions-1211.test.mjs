@@ -63,7 +63,7 @@ const LIST = [
   [BG, 'the PII audit could not read the written records back', 'To check by eye, open a few of the written records in the target.'],
   [BG, 'captured the pushed field values for the first', null, 'a limit of History; the error messages are all kept'],
   [BG, 'so field LABELS in the error text', null, 'the error text itself still names the field'],
-  [BG, 'were left out of the files pass', 'Fix what refused them (the errors of this run) and run again to bring their files.'],
+  [BG, 'were left out of the files pass', 'Press 🔄 Rescan to see which of them the target holds now, fix what refused the rest (the errors of this run), and run again to bring their files.'],
   [BG, 'PII masking is active, so matching them by raw key values is unsafe.', 'Upload their files in the target by hand if they are needed there.'],
   [BG, 'composite match keys aren\'t supported for the files pass yet', 'To bring their files, match this object by one field (✏ Edit → Records → Matching) and run again.'],
   [BG, 'already-in-target record(s) matched by ${keyField} for the files pass', null, 'counts of the files pass'],
@@ -148,8 +148,8 @@ const LIST = [
   [RC, 'the target\'s queues could not be read (${tq.error})', 'Run the update again; if it stays, check that this user may read queues in the target'],
   [RC, 'ℹ 🎭 data blending: ${piiCounts.hashed}', null, 'counts of what was written blended'],
   [RC, 'warnings.push(...sftkRecOwnerWarnings(', null, 'drawn from sftkRecOwnerWarnings below'],
-  [RC, 'reassigned to the fallback queue (owner had no match in the target)', 'To keep the owner, create the queue in the target under the same API name and update again'],
-  [RC, 'reassigned to the fallback user (the owner was not found in the target)', 'To keep the owner, make sure that user exists and is active in the target, then update again'],
+  [RC, 'reassigned to the fallback queue (owner had no match in the target)', "To keep the owner of the source, the target needs it: an active user with the same e-mail or name, or a queue with the same API name that takes these records. Then update again"],
+  [RC, 'reassigned to the fallback user (the owner was not found in the target)', "To keep the owner of the source, the target needs it: an active user with the same e-mail or name, or a queue with the same API name that takes these records. Then update again"],
   [RC, '(the fallback queue could not be checked for ${obj}, so it was not used)', 'Run the update again once the queues of the target can be read'],
   [RC, 'the fallback queue does not take ${obj} records in the target', 'Add ${obj} to the objects that queue takes in the target, or choose another fallback in the deployment\'s owner settings'],
   [RC, '(not found in the target and no fallback user set)', 'Set a fallback user in the deployment\'s owner settings, or create the missing users in the target, then update again'],
@@ -227,7 +227,7 @@ const LIST = [
   [DP, 'so it has no memory to keep them in. Nothing changed.', 'Save the deployment, then decide again.'],
   [DP, 'were both said to be the same', 'Change one of them.'],
   [DP, 'showToast(`${orgLabel(p.targetOrg)} is not open in a Chrome tab', 'open it first'],
-  [DP, 'throw new Error(`${orgLabel(p.targetOrg)} is not open in a Chrome tab', 'open it in a tab and press again'],
+  [DP, 'throw new Error(`${orgLabel(p.targetOrg)} is not open in a Chrome tab', 'open it in a tab, then press 🔄 Rescan'],
   [DP, '` : `▶ ${r.done.length} flow(s) back on — verified', 'press the button again, or activate them in Setup of the target (Flows)'],
   [DP, '` : `▶ ${r.done.length} validation rule(s) back on — verified', 'press the button again, or activate them in Setup of the target (Object Manager → Validation Rules)'],
   [DP, 'could NOT be switched back on in ${orgLabel(p.targetOrg)}', 'the Deploy page lists them with a button to switch them on.'],
@@ -309,6 +309,24 @@ describe('data blending wording in the lines of the Deploy page', () => {
     expect(bg).toContain('Blended by the policy, as expected: ');
     expect(bg).toContain('outside the fields the policy blends.');
     expect(bg).not.toContain('Fabricated by the policy');
+  });
+  // review 2026-12-11: the count of records sent to the fallback holds owners that are users AND owners that are
+  // queues, whatever kind the fallback is - the way out names both, never only "create the queue" or "that user"
+  it('a record sent to the fallback: the way out names a user and a queue', () => {
+    const hits = SRC[RC].filter(l => l.includes('record(s) reassigned to the fallback'));
+    expect(hits.length).toBe(3);
+    for (const l of hits) {
+      expect(l).toContain('an active user with the same e-mail or name, or a queue with the same API name');
+      expect(l).not.toMatch(/create the queue in the target|make sure that user exists/);
+    }
+  });
+  it('an automation list that could not be read names a control that exists', () => {
+    expect(SRC[DP].join(' ')).not.toContain('open it in a tab and press again');
+  });
+  it('records whose write was not confirmed are looked at before they are run again', () => {
+    const l = SRC[BG].find(x => x.includes('were left out of the files pass'));
+    expect(l).toContain('was not confirmed');
+    expect(l).toContain('Press 🔄 Rescan to see which of them the target holds now');
   });
   it('no line of the list says a dry run switches nothing off', () => {
     for (const f of [BG, RC, SC, DP]) expect(SRC[f].join('\n')).not.toMatch(/dry run (switches|switched) nothing off/i);

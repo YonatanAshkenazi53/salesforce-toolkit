@@ -3706,7 +3706,7 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
           // is NOT "already in the target" (release QA 2026-11-14).
           const leftover = recs.filter(r => r?.Id && !nodeIdMap[r.Id]).filter(r => !notInSync.has(r.Id));
           const notPaired = recs.filter(r => r?.Id && !nodeIdMap[r.Id] && notInSync.has(r.Id)).length;
-          if (notPaired) diagnostics.push(`ℹ ${objType}: 📎 ${notPaired} record(s) not written by this run were left out of the files pass — their write was refused for a reason other than a duplicate, was not confirmed, or was never sent, so nothing proves they are already in the target. Fix what refused them (the errors of this run) and run again to bring their files.`);
+          if (notPaired) diagnostics.push(`ℹ ${objType}: 📎 ${notPaired} record(s) not written by this run were left out of the files pass — their write was refused for a reason other than a duplicate, was not confirmed, or was never sent, so nothing proves they are already in the target. Press 🔄 Rescan to see which of them the target holds now, fix what refused the rest (the errors of this run), and run again to bring their files.`);
           if (leftover.length) {
             const strat = node.matching && node.matching.strategy;
             if ((piiPolicyKeys || []).length > 0) {

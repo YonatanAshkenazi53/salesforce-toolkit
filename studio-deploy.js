@@ -3192,7 +3192,7 @@ async function _depDupePauseWire(p) {
   _depPausePaint(p);
   try {
     const sess = await getOrgSession(p.targetOrg);
-    if (!sess) throw new Error(`${orgLabel(p.targetOrg)} is not open in a Chrome tab — open it in a tab and press again`);
+    if (!sess) throw new Error(`${orgLabel(p.targetOrg)} is not open in a Chrome tab — open it in a tab, then press 🔄 Rescan`);
     const list = await sftkDupeRuleList(sess, objects);
     const packed = await _depAutoGet(p);
     // the saved ticks say which objects are bypassed; they count only while the deployment bypasses and at least one is ticked
@@ -3230,7 +3230,7 @@ async function _depFlowPauseWire(p) {
     paint();
     try {
       const sess = await getOrgSession(p.targetOrg);
-      if (!sess) throw new Error(`${orgLabel(p.targetOrg)} is not open in a Chrome tab — open it in a tab and press again`);
+      if (!sess) throw new Error(`${orgLabel(p.targetOrg)} is not open in a Chrome tab — open it in a tab, then press 🔄 Rescan`);
       const list = await sftkFlowPauseList(sess, objects);
       // listed up front (2026-11-13): every flow starts UNTICKED — it stays on unless the user ticks it or the box
       // above. A ⏰ scheduled flow does not run on a write: the box above never ticks it (2026-11-10).
@@ -3296,7 +3296,7 @@ async function _depRulePauseWire(p) {
     paint();
     try {
       const sess = await getOrgSession(p.targetOrg);
-      if (!sess) throw new Error(`${orgLabel(p.targetOrg)} is not open in a Chrome tab — open it in a tab and press again`);
+      if (!sess) throw new Error(`${orgLabel(p.targetOrg)} is not open in a Chrome tab — open it in a tab, then press 🔄 Rescan`);
       const list = await sftkVrPauseList(sess, objects, undefined, { light: true });   // names only; the definitions are read just before a switch
       if (!sftkDepAutoApply('rule', list.rules || [], _depPauseSkip, await _depAutoGet(p)))   // the ticks left here last time come back
         for (const r of (list.rules || [])) if (!_depRulePause.all) _depPauseSkip.add(sftkPauseKey('rule', r));   // unticked until chosen
