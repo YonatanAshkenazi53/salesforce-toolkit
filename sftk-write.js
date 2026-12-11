@@ -172,11 +172,14 @@ async function sftkWriteVerifiedAll(items, opts) {
   const batched = opts && typeof opts.verifyAll === 'function';
   const specOf = it => (batched ? { describe: it.describe, write: it.write, noVerify: 'checked below for the whole batch' } : (it.journal || !(opts && opts.journal) ? it : { ...it, journal: opts.journal }));
   if (opts && Number(opts.concurrency) > 1 && !opts.stopOnRefusal && typeof sftkRunBounded === 'function') {
-    const ran = await sftkRunBounded(list, it => sftkWriteVerified(specOf(it)), { limit: opts.concurrency, lockOf: opts.lockOf });
+    // the journal hears each item once — after a lock refusal was sent again, not once per attempt
+    const quiet = it => { const s = specOf(it); return batched || !s.journal ? s : { ...s, journal: null }; };
+    const ran = await sftkRunBounded(list, it => sftkWriteVerified(quiet(it)), { limit: opts.concurrency, lockOf: opts.lockOf });
     ran.forEach((x, i) => results.push(x.value || { ok: false, accepted: false, verified: false, text: `${String(list[i].describe || 'the change')}: refused — ${(x.error && x.error.message) || String(x.error)}`, detail: null, raw: x.error || null }));
     for (let i = 0; i < list.length; i++) {
-      if (!results[i].accepted && typeof sftkWriteLockRefusal === 'function' && sftkWriteLockRefusal(results[i].text)) results[i] = await sftkWriteVerified(specOf(list[i]));
+      if (!results[i].accepted && typeof sftkWriteLockRefusal === 'function' && sftkWriteLockRefusal(results[i].text)) results[i] = await sftkWriteVerified(quiet(list[i]));
     }
+    if (!batched && typeof sftkHistoryNote === 'function') list.forEach((it, i) => { const j = specOf(it).journal; if (j) sftkHistoryNote(j, results[i], it.describe); });
   } else for (const it of list) {
     results.push(await sftkWriteVerified(specOf(it)));
     if (opts && opts.stopOnRefusal && !results[results.length - 1].accepted) break;

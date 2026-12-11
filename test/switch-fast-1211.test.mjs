@@ -152,6 +152,18 @@ describe('sftkWriteVerifiedAll with concurrency', () => {
     } finally { delete globalThis.sftkHistoryNote; }
     expect(heard).toEqual(['W0', 'W1', 'W2']);
   });
+  it('with a verify per item (no batched re-read) the journal still hears each item once — the verdict of the second try after a lock refusal', async () => {
+    const heard = [];
+    globalThis.sftkHistoryNote = (j, out, d) => heard.push(`${d}:${out.ok}`);
+    let calls = 0;
+    const own = (id, ms, write) => ({ describe: `W${id}`, write: write || (async () => { await tick(ms); return {}; }), verify: async () => ({ ok: true }) });
+    try {
+      const r = await W.sftkWriteVerifiedAll([own(0, 6), own(1, 1, async () => (++calls === 1 ? { error: 'HTTP 400: UNABLE_TO_LOCK_ROW' } : {})), own(2, 3)], { concurrency: 4, journal: {} });
+      expect(r.ok).toBe(3);
+    } finally { delete globalThis.sftkHistoryNote; }
+    expect(calls).toBe(2);
+    expect(heard).toEqual(['W0:true', 'W1:true', 'W2:true']);
+  });
 });
 
 describe('the pause modules on the runner', () => {
