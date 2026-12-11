@@ -7251,3 +7251,13 @@ a.ds-dep-open:hover { text-decoration: underline; }
 .ds-dep-chip-info > summary { border-color: var(--border); color: var(--subtext); background: transparent; }
 .ds-dep-chip[open] { flex: 1 1 100%; }
 .ds-dep-chip > .ds-dep-note { border-bottom: none; padding: 6px 2px 2px; line-height: 1.5; }
+
+/* What a data deployment can do with an object, where it is picked (2026-12-11): a badge with the reason and what
+   to do in its title, on the warn / critical tokens of styles.css so both themes hold. */
+.ds-obj-sup {
+  display: inline-block; flex: none; font-size: 10px; font-weight: 600; line-height: 1.4; white-space: nowrap;
+  padding: 0 6px; margin: 0 6px; border-radius: 999px; cursor: help; font-family: inherit;
+  background: var(--c-warn-bg); color: var(--c-warn-fg); border: 1px solid var(--c-warn-border);
+}
+.ds-obj-sup--no { background: var(--c-critical-bg); color: var(--c-critical-fg); border-color: var(--c-critical-border); }
+.ds-obj-sup-help { margin-top: 8px; font-size: 11px; line-height: 1.5; color: var(--subtext); }
