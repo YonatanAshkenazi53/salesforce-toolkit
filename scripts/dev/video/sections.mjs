@@ -323,49 +323,50 @@ export const SECTIONS = [
   { id: 'dependencies', title: 'Dependencies', run: async c => {
     const { h, rec } = c;
     await c.popup('flows');
-    // the dependency map is a fold of the Flows page since 2026-11-21 (the Dependencies view button is gone): opening it draws the map
-    await rec.scrollTo('#flowDepsFold', 'start');
-    await rec.click('#flowDepsFold > summary', 700);
-    await rec.say('Dependencies. The flows of the org as a tree: which flow calls which.');
+    // The Dependencies section left the Flows page on 2026-11-22: what it showed is on the list itself — a flow and
+    // its subflows in one card, the kind tabs, the "What uses…" search with the report and the rescan beside it.
+    // Rewritten for the list on 2026-12-11; not recorded since — check the selectors on the first take.
+    await rec.fast(() => h.waitFor("document.querySelectorAll('.flow-group').length > 0 && getComputedStyle(document.querySelector('#flowList')).display !== 'none'", 240000, 1000));
+    await rec.say('Dependencies. Which flow calls which, on the same list: a flow and its subflows sit together in one card.');
     await depScanGate(c, true);
-    await rec.fast(() => h.waitFor("!!document.querySelector('#depExportBtn') && document.querySelectorAll('.dep-node').length > 0", 300000, 1000));
+    await rec.fast(() => h.waitFor("metadataScanState === 'done'", 300000, 1000));
     await rec.pause(3000);
-    // the map's own kind buttons are hidden inside the fold: it follows the kind tabs of the Flows list above it
-    if (await c.has('#flowTypeFilter .flow-type-btn[data-ftype="RecordTriggeredFlow"]:not(.flow-type-none)')) { await rec.click('#flowTypeFilter .flow-type-btn[data-ftype="RecordTriggeredFlow"]', 1500); await rec.say('Pick a kind in the tabs above, for example only record-triggered flows, and the map follows.', 3000); await rec.click('#flowTypeFilter .flow-type-btn[data-ftype="all"]', 1000); await rec.scrollTo('#flowDepsFold', 'start'); }
-    if (await c.has('#depRefSearch')) {
+    if (await c.has('#flowTypeFilter .flow-type-btn[data-ftype="RecordTriggeredFlow"]:not(.flow-type-none)')) { await rec.click('#flowTypeFilter .flow-type-btn[data-ftype="RecordTriggeredFlow"]', 1500); await rec.say('Pick a kind in the tabs, for example only record-triggered flows.', 3000); await rec.click('#flowTypeFilter .flow-type-btn[data-ftype="all"]', 1000); }
+    if (await c.has('#flowUsesInput')) {
       // User 2026-10-10 on the first cut: "i dont really see the example on the screen of what
       // uses this … didn't show how a full scan goes". So: the search ON camera, its partial
-      // answer, the "Read them all" click, the wait, and the search again over everything.
-      const results = () => h.eval(`(() => ({ partial: !!document.querySelector('#depRefRescan'), hits: document.querySelectorAll('.dep-ref-hit').length }))()`);
-      const searchOnCamera = async () => {
-        await rec.scrollTo('#depRefSearch', 'center');
-        await rec.type('#depRefSearch', OLD_FIELD, 22);
-        await rec.click('#depRefGo', 600);
-        await rec.fast(() => h.waitFor("!!(document.querySelector('#depRefResults')?.innerText || '').trim()", 60000, 500).catch(() => {}));
+      // answer, the Rescan click, the wait, and the same search over everything.
+      const results = () => h.eval(`(() => ({ partial: !DependencyMap.searchCoverage().full, hits: document.querySelectorAll('#flowList .flow-uses-count').length }))()`);
+      const showAnswer = async () => {
+        await rec.fast(() => h.waitFor("!!(document.querySelector('#flowUsesNote')?.innerText || '').trim()", 60000, 500).catch(() => {}));
         await h.sleep(600);
-        await rec.scrollTo('#depRefResults', 'center');
+        await rec.scrollTo('#flowUsesNote', 'center');
         return results();
       };
-      let st = await searchOnCamera();
+      await rec.scrollTo('#flowUsesInput', 'center');
+      await rec.type('#flowUsesInput', OLD_FIELD, 22);
+      await rec.click('#flowUsesGo', 600);
+      let st = await showAnswer();
       await rec.say(st.partial
-        ? `“What uses this?” — a field name, and the flows that mention it. ${st.hits ? `${st.hits} so far, and` : 'None yet, and'} the answer says how much was actually read: not every flow version, so this is not a final answer.`
-        : `“What uses this?” — a field name, and the flows that mention it. ${st.hits} flow version${st.hits === 1 ? '' : 's'}, from the versions read when this page opened — the answer always says how much was read.`);
-      await rec.reveal('#depRefResults');
+        ? `“What uses this?” — a field name, and the list keeps only the flows that mention it. ${st.hits ? `${st.hits} so far, and` : 'None yet, and'} the line under the search says how much was actually read: not every flow version, so this is not a final answer.`
+        : `“What uses this?” — a field name, and the list keeps only the flows that mention it. ${st.hits} flow${st.hits === 1 ? '' : 's'}, each with how many times — the line under the search always says how much was read.`);
+      await rec.reveal('#flowUsesNote');
       // the full scan, on camera: every flow version's text read again
-      await rec.scrollTo('#depRescanBtn', 'center');
-      await rec.click('#depRescanBtn', 800);
-      await rec.say('Rescan drops the stored data and reads the text of every flow version again. The status line counts them.');
+      await rec.scrollTo('#flowRescanBtn', 'center');
+      await rec.click('#flowRescanBtn', 800);
+      await rec.say('Rescan reads the text of every flow version again.');
       await rec.fast(async () => {
         await h.sleep(3000);
-        await h.waitFor("(() => { const b = document.querySelector('#depRescanBtn'); return !!b && !b.disabled && !/rescanning/.test(b.textContent) && document.querySelectorAll('.dep-node').length > 0 && !!document.querySelector('#depRefSearch'); })()", 600000, 1000);
+        await h.waitFor("(() => { const b = document.querySelector('#flowRescanBtn'); return !!b && !b.disabled && !/rescanning/.test(b.textContent) && document.querySelectorAll('.flow-group').length > 0; })()", 600000, 1000);
         await h.sleep(1500);
       });
-      await rec.say('Read. The same search again, over everything just read.');
-      st = await searchOnCamera();
+      // the page runs the same search again by itself once the rescan ends
+      st = await showAnswer();
       await rec.say(st.partial
-        ? `${st.hits} flow version${st.hits === 1 ? '' : 's'} mention this field among those read; the rest are named as not searched.`
-        : `Every flow version was read: ${st.hits} flow version${st.hits === 1 ? '' : 's'} mention this field, each with how many times. A click opens the flow.`);
-      await rec.reveal('#depRefResults');
+        ? `Read. ${st.hits} flow${st.hits === 1 ? '' : 's'} mention this field among the versions read; the line names what was not searched.`
+        : `Read. Every flow version was searched: ${st.hits} flow${st.hits === 1 ? '' : 's'} mention this field, each with how many times.`);
+      await rec.reveal('#flowUsesNote');
+      await rec.click('#flowUsesClear', 600);
     }
     await rec.scrollTo('#flowViews', 'start');
     await rec.point('#flowViews [data-view="switches"]', 900);

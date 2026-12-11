@@ -480,15 +480,13 @@ describe('humanProcessType — every flow type reads as words', () => {
     expect(humanProcessType(null)).toBe('');
   });
 
-  it('the dependency map renders badges through the translator, never raw', () => {
+  it('the dependency map prints no raw process type in a badge', () => {
     const DEP = read('dependency-map.js');
-    // tree node, "what uses" hit, and the 🔒 managed-flow row (2026-09-03) all go through it
-    expect(DEP.match(/dep-type-badge">\$\{escHtml\(humanProcessType\(/g)?.length).toBe(3);
     expect(DEP).not.toMatch(/dep-type-badge">\$\{escHtml\((?:f|flow)\.ProcessType/);
   });
 
   it('the Screen filter tab matches the raw value screen flows actually carry', () => {
-    const DEP = read('dependency-map.js');
-    expect(DEP).toContain('data-type="Flow">🖥 Screen');
+    // 2026-12-11: the filter of the removed Dependencies tree is gone; the kind tabs of the Flows list carry the value
+    expect(read('popup.html')).toContain('data-ftype="Flow" role="tab" aria-selected="false">🖥 Screen');
   });
 });

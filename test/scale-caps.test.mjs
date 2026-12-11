@@ -269,7 +269,7 @@ describe('studio-builder — the picker hint says exactly what it knows', () => 
 describe('studio-builder — the fallback query no longer fakes pagination', () => {
   const src = srcOf('studio-builder.js');
   const fn  = codeOnly(src.slice(src.indexOf('async function loadOwnerFallbackUsers'),
-                                 src.indexOf('// Match-owners-by controls')));
+                                 src.indexOf("eid('dsProfileOwnerMode')?.addEventListener('change'")));
 
   it('drops the embedded LIMIT so totalSize is the org total, not the cap', () => {
     expect(fn).not.toMatch(/LIMIT\s+\d/);

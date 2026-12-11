@@ -32,12 +32,10 @@ describe('Hard delete says that Roll back cannot undo it, before it is used', ()
 
 // User 2026-10-07: "can we also see who modified the flow? and also who created it? … created
 // on date by, modified at date by … and make it more readable".
-describe('Dependencies rows: created/modified by whom, as two lines', () => {
-  it('both queries read the names; the row prints two lines with the keys', () => {
+describe('Flow versions: created/modified by whom', () => {
+  // 2026-12-11: the two-line row of the removed Dependencies tree is gone; the Flows list prints the names (sftkFlowVersionDates)
+  it('both queries read the names', () => {
     expect(DEP).toContain('CreatedDate,CreatedBy.Name,LastModifiedDate,LastModifiedBy.Name FROM Flow');
     expect(POP).toContain("ApiVersion,CreatedDate,CreatedBy.Name,LastModifiedBy.Name';");
-    expect(DEP).toContain('depDatesHtml(flow.CreatedDate, flow.LastModifiedDate, flow.CreatedBy && flow.CreatedBy.Name, flow.LastModifiedBy && flow.LastModifiedBy.Name)');
-    expect(DEP).toContain('<span class="dep-node-date-k">created</span>');
-    expect(DEP).toContain('<span class="dep-node-date-k">modified</span>');
   });
 });

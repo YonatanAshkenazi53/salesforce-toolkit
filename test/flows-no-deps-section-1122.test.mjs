@@ -13,7 +13,8 @@ describe('the Dependencies section is gone from the Flows page', () => {
     for (const x of ['flowDepsFold', 'flow-deps-fold', 'id="depTreeContainer"', 'id="depNoDataBanner"', 'and the dependency tools']) expect(HTML).not.toContain(x);
   });
   it('whatever still asks for the map draws nothing, and breaks nothing', () => {
-    expect(PJ).toContain('if (!container || !noBanner) return;');
+    expect(PJ).toMatch(/function renderDependenciesTab\(\) \{\r?\n(\s*\/\/[^\n]*\n)+\}/);   // 2026-12-11: its tree renderer is gone from dependency-map.js, so it draws nothing
+    expect(rd('dependency-map.js')).not.toContain('renderDependencyTreeTab');
     expect(PJ).toContain("if (tabName === 'dependencies') { navigateToTab('flows'); return; }");
   });
   it('no sentence and no link sends the user to it', () => {

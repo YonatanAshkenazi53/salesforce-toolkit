@@ -18,7 +18,7 @@ function openProfileBuilder(existingProfile) {
         targetOrg: _workingPair.tgt || '',
         // owners: the same user in the target when there is one, else the user who runs the deployment (no fallback
         // user is set) — the owner's rule, 2026-11-19. Only a NEW deployment starts this way.
-        ownerMapping: { mode: 'match', fallbackUserId: null, fallbackUserName: null, matching: bldOwnerMatchingFromControls(['Email', 'Name'], { emailLower: true, trim: true }) },
+        ownerMapping: { mode: 'match', fallbackUserId: null, fallbackUserName: null },
         // Diff configuration — drives the "is record X already in target?"
         // signal in the Pick Records modal + the "drift" summary on cards.
         // matchField is the field used as cross-org record identity (since
@@ -264,11 +264,10 @@ function renderBuilder() {
 
   // ── Owner handling ──────────────────────────────────────────────
   // 'skip' (default): owners never copy — target assigns its default.
-  // 'match': resolve the source owner to a target user at write time via
-  // ownerMapping.matching (fields picked in the block below; ABSENT config
-  // = the legacy Name-only engine path). Unmatched owners get the fallback
-  // user picked here. The user list loads live from the TARGET org (must
-  // be open in a tab).
+  // 'match': the engine finds the source owner in the target on its own at
+  // write time (sftkOwnerAuto*, nothing to set). Owners it does not find get
+  // the fallback user picked here. The user list loads live from the TARGET
+  // org (must be open in a tab).
   // 2026-11-14: a cleared fallback must not stay visible (and re-pickable) in
   // the select as the OLD target's user list when the new target cannot load.
   function _ownerFallbackSelectReset() {
@@ -344,44 +343,6 @@ function renderBuilder() {
       (queues.length ? `<optgroup label="Queues — used on the objects each queue takes">${queues.map(qOpt).join('')}</optgroup>` : '');
     if (hint) hint.textContent = bldOwnerFallbackHint(list, orgLabel(_editingProfile.targetOrg), saved);
   }
-  // Match-owners-by controls. Selection is capped at 4 fields (matches the
-  // sftk-matching key-builder cap); at the cap, unchecked boxes disable
-  // with a title saying why.
-  const _ownerMatchCapSync = () => {
-    const boxes = [...document.querySelectorAll('[data-owner-match-field]')];
-    const atCap = boxes.filter(b => b.checked).length >= 4;
-    boxes.forEach(b => {
-      b.disabled = atCap && !b.checked;
-      const lbl = b.closest('label');
-      if (lbl) lbl.title = b.disabled ? 'Up to 4 match fields — untick one to add this' : (lbl.dataset.help || '');
-    });
-  };
-  const _ownerMatchStore = () => {
-    if (_editingProfile.ownerMapping?.mode !== 'match') return;
-    _editingProfile.ownerMapping.matching = bldOwnerMatchingFromControls(
-      [...document.querySelectorAll('[data-owner-match-field]')].filter(b => b.checked).map(b => b.dataset.ownerMatchField),
-      Object.fromEntries([...document.querySelectorAll('[data-owner-match-norm]')].map(b => [b.dataset.ownerMatchNorm, b.checked])));
-  };
-  const _ownerMatchSyncDom = m => {
-    document.querySelectorAll('[data-owner-match-field]').forEach(b => { b.checked = (m.fields || []).includes(b.dataset.ownerMatchField); });
-    document.querySelectorAll('[data-owner-match-norm]').forEach(b => { b.checked = !!(m.normalize || {})[b.dataset.ownerMatchNorm]; });
-    _ownerMatchCapSync();
-  };
-  document.querySelectorAll('[data-owner-match-field]').forEach(cb =>
-    cb.addEventListener('change', () => {
-      // Zero fields would send EVERY record to the fallback user — keep one.
-      if (!cb.checked && !document.querySelector('[data-owner-match-field]:checked')) {
-        cb.checked = true;
-        showToast('Owner matching needs at least one field.', 'warning', 3000);
-        return;
-      }
-      _ownerMatchStore();
-      _ownerMatchCapSync();
-    }));
-  document.querySelectorAll('[data-owner-match-norm]').forEach(cb =>
-    cb.addEventListener('change', () => _ownerMatchStore()));
-  _ownerMatchCapSync();
-
   eid('dsProfileOwnerMode')?.addEventListener('change', e => {
     const mode = e.target.value;
     const sel  = eid('dsProfileOwnerFallbackWrap');
@@ -389,14 +350,9 @@ function renderBuilder() {
     if (mode === 'match') {
       _editingProfile.ownerMapping = { mode: 'match',
         fallbackUserId:   _editingProfile.ownerMapping?.fallbackUserId   || null,
-        fallbackUserName: _editingProfile.ownerMapping?.fallbackUserName || null,
-        // Picking 'match' is a control touch, so seeding the default here is
-        // safe: only UNTOUCHED legacy profiles must stay config-less (absent
-        // matching = the Name-only engine path).
-        matching: _editingProfile.ownerMapping?.matching
-          || bldOwnerMatchingFromControls(['Email', 'Name'], { emailLower: true, trim: true }) };
+        fallbackUserName: _editingProfile.ownerMapping?.fallbackUserName || null };
       if (sel) sel.style.display = '';
-      if (blk) { blk.style.display = ''; _ownerMatchSyncDom(_editingProfile.ownerMapping.matching); }
+      if (blk) blk.style.display = '';
       loadOwnerFallbackUsers();
     } else {
       delete _editingProfile.ownerMapping;
@@ -502,41 +458,6 @@ function renderBuilder() {
   }
 }
 
-// ── Owner matching (O1) — pure helpers ────────────────────────────
-// What the "Match owners by" block should SHOW for a profile's
-// ownerMapping — read-only, never writes back. Three states:
-//   • matching present → it, sanitized (known fields, canonical order, ≤4)
-//   • mode 'match' with NO matching → the legacy Name-only engine path —
-//     showing the modern default there would misreport what a run will do
-//   • otherwise (skip / unset) → the default a fresh switch to 'match' seeds
-function bldOwnerMatchingDisplay(ownerMapping) {
-  const KNOWN = ['Email', 'Name', 'Username', 'Alias', 'FederationIdentifier'];
-  const m = ownerMapping && ownerMapping.matching;
-  if (m && Array.isArray(m.fields) && m.fields.filter(Boolean).length) {
-    const set = new Set(m.fields.filter(Boolean));
-    return { fields: KNOWN.filter(f => set.has(f)).slice(0, 4),
-             normalize: { ...(m.normalize || {}) } };
-  }
-  if (ownerMapping && ownerMapping.mode === 'match') {
-    return { fields: ['Name'], normalize: {} };
-  }
-  return { fields: ['Email', 'Name'], normalize: { emailLower: true, trim: true } };
-}
-
-// Build ownerMapping.matching from the block's control state. Field order is
-// canonical, not click order (key components must line up on both sides);
-// unknown names drop; selection is capped at 4 (the sftkMatchKey cap).
-// Pure — the field list is inlined so test extraction stays self-contained.
-function bldOwnerMatchingFromControls(checkedFields, toggles) {
-  const KNOWN = ['Email', 'Name', 'Username', 'Alias', 'FederationIdentifier'];
-  const set = new Set(Array.isArray(checkedFields) ? checkedFields : []);
-  const t = toggles || {};
-  return {
-    fields: KNOWN.filter(f => set.has(f)).slice(0, 4),
-    normalize: { emailLower: !!t.emailLower, caseFold: !!t.caseFold, trim: !!t.trim }
-  };
-}
-
 // ── Owner-fallback picker: cap + saved-id resolution (pure) ─────────────
 // Top-level (column 0) and free-variable-free so test/scale-caps.test.mjs can
 // materialize them via test/extract.mjs.
@@ -560,30 +481,6 @@ const OWNER_FALLBACK_OPTION_LIMIT = 500;
 //   capped       — true when rows exist that the dropdown does NOT show
 //   pageComplete — true when `records` is every matching row, so an id that
 //                  is absent from it really is absent (no lookup needed)
-// PURE. The hover text of one "Match owners by" option: what it does, then a worked example. u = a real user of
-// the target ({ Name, Email, Username, Alias }) once its users are loaded; before that an invented one, said as such.
-function bldOwnerMatchHelp(key, u, tgtLabel) {
-  const real = !!(u && u.Name);
-  const x = real ? u : { Name: 'Dana Levi', Email: 'dana.levi@acme.com', Username: 'dana.levi@acme.com.uat', Alias: 'dlevi' };
-  const tl = real ? (tgtLabel || 'the target') : 'the target';
-  const who = real ? `${x.Name}, a user of ${tl}` : `${x.Name}, an invented user`;
-  const email = String(x.Email || 'dana.levi@acme.com');
-  const up = s => String(s || '').toUpperCase();
-  const cap = s => String(s || '').replace(/^./, c => c.toUpperCase());
-  const one = (label, val) => `Compares the owner’s ${label} in the source with the ${label} of the users in ${tl}. Example with ${who}: a record owned in the source by the user whose ${label} is "${val}" is given to ${x.Name}.`;
-  switch (key) {
-    case 'Email': return one('Email', email) + ' With more than one field ticked, all of them must be the same.';
-    case 'Name': return one('Name', x.Name) + ' Two users with the same name in the target are never guessed: tick Email as well.';
-    case 'Username': return one('Username', x.Username || email) + ' A username is unique across all of Salesforce, so the same person usually has a different one in each org (a sandbox adds a suffix): it rarely matches.';
-    case 'Alias': return one('Alias', x.Alias || 'dlevi') + ' An alias is short and not unique: use it together with another field.';
-    case 'FederationIdentifier': return 'Compares the owner’s Federation ID (the single sign-on id) in the source with the users’ in ' + tl + '. Example: the owner with Federation ID "E12345" is given to the target user with "E12345". Not usable on objects a queue can own (Case, Lead, …): Salesforce cannot read Federation ID through their Owner field. Prefer Email there.';
-    case 'caseFold': return `Capital letters are ignored when comparing. Example with ${who}: "${up(x.Name)}" in the source matches "${x.Name}". Unticked, they are two different owners.`;
-    case 'trim': return `Spaces before and after a value are ignored. Example with ${who}: " ${x.Name} " in the source matches "${x.Name}".`;
-    case 'emailLower': return `E-mail addresses are compared in lower case; other values are left as they are. Example with ${who}: "${cap(email)}" in the source matches "${email.toLowerCase()}".`;
-    default: return '';
-  }
-}
-
 function bldOwnerFallbackList(records, totalSize, limit, pageDone) {
   const all = Array.isArray(records) ? records : [];
   const cap = Number.isFinite(limit) && limit > 0 ? limit : all.length;

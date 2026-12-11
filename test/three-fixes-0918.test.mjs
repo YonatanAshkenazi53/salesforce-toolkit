@@ -2,26 +2,10 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { extractFunction } from './extract.mjs';
 
-const DM = readFileSync(new URL('../dependency-map.js', import.meta.url), 'utf8');
-const PO = readFileSync(new URL('../popup.js', import.meta.url), 'utf8');
 const SC = readFileSync(new URL('../studio-scan.js', import.meta.url), 'utf8');
 const CSS = readFileSync(new URL('../studio.css', import.meta.url), 'utf8');
 
-describe('Dependencies: a managed subflow target never stays "Not found" (2026-09-18)', () => {
-  it('the tree remembers it painted before the managed list landed', () => {
-    expect(DM).toContain('_treePaintedBeforeManaged = (_managedFlows === null);');
-    expect(DM).toContain('function treeStaleForManaged() {');
-    expect(DM).toMatch(/loadManagedFlows,\s+treeStaleForManaged,/);
-  });
-  it('the popup repaints once the list lands, only when it changes something', () => {
-    const i = PO.indexOf('DependencyMap.loadManagedFlows(loadOrgUrl, loadSid)');
-    const chain = PO.slice(i, i + 700);
-    expect(chain).toContain('DependencyMap.treeStaleForManaged?.()');
-    expect(chain).toContain('renderDependenciesTab();');
-    expect(chain).toContain('loadOrgUrl === orgUrl');
-  });
-});
-
+// (the first of the three — the Dependencies tree repainting once the managed list lands — left with the tree, 2026-12-11)
 describe('Retry failed never opens a run with an unfiltered parent (2026-09-18)', () => {
   const split = extractFunction('studio-scan.js', 'sftkRetrySplit');
   it('a failed root is safe; a failed child under an unfiltered root is not', () => {

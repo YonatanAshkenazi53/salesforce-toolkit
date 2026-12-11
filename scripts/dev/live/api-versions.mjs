@@ -12,7 +12,6 @@ export default async function (h) {
   await h.popup('flows'); await h.eval("setFlowView('apiver')"); await h.waitFor("(document.getElementById('flowToolHost')?.innerText || '').length > 20", 60000, 500); await h.sleep(800);   // the one Flows page (2026-10-17): the tool is a view of it
   await h.watchErrors();
   // (the view is already open — a second click re-rendered the panel and cancelled its running compare)
-  h.log('banner:', await dump(h, '#depNoDataBanner', 300));
   await h.sleep(800);
   
   // the panel reads every flow version of every org — wait for rows or a verdict

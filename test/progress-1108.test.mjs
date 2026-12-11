@@ -91,9 +91,9 @@ describe('the widget and its wiring (pins)', () => {
   it('popup.html loads it right after the cat helper', () => {
     expect(HTML).toMatch(/debug-logger\.js"><\/script>\s*<script src="sftk-progress\.js">/);
   });
-  it('popup.js: the Flows list, the Dependencies tab (with Stop) and the scan strip’s time left', () => {
+  it('popup.js: the Flows list and the scan strip’s time left (the Dependencies tab and its widget are gone, 2026-12-11)', () => {
     expect(POP).toMatch(/flowsProg = window\.sftkProgress \? sftkProgress\(document\.getElementById\('loadingState'\), \{ what: 'Reading every flow of this org…', key: 'flows'/);
-    expect(POP).toMatch(/_depScanProg = sftkProgress\(container, \{ what: 'Building the dependency map[^']*', *\n?\s*key: 'depscan', orgUrl, total: st\.total, done: st\.done, unit: 'flow versions', onStop: \(\) => DependencyMap\.cancelScan\(\) \}\)/);
+    expect(POP).not.toContain('_depScanProg');
     expect(POP).toMatch(/showScanProgress\(true, `🔍 Building dependency map · \$\{sftkProgLine\(scanEta\)\}`, stop\)/);
     expect(POP).toMatch(/base: st0\.done/);
     expect(POP).not.toMatch(/depScanLive/);

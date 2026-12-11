@@ -10,8 +10,6 @@ let orgFlowCount = 0;
 // 'skipped' = org too large to scan on open (P1); 'partial' = the user stopped
 // it. Neither may be treated as 'done' — see renderDependenciesTab.
 let metadataScanState = 'none'; // 'none' | 'scanning' | 'skipped' | 'partial' | 'done'
-// the Dependencies tab's progress widget while the map is being built (sftk-progress.js)
-let _depScanProg = null;
 let toolbarEventsReady = false;  // guard against duplicate listeners
 // v1.1.0 — did the Flow list really return LastModifiedDate for every version?
 // Without it nothing can be proven unchanged, so the incremental dependency
@@ -1032,10 +1030,6 @@ async function loadFlows() {
         .then(() => {
           patchFlowTypesFromDefinitions(loadOrgUrl);
           if (loadOrgUrl === orgUrl) renderFlowList();   // the 🔒 managed package flows, in their place in the list
-          // The cached map paints before this list lands, so a managed
-          // subflow target read "Not found" until something else repainted.
-          if (loadOrgUrl === orgUrl && DependencyMap.treeStaleForManaged?.()
-              && _depsFoldOpen()) renderDependenciesTab();
         })
         .catch(() => {});
     }
@@ -1138,7 +1132,6 @@ async function runDependencyScan(loadOrgUrl, loadSid) {
   await DependencyMap.buildDependencyMap(allFlows, loadOrgUrl, loadSid, (done, total) => {
     scanEta.done = done; scanEta.total = total;
     showScanProgress(true, `🔍 Building dependency map · ${sftkProgLine(scanEta)}`, stop);
-    if (_depScanProg && _depScanProg.el.isConnected) _depScanProg.count(done, total);
   });
 
   const st = DependencyMap.getScanStatus();
@@ -1147,7 +1140,6 @@ async function runDependencyScan(loadOrgUrl, loadSid) {
   // Whichever load owns the new org owns the UI too.
   if (st.running || orgUrl !== loadOrgUrl) return;
 
-  if (_depScanProg) { if (st.complete) _depScanProg.done(); else _depScanProg.fail(); _depScanProg = null; }
   showScanProgress(false);
   metadataScanState = st.complete ? 'done' : 'partial';
   // Self-hiding — renders the resume offer, the flow-list coverage warning,
@@ -3988,144 +3980,9 @@ function initFlowAccessTab() {
 // Dependencies Tab
 // ============================================================
 function renderDependenciesTab() {
-  const container = document.getElementById('depTreeContainer');
-  const noBanner  = document.getElementById('depNoDataBanner');
   // 2026-11-22 (owner, on the 🔗 Dependencies fold of the Flows page: "this tab isn't needed."): the section is
-  // gone from the page, so there is nothing to draw. The scan stays — the list's 🔗 markers, kinds and trees read it.
-  if (!container || !noBanner) return;
-
-  // Flows haven't been fetched yet — kick off the load automatically so the
-  // user never has to visit the Flows tab first.
-  if (!_flowsLoaded) {
-    noBanner.style.display = 'none';
-    container.innerHTML = sftkCat('Loading flows & dependency map…');
-    loadFlowsIfNeeded();   // loadFlows() calls renderDependenciesTab() on completion
-    return;
-  }
-
-  // Flows fetch in-flight (loadFlows called but not done yet)
-  if (allFlows.length === 0 && metadataScanState !== 'done') {
-    noBanner.style.display = 'none';
-    container.innerHTML = sftkCat('Loading flows & dependency map…');
-    return;
-  }
-
-  if (metadataScanState === 'scanning') {
-    const st = DependencyMap.getScanStatus();
-    noBanner.style.display = 'none';
-    // The cat, a filling bar, the versions read and the time left (user 2026-11-08: "progress + estimation every
-    // loading that might take time") — with Stop, since #scanProgress lives in the Flows tab.
-    _depScanProg = sftkProgress(container, { what: 'Building the dependency map — reading every flow version. This tab refreshes itself when the map is ready.',
-      key: 'depscan', orgUrl, total: st.total, done: st.done, unit: 'flow versions', onStop: () => DependencyMap.cancelScan() });
-    return;
-  }
-
-  // P1 — never rendered from a map that was never built. An empty tree here
-  // would read as "this org has no subflow dependencies", which is a lie.
-  // v1.1.0: 'skipped' no longer implies "no data" — a warm cache can have
-  // covered most of the org while the remaining delta is still too large to
-  // scan on open. When that is the case fall through to the partial branch
-  // below, which shows what IS known WITH its coverage stated, rather than
-  // hiding real data behind the offer.
-  if (metadataScanState === 'skipped' && DependencyMap.getScanStatus().done === 0) {
-    noBanner.style.display = 'none';
-    container.innerHTML = '';
-    container.appendChild(buildDepScanOffer());
-    return;
-  }
-
-  if (!DependencyMap.isMetadataFetched()) {
-    // Stopped part-way (or never started from this tab's point of view). Show
-    // what IS known, with the coverage stated — the tree's own renderers add
-    // their per-panel caveats on top.
-    const st = DependencyMap.getScanStatus();
-    noBanner.style.display = '';
-    noBanner.textContent = (st.done > 0
-      ? `⚠️ Partial data: ${st.done} of ${st.total} flow versions covered. Anything below is only what those versions reference — use “🔗 ${metadataScanState === 'skipped' ? 'Scan dependencies' : 'Resume dependency scan'}” in the Flows tab for the rest.`
-      : '⚠️ No dependency data has been collected for this org yet — use “🔗 Scan dependencies” in the Flows tab.')
-      + (scanCacheNote(st) ? ` ${scanCacheNote(st)}` : '')
-      + (flowCoverageNote() ? ` ${flowCoverageNote()}` : '');
-    if (st.done === 0) {
-      container.innerHTML = '';
-      container.appendChild(buildDepScanOffer());
-      return;
-    }
-    DependencyMap.renderDependencyTreeTab(allFlows, container, orgUrl, sid);
-    return;
-  }
-
-  // Scan complete — but "complete" only ever means every version the flow-list
-  // query returned, which the server may have capped, AND it may mean "reused
-  // from a cache whose stamps still match" rather than "read just now". Both
-  // qualifications are printed; neither is implied away.
-  const coverage = flowCoverageNote();
-  const freshLine = scanCacheNote(DependencyMap.getScanStatus());
-  const banner = [coverage, freshLine].filter(Boolean).join(' ');
-  noBanner.style.display = banner ? '' : 'none';
-  if (banner) noBanner.textContent = banner;
-  DependencyMap.renderDependencyTreeTab(allFlows, container, orgUrl, sid);
-}
-
-// The Dependencies-tab twin of showScanOfferBar: same numbers, same honesty,
-// with the button where the user is actually looking for the data.
-function buildDepScanOffer() {
-  const plan = DependencyMap.scanPlan(DependencyMap.pendingCount(allFlows));
-  const st   = DependencyMap.getScanStatus();
-  const box = document.createElement('div');
-  box.className = 'info-banner';
-  box.style.lineHeight = '1.6';
-
-  const coverage = flowCoverageNote();
-  if (coverage) {
-    const warn = document.createElement('div');
-    warn.style.cssText = 'color:var(--warning,#DD7A01);margin-bottom:6px';
-    warn.textContent = coverage;
-    box.appendChild(warn);
-  }
-  const cacheNote = scanCacheNote(st);
-  if (cacheNote) {
-    const cn = document.createElement('div');
-    cn.style.cssText = 'color:var(--subtext,#706E6B);margin-bottom:6px';
-    cn.textContent = cacheNote;
-    box.appendChild(cn);
-  }
-
-  const p = document.createElement('div');
-  // reads vs calls are different numbers since v1.1.0 — both are stated, because
-  // "160 API calls" and "1600 flow versions" answer different questions and
-  // quoting only one of them has been wrong in both directions.
-  p.textContent = `${allFlows.length} flow versions loaded. Building the dependency map still needs to read ${plan.reads} of them, which costs ${plan.calls} batched API call(s) at ${plan.chunkSize} reads each (${plan.estLabel}, ${plan.measured ? 'measured on this org' : 'estimated'})`
-    + (plan.auto
-      ? '. It has not run — nothing on this tab has data until it does.'
-      : `, so it is not started automatically above ${plan.autoMax} versions to read. Nothing on this tab has data until you start it.`);
-  box.appendChild(p);
-
-  // E3b — the quota half of the cost line. The estimate above renders without
-  // it; the meter fills in async when the shared helper (sftk-api-budget.js)
-  // resolves. Stale fill-ins are dropped once the box leaves the DOM.
-  const meter = document.createElement('div');
-  meter.style.cssText = 'color:var(--subtext,#706E6B);margin-top:4px;font-size:12px';
-  box.appendChild(meter);
-  (async () => {
-    const b = await (typeof window.sftkApiBudget === 'function'
-      ? window.sftkApiBudget(orgUrl, sid) : null);
-    if (!meter.isConnected) return;
-    if (!b) {
-      if (typeof window.sftkApiBudget === 'function') meter.textContent = 'API budget unavailable for this org.';
-      return;
-    }
-    const over = plan.calls > b.remaining;
-    meter.textContent = `Org API budget: ${b.remaining.toLocaleString('en-US')} of ${b.max.toLocaleString('en-US')} daily calls remaining`
-      + (over ? ` — ⚠ this scan's ${plan.calls.toLocaleString('en-US')} call(s) may exhaust it.` : '.');
-  })();
-
-  const btn = document.createElement('button');
-  btn.className = 'btn btn-primary btn-sm';
-  btn.style.marginTop = '8px';
-  btn.textContent = `🔗 Scan dependencies (${plan.calls} call${plan.calls === 1 ? '' : 's'})`;
-  btn.addEventListener('click', () => runDependencyScan(orgUrl, sid));
-  box.appendChild(btn);
-  return box;
+  // gone from the page, and its tree renderer from dependency-map.js, so there is nothing to draw. The scan stays —
+  // the list's 🔗 markers, kinds and trees read it.
 }
 
 // ============================================================
