@@ -2908,8 +2908,13 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
           if (ambiguousAnchors.size) {
             const ex = [...ambiguousAnchors].slice(0, 3).map(v => `“${String(v).split('\u001f').join(' + ')}”`).join(', ');
             diagnostics.push(`${objType}.${fieldName}: ${ambiguousAnchors.size} ${res.matchObject}.${mLabel} value(s) match MORE THAN ONE target record (${ex}${ambiguousAnchors.size > 3 ? '…' : ''}) — linking to either would be a guess, so those lookups were left null. Deduplicate the target (or match on an External ID) and re-run to wire them.`);
-            lookupDups.push({ org: tgtOrgUrl, field: `${objType}.${fieldName}`, obj: res.matchObject, by: mLabel, total: ambiguousAnchors.size,
-              keys: [...ambiguousIds].slice(0, 20).map(([v, ids]) => ({ name: String(v).split('\u001f').join(' + '), ids: ids.slice(0, 50) })) });
+            // only a key a record of THIS run carries: the target is asked by the first field (and Salesforce compares
+            // text without case), so the answer also holds records the run does not point at — two of those sharing a
+            // key are not why a lookup of this run stayed empty, and are not offered for a merge here (2026-12-12)
+            const wantedKeys = new Set(anchorMap.values());
+            const mine = [...ambiguousIds].filter(([v]) => wantedKeys.has(v));
+            if (mine.length) lookupDups.push({ org: tgtOrgUrl, field: `${objType}.${fieldName}`, obj: res.matchObject, by: mLabel, total: mine.length,
+              keys: mine.slice(0, 20).map(([v, ids]) => ({ name: String(v).split('\u001f').join(' + '), ids: ids.slice(0, 50) })) });
           }
 
           if (bridgeErr) {

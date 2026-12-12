@@ -5327,8 +5327,11 @@ async function reconcileOverwrite(profile, objType, sourceIds, driftBucket, srcS
       for (const k of rp.dupKeys) rp.byKey.delete(k);
       const ex = [...rp.dupKeys].slice(0, 3).map(v => `“${lkWords(v)}”`).join(', ');
       warnings.push(`⚠ ${rp.sf}: ${rp.dupKeys.size} ${rp.parentObj}.${rp.by} value(s) match MORE THAN ONE target record (${ex}${rp.dupKeys.size > 3 ? '…' : ''}) — linking to either would be a guess, so those lookups were left unchanged. Deduplicate the target or match on an External ID.`);
-      lookupDups.push({ org: tgtSess.orgUrl, field: `${objType}.${rp.sf}`, obj: rp.parentObj, by: rp.by, total: rp.dupKeys.size,
-        keys: [...(rp.dupIds || new Map())].slice(0, 20).map(([k, ids]) => ({ name: lkWords(k), ids: ids.slice(0, 50) })) });
+      // only a key a record being updated carries (sftkLookupDupWanted): the read above asks by the first field
+      const wanted = new Set(srcRecs.map(r => String(lkKey(r[rp.relName], rp.matchFields) ?? '')).filter(Boolean));
+      const mine = sftkLookupDupWanted(rp.dupIds, wanted);
+      if (mine.length) lookupDups.push({ org: tgtSess.orgUrl, field: `${objType}.${rp.sf}`, obj: rp.parentObj, by: rp.by, total: mine.length,
+        keys: mine.slice(0, 20).map(([k, ids]) => ({ name: lkWords(k), ids: ids.slice(0, 50) })) });
     }
   }
 
@@ -6697,6 +6700,15 @@ function sftkLookupDupGroups(raw) {
     }
   }
   return [...out.values()].filter(g => g.keys.length).map(g => ({ ...g, total: Math.max(g.total, g.keys.length) }));
+}
+// PURE. 2026-12-12. The keys to hand over for the merge: those a record of the run carries. The target is asked by the
+// FIRST field of a lookup key (and Salesforce compares text without case), so what comes back also holds records the
+// run does not point at — "Acme" of London twice while the run points at "Acme" of Paris. Two of those sharing a key
+// are not why a lookup of this run was left alone, and the card must not say so or offer their merge.
+// idsByKey: Map key → [target ids]; wanted: Set of the keys of the run's records. → [[key, ids]]
+function sftkLookupDupWanted(idsByKey, wanted) {
+  if (!(idsByKey instanceof Map) || !wanted || typeof wanted.has !== 'function') return [];
+  return [...idsByKey].filter(([k]) => wanted.has(k));
 }
 // PURE. Which side of the deployment an org of such a group is: 'tgt', 'src', or '' when it is neither (the page
 // shows another deployment by now). keyOf: _orgKey.

@@ -99,13 +99,13 @@ describe('the engine and the update hand over the records, and never link to one
     expect(BG).toContain('if (tgtAnchorMap.has(v)) { const held = ambiguousIds.get(v) || [tgtAnchorMap.get(v)]; if (!held.includes(r.Id)) held.push(r.Id); ambiguousIds.set(v, held); }');
     expect(BG).toContain('if (tgtAnchorMap.has(v)) { ambiguousAnchors.add(v); continue; }');
     expect(BG).toContain('for (const v of ambiguousAnchors) tgtAnchorMap.delete(v);');
-    expect(BG).toContain('lookupDups.push({ org: tgtOrgUrl, field: `${objType}.${fieldName}`, obj: res.matchObject, by: mLabel, total: ambiguousAnchors.size,');
+    expect(BG).toContain('if (mine.length) lookupDups.push({ org: tgtOrgUrl, field: `${objType}.${fieldName}`, obj: res.matchObject, by: mLabel, total: mine.length,');   // 2026-12-12: only the keys a record of the run carries (lookup-dup-engine-1212)
     expect(BG).toContain('...(lookupDups.length ? { lookupDups: lookupDups.slice(0, 20) } : {})');
   });
   it('the update does the same, in a dry run too', () => {
     expect(RC).toContain('const ids = (rp.dupIds = rp.dupIds || new Map()).get(k) || [rp.byKey.get(k)];');
     expect(RC).toContain('for (const k of rp.dupKeys) rp.byKey.delete(k);');
-    expect(RC).toContain('lookupDups.push({ org: tgtSess.orgUrl, field: `${objType}.${rp.sf}`, obj: rp.parentObj, by: rp.by, total: rp.dupKeys.size,');
+    expect(RC).toContain('if (mine.length) lookupDups.push({ org: tgtSess.orgUrl, field: `${objType}.${rp.sf}`, obj: rp.parentObj, by: rp.by, total: mine.length,');
     expect(RC).toContain('if (opts && opts.probe) return _recProbeUpdates(objType, payloads, rowMeta, tgtSess, dupFields, warnings, lookupDups);');
     expect(RC).toContain('if (lookupDups && lookupDups.length) out.lookupDups = lookupDups;');
     expect(RC).toContain('failedRecords, srcByTgt, ...(lookupDups.length ? { lookupDups } : {}) };');
