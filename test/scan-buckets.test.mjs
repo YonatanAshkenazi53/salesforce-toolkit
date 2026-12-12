@@ -264,12 +264,15 @@ describe('measured-total reconciliation (what COUNT() would have bought)', () =>
 
   it('studio-scan.js does NOT add a query to learn a total it already measured', () => {
     const src = codeOnly(srcOf('studio-scan.js'));
-    // Exactly ONE COUNT() is allowed: the blank-parent-link probe, which
-    // counts rows the scoped queries structurally CANNOT return (they are
-    // filtered out by `parentField IN (...)`), so no array ever measured
-    // them. Anything the scan already fetched must never be re-counted.
+    // Exactly TWO COUNT()s are allowed, both of rows the scan's own reads
+    // structurally CANNOT return, so no array ever measured them: the
+    // blank-parent-link probe (filtered out by `parentField IN (...)`) and,
+    // since 2026-12-11, the stamped records of a root scan with a record
+    // filter (the target read is filtered too). Anything the scan already
+    // fetched must never be re-counted.
     const counts = src.match(/SELECT\s+COUNT\(/ig) || [];
-    expect(counts).toHaveLength(1);
+    expect(counts).toHaveLength(2);
+    expect(src).toContain('query: `SELECT COUNT() FROM ${objType} WHERE ${_stampF} != null`');
     const at = src.search(/SELECT\s+COUNT\(/i);
     expect(src.slice(Math.max(0, at - 400), at)).toContain('= null');
     // The measurement happens against the FULL arrays, before the slice.

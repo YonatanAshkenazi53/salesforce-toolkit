@@ -1373,6 +1373,40 @@ async function runDiffScan(profile, node = null, scope = null) {
           else memWarnings.push(`${objType}: the records this deployment remembers outside the tracked parents could not be read (${String(q?.error || 'no response').slice(0, 160)}) — a record written earlier and moved since may be listed under Insert. Press 🔄 Rescan; if it stays, pair it by hand in Match Review.`);
         }
         if (stray.more) memWarnings.push(`${objType}: ${stray.more} more remembered record(s) sit outside the tracked parents than one scan reads (2,000) — they may be listed under Insert though the target holds them. Deploy the parents first and rescan, or narrow the record filter.`);
+      } else if (where && typeof sftkIdentityStrays === 'function' && typeof sftkIdentityStampAsk === 'function') {
+        // 2026-12-11 — a ROOT scan with a record filter. The target read is filtered too, so a record this
+        // deployment wrote and the filter no longer finds there (it names a blended field: LastName = 'Levi' in the
+        // source, a blended name in the target) was listed under Insert again. Identity is exact, so the open
+        // source records are asked for outside the filter: the remembered pair by Id, the stamp by its value.
+        // A record found this way is compared like any pair (Synced / Changed); one that is gone stays Insert.
+        const have = new Set((tgtRes.records || []).map(r => r.Id));
+        const add = tr => { if (tr && tr.Id && !have.has(tr.Id)) { have.add(tr.Id); identityExtra.push(tr); if (tr.IsPersonAccount === true) _paTgt.add(tr.Id); } };
+        const pre0 = sftkIdentityPrepass(srcRes.records || [], tgtRes.records || [], mem, _stampF, SFTK_MEM_NEW);
+        const open = (srcRes.records || []).filter(r => r && !pre0.srcIds.has(r.Id));
+        const ask = async (clause, what) => {
+          const q = await sendBg({ type: 'SF_QUERY', orgUrl: tgtSess.orgUrl, sid: tgtSess.sid, tooling: false, _suppressError: true,
+            query: `SELECT ${fieldList(comparePlan, 'tgt')} FROM ${objType} WHERE ${clause}` });
+          if (q && !q.error) { for (const tr of (q.records || [])) add(tr); return true; }
+          memWarnings.push(`${objType}: the records ${what} outside the record filter could not be read (${String(q?.error || 'no response').slice(0, 160)}) — a record written earlier may be listed under Insert though the target holds it. Press 🔄 Rescan before deploying; if it stays, pair it by hand in Match Review.`);
+          return false;
+        };
+        const inList = ids => ids.map(x => `'${x}'`).join(',');
+        const stray = sftkIdentityStrays(open, have, mem, SFTK_MEM_NEW, 2000);
+        for (let i = 0; i < stray.ids.length; i += 200) if (!await ask(`Id IN (${inList(stray.ids.slice(i, i + 200))})`, 'this deployment remembers')) break;
+        if (stray.more) memWarnings.push(`${objType}: ${stray.more} more remembered record(s) sit outside the record filter in the target than one scan reads (2,000) — they may be listed under Insert though the target holds them. Narrow the record filter, or filter by a field the target holds unchanged.`);
+        if (_stampF && open.length) {
+          // one COUNT says whether the target holds stamped records the filtered read did not return; only then ask
+          // (a COUNT that does not answer says nothing, so the records are asked for)
+          const stamped = recs => recs.filter(r => r && typeof r[_stampF] === 'string' && r[_stampF].length >= 15);
+          const c = await sendBg({ type: 'SF_QUERY', orgUrl: tgtSess.orgUrl, sid: tgtSess.sid, tooling: false, _suppressError: true, query: `SELECT COUNT() FROM ${objType} WHERE ${_stampF} != null` });
+          const hidden = c && !c.error && Number.isFinite(c.totalSize) ? c.totalSize - stamped(tgtRes.records || []).length - stamped(identityExtra).length : Infinity;
+          if (hidden > 0) {
+            const want = sftkIdentityStampAsk(open, new Set(stamped(identityExtra).map(r => r[_stampF].slice(0, 15))), 2000);
+            const n0 = identityExtra.length;
+            for (let i = 0; i < want.ids.length; i += 200) if (!await ask(`${_stampF} IN (${inList(want.ids.slice(i, i + 200))})`, 'that carry the 🪪 identity field')) break;
+            if (want.more && identityExtra.length - n0 < hidden) memWarnings.push(`${objType}: the target holds 🪪 stamped record(s) outside the record filter, and this scan has ${want.more} more source record(s) to ask about than one scan asks for (2,000) — they may be listed under Insert though the target holds them. Narrow the record filter, or filter by a field the target holds unchanged.`);
+          }
+        }
       }
       const pre = sftkIdentityPrepass(srcRes.records || [], identityExtra.length ? (tgtRes.records || []).concat(identityExtra) : (tgtRes.records || []), mem, _stampF, SFTK_MEM_NEW);
       for (const id of pre.srcIds) memPairedSrc.add(id);
