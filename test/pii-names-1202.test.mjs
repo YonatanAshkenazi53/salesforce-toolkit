@@ -168,7 +168,7 @@ describe('the table of names is kept between runs', () => {
   it('the run reads the table before the first record, hands it to every object, and keeps it after — a dry run reads it and never writes it', () => {
     const src = read('background.js');
     expect(src).toContain("piiNamesKey = 'sftk_pii_names_' + (await sftkPiiHashHex('names-table', piiSalt)).slice(0, 12) + '_' + sftkOrgKey(tgtOrgUrl);");
-    expect(src).toContain('sftkPiiMaskRows(recs, objType, piiRules, piiSalt, piiCache, piiReg)');
+    expect(src).toContain('sftkPiiMaskRows(recs, objType, piiRules, piiSalt, piiCache, piiReg, piiPlain)');   // + the records marked as not blended (2026-12-11)
     expect(src).toContain('if (!PROBE && piiNamesKey && (held || vHeld)) {');
     expect(src).toContain('await chrome.storage.local.set({ [piiNamesKey]: sftkPiiRegPack(piiReg) });');
   });

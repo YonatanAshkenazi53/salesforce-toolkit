@@ -135,6 +135,17 @@ function sftkVeDiffers(srcVal, tgtVal) {
   const t = v => (v === null || v === undefined) ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v);
   return t(srcVal) !== t(tgtVal);
 }
+// PURE. The sentence under the table about typed values in fields data blending covers. plain: the Set of source ids
+// marked as not blended. Every record marked: the typed value is written. Some: both are said, with the count.
+function sftkVePiiNote(piiPolicy, ids, plain) {
+  if (!(piiPolicy && Object.values(piiPolicy).some(Boolean))) return '';
+  const list = ids || [], n = plain ? list.filter(id => plain.has(String(id))).length : 0;
+  if (n && n === list.length) return n === 1
+    ? ' This record is marked as not blended: a value typed in a field data blending covers is written as typed.'
+    : ' These records are marked as not blended: a value typed in a field data blending covers is written as typed.';
+  return ' A field the PII policy covers keeps its masked value — the policy wins.'
+    + (n ? ` Except for the ${n.toLocaleString('en-US')} of these ${list.length.toLocaleString('en-US')} records marked as not blended: there the typed value is written.` : '');
+}
 async function sftkOpenValueEditor(p, obj, node, srcIds, tgtId, label, mode, onSaved, opts) {
   const ids = [...new Set((Array.isArray(srcIds) ? srcIds : [srcIds]).filter(Boolean))];
   if (!ids.length || !node) return;
@@ -365,7 +376,9 @@ async function sftkOpenValueEditor(p, obj, node, srcIds, tgtId, label, mode, onS
         <div class="ds-ve-lkp-cur">${cur === '__mixed__' ? '<span class="ds-dep-muted">different picks per record</span>' : cur ? `<span class="ds-ve-lkp-pick">✓ owner: <b>${esc(curName)}</b> <span class="ds-dep-muted">${esc(cur)}</span></span> <button class="ds-btn ds-btn-xs" data-ve-own-clear="1" title="Forget this pick — the owner is matched by name again">✕ back to matching</button>` : ownWillHtml(fin, dfl)}</div>
       </div></td></tr>`;
   };
-  const piiNote = p.piiPolicy && Object.values(p.piiPolicy).some(Boolean) ? ' A field the PII policy covers keeps its masked value — the policy wins.' : '';
+  // a record marked as not blended takes the typed value in a covered field too (the engine and the update write it)
+  const veNote = (typeof sftkVePiiNote === 'function') ? sftkVePiiNote : (() => '');
+  const piiNote = veNote(p.piiPolicy, ids, (typeof sftkRecPiiPlain === 'function' && typeof _orgKey === 'function') ? sftkRecPiiPlain(p.piiPlain, _orgKey(p.targetOrg || '')) : null);
   host.innerHTML = `
     <div class="ds-ve-tools"><input type="search" id="dsVeFilter" class="ds-input ds-input-sm" placeholder="🔍 find a field…" aria-label="Find a field"><span class="ds-dep-muted">${fields.length.toLocaleString('en-US')} writable field${fields.length === 1 ? '' : 's'}${many ? ` · a value typed here is written for all ${ids.length.toLocaleString('en-US')} records` : ''}</span>${showDiff ? `<span class="ds-ve-diff-sum${nDiff ? '' : ' ds-ve-diff-none'}">${nDiff ? `${nDiff} differ${nDiff === 1 ? 's' : ''} between the orgs` : 'no field differs between the orgs'}</span>${nDiff ? '<label class="ds-ve-diff-only"><input type="checkbox" id="dsVeDiffOnly"> only these</label>' : ''}` : ''}${opts && typeof opts.compare === 'function' ? '<button class="ds-btn ds-btn-xs" id="dsVeCompare" title="The two records side by side, with a tick on each differing field to write only that field">Side-by-side compare</button>' : ''}<span class="ds-dep-sp"></span>${!many && !p.ephemeral && typeof window._depPiiSuggest === 'function' ? '<button class="ds-btn ds-btn-xs" id="dsVePiiSug" title="Suggest a PII treatment per field from the values of this record — you tick what applies; the rules apply to every record of the deployment">🎭 Suggest PII for this record</button>' : ''}<label class="ds-ve-onlyedited"><input type="checkbox" id="dsVeOnly" ${nEdited ? '' : 'disabled'}> only my changed values (${nEdited})</label></div>
     <div class="ds-merge-wrap ds-ve-wrap"><table class="ds-merge-table ds-ve-table"><thead><tr><th>Field</th>${many ? '' : `<th>${esc(srcL)} <span class="ds-dep-muted">source</span></th>`}${many || !tgtId ? '' : `<th>${esc(tgtL)} <span class="ds-dep-muted">target now</span></th>`}<th>written as <span class="ds-dep-muted">${many ? '(empty box = each record keeps its own value)' : '(the source\'s value unless you change it)'}</span></th></tr></thead>
@@ -382,12 +395,15 @@ async function sftkOpenValueEditor(p, obj, node, srcIds, tgtId, label, mode, onS
   // belongs to the saved deployment, so the suggestions get that one — never the view, which would be stored in its place
   eid('dsVePiiSug')?.addEventListener('click', () => { closeModal(); window._depPiiSuggest(sftkVeSavedProfile(p, typeof _profiles !== 'undefined' ? _profiles : null), { [obj]: [ids[0]] }, `this record — ${label || ids[0]}`); });
   if (!many && srcRec && p.piiPolicy && typeof bldPiiRuleFor === 'function' && typeof bldPiiPreviewPairs === 'function') {
+    // a record marked as not blended on its row is written with its real values: the row says so in place of a blended value
+    const plainRec = typeof sftkRecPiiPlain === 'function' && typeof _orgKey === 'function' && sftkRecPiiPlain(p.piiPlain, _orgKey(p.targetOrg || '')).has(String(ids[0]));
     (async () => {
       for (const f of fields) {
         const rule = bldPiiRuleFor(p.piiPolicy, obj, f.name);
         if (!rule) continue;
         const cell = host.querySelector(`tr[data-ve-row="${CSS.escape(f.name)}"] .ds-ve-cell`);
         if (!cell) continue;
+        if (plainRec) { cell.insertAdjacentHTML('beforeend', `<div class="ds-ve-pii" title="Data blending covers this field, but this record is marked as not blended: ${esc(tgtL)} receives the real value. To blend it, close this window and press 🎭 on the record's row.">🎭 not blended: written with the real value</div>`); continue; }
         const v = srcRec[f.name];
         let to = '∅ (empty)';
         if (v != null && v !== '') {

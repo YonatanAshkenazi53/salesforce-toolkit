@@ -145,6 +145,8 @@ async function commitEditingProfile() {
     toSave.ringScans = { ...(toSave.ringScans || {}), ...(prev.ringScans || {}) };
     if (!Object.keys(toSave.ringScans).length) delete toSave.ringScans;
     if (prev.matchMemory) toSave.matchMemory = prev.matchMemory;
+    // the records marked as not blended on the Deploy page: the saved deployment holds the fresher list (or none)
+    if (prev.piiPlain) toSave.piiPlain = prev.piiPlain; else delete toSave.piiPlain;
     if (new Date(prev.lastScan?.runAt || 0) > new Date(toSave.lastScan?.runAt || 0)) {
       toSave.lastScan = prev.lastScan;
     }
@@ -1491,8 +1493,11 @@ async function runDiffScan(profile, node = null, scope = null) {
   let _blend = null;
   const _piiCmp = _piiCov.length && profile?.piiSalt ? comparePlan.filter(cp => _piiCov.includes(String(cp.srcField).toLowerCase())).map(cp => cp.srcField) : [];
   if (_piiCmp.length) {
-    const matched = memRows.map(m => m.sr);
-    for (const [k, sr] of srcByKey) if (tgtByKey.has(k)) matched.push(sr);
+    // a record marked as not blended (owner 2026-12-01) is written with its real values, so it is compared with them:
+    // it is left out of what the background blends
+    const _plain = (typeof sftkRecPiiPlain === 'function' && typeof _orgKey === 'function') ? sftkRecPiiPlain(profile.piiPlain, _orgKey(profile.targetOrg || '')) : new Set();
+    const matched = memRows.map(m => m.sr).filter(sr => !_plain.has(String(sr.Id)));
+    for (const [k, sr] of srcByKey) if (tgtByKey.has(k) && !_plain.has(String(sr.Id))) matched.push(sr);
     const slim = sr => { const o = { Id: sr.Id }; for (const f of ['FirstName', 'LastName', 'Name', 'AccountId', 'Company', ..._piiCmp]) if (f in sr) o[f] = sr[f]; return o; };
     _blend = new Map();
     for (let i = 0; i < matched.length; i += 2000) {
@@ -2840,7 +2845,8 @@ async function sftkPushFieldsToTarget(profile, objType, srcId, tgtId, picks) {
     const info = p.lkp ? lkpMap[p.srcField] : null;
     if (!info || info.skip) {
       let v = srcRec[p.srcField] === undefined ? null : srcRec[p.srcField];
-      const rule = piiRules[String(p.srcField).toLowerCase()];
+      // a record marked as not blended is written with the source's real value, as a run writes it
+      const rule = (typeof sftkRecPiiPlain === 'function' && sftkRecPiiPlain(profile.piiPlain, _orgKey(profile.targetOrg || '')).has(String(srcId))) ? null : piiRules[String(p.srcField).toLowerCase()];
       if (rule) {
         const m = await sftkPiiMaskValue(v, byName[p.srcField] || {}, profile.piiSalt, rule);
         if (m.action !== 'kept') {

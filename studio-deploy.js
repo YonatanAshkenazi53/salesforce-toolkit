@@ -184,6 +184,47 @@ function sftkDeployPiiScope(recSel, recChildSel, rootObj, objByPath) {
   for (const [o, set] of Object.entries(sets)) if (set.size) { byObj[o] = [...set]; total += set.size; }
   return { byObj, total, objects: Object.keys(byObj).length };
 }
+// ── 🎭 BLEND ONLY THE MARKED RECORDS (owner 2026-12-01, on the Insert and Changed lists: an option to blend only marked
+// records, along with blending all). Each row of an object data blending covers carries a 🎭 mark of its own, apart
+// from the tick that puts the record in the run: on = blended (every record starts so), off = written with its real
+// values. The marks are kept on the deployment per target (profile.piiPlain, see sftkRecPiiPlain) and the run, the dry
+// run, an update and the scan's compare all read them.
+// PURE. "Blend only the ticked" for one list: ids = every record of the list, ticked = the Set of ticked ids.
+// → { blend: the ticked ids, plain: the others } (nothing ticked → both empty: the press changes nothing).
+function sftkDepBlendOnlyTicked(ids, ticked) {
+  const all = [...new Set((ids || []).filter(Boolean).map(String))];
+  const blend = all.filter(id => ticked && typeof ticked.has === 'function' && ticked.has(id));
+  const on = new Set(blend);
+  return blend.length ? { blend, plain: all.filter(id => !on.has(id)) } : { blend: [], plain: [] };
+}
+function _depPlainSet(p) {
+  return typeof sftkRecPiiPlain === 'function' ? sftkRecPiiPlain(p && p.piiPlain, _orgKey((p && p.targetOrg) || '')) : new Set();
+}
+// The mark of these records changes (blend = true: blended again; false: written with their real values). It lands on
+// the deployment on the page and on the saved one, and is saved. A dry run made before it no longer speaks for the run.
+let _depBlendTold = false;
+async function _depPlainMark(p, ids, blend) {
+  const key = _orgKey((p && p.targetOrg) || '');
+  if (!p || !key) return false;
+  if (!(ids || []).length) return true;
+  // a run in progress reads the marks leg by leg: they do not change under it (its confirmation named the count)
+  if (window._sftkRunActive) { showToast('A run is in progress on this page, so the 🎭 marks were not changed. Wait for it to finish, then press 🎭 again.', 'warning', 7000); return false; }
+  const real = _profiles.find(x => x.id === p.id);
+  const list = sftkRecPiiPlainMark((p.piiPlain || {})[key], ids, blend);
+  for (const t of new Set([p, real].filter(Boolean))) {
+    if (list.length) { if (!t.piiPlain || typeof t.piiPlain !== 'object') t.piiPlain = {}; t.piiPlain[key] = list; }
+    else if (t.piiPlain) { delete t.piiPlain[key]; if (!Object.keys(t.piiPlain).length) delete t.piiPlain; }
+  }
+  window._sftkProbeLast = null;
+  if (real && !real.ephemeral) {
+    try { await storageSaveProfiles(); }
+    catch (e) { showToast(`The 🎭 marks could not be saved (${e?.message || e}) — they hold until this page is closed. Free browser storage and press 🎭 again to keep them.`, 'error', 9000); }
+  } else if (!_depBlendTold) {
+    _depBlendTold = true;
+    showToast('This deployment is not saved, so the 🎭 marks hold until this page is closed. Save the deployment to keep them for later runs and scans.', 'info', 8000);
+  }
+  return true;
+}
 // PURE. How many fields of these objects the policy already disguises.
 // ── Why a pair is on Changed, in words (owner 2026-12-04, on 117 rows that read "from earlier runs · Phone, Fax":
 // "we need to explain these records better"). ──
@@ -2621,7 +2662,16 @@ function _depPaintList(p, scan, cur, s, tabDef, opts) {
 
   // why a pair is on Changed: which fields differ, and whether data blending explains it
   const _piiPol = (p._full || p).piiPolicy || p.piiPolicy || {};
-  const chgWhy = r => sftkDepChangedWhy(r.fields, x => typeof sftkPiiRuleFor === 'function' && !!sftkPiiRuleFor(_piiPol, cur.obj, x));
+  // 🎭 the per-record mark (owner 2026-12-01): on the lists a run writes from and on Synced (where a mark given before
+  // the record was deployed is taken back), and only where a rule covers the object
+  const _blendObj = ['ins', 'chg', 'same'].includes(tabDef.k) && !!((p._full || p).piiSalt || p.piiSalt) && typeof sftkScanPiiCovered === 'function' && sftkScanPiiCovered(_piiPol, cur.obj).length > 0;
+  const _plain = _blendObj ? _depPlainSet(p) : new Set();
+  const blendBtn = id => (!_blendObj || !id) ? '' : (_plain.has(id)
+    ? `<button class="ds-rec-extra-btn ds-rec-extra-on-push" data-dep-blend="${esc(id)}" aria-pressed="false" aria-label="data blending is off for this record" title="Not blended: this record is written with its real values, in this run and in later ones. Press to blend it like the other records.">🎭 off</button>`
+    : `<button class="ds-rec-extra-btn" data-dep-blend="${esc(id)}" aria-pressed="true" aria-label="data blending is on for this record" title="Blended: the fields data blending covers are written with blended values. Press to write this record with its real values instead; the other records stay blended.">🎭</button>`);
+  const plainTag = id => _plain.has(id) ? '<span class="ds-rec-pnote ds-rec-pnote-missing" title="Marked as not blended: the fields data blending covers are written with the source\'s real values for this record. Press 🎭 on this row to blend it again.">not blended · real values</span>' : '';
+  // a record marked as not blended differs for real in a covered field: the target holds a blended value, an update writes the real one
+  const chgWhy = r => sftkDepChangedWhy(r.fields, x => !_plain.has(r.sourceId) && typeof sftkPiiRuleFor === 'function' && !!sftkPiiRuleFor(_piiPol, cur.obj, x));
   const rowHtml = r => {
     const k = esc(key(r));
     const near = r.nearMiss ? `<span class="ds-rec-pnote ds-rec-pnote-missing" title="A record on the other side has the same key except for ${esc(r.nearMiss.reason || 'spacing/case')} — acting on it as-is would duplicate or delete the wrong thing.">≈ near match</span>` : '';
@@ -2638,7 +2688,9 @@ function _depPaintList(p, scan, cur, s, tabDef, opts) {
         : st === 'deepblock' ? `<span class="ds-rec-pnote ds-rec-pnote-unknown" title="Its parent is missing in the target too, and inserting both in one run is not supported at this depth — insert the parent level first, then rescan.">parent missing — insert the parent level first</span>`
         : st === 'untracked' ? `<span class="ds-rec-pnote ds-rec-pnote-unknown" title="Its parent is outside the scan above (scope or a duplicate key) — it cannot be attached safely.">parent untracked</span>`
         : `<span class="ds-rec-pnote ds-rec-pnote-none">no parent</span>`;
+      extra = plainTag(r.sourceId) + extra;
       tail = `${valBtn(r.sourceId, null)}`;
+      tail = blendBtn(r.sourceId) + tail;
     } else if (tabDef.k === 'chg') {
       const push = isRoot ? _recSel.overwrite.has(r.sourceId) : sel.overwrite.has(r.sourceId);
       const pull = isRoot && _recSel.updSrc.has(r.sourceId);
@@ -2648,7 +2700,7 @@ function _depPaintList(p, scan, cur, s, tabDef, opts) {
       { const w = chgWhy(r); extra = `<span class="ds-rec-drift-why ds-rec-drift-${w.kind}" title="${esc(w.title)}">${esc(w.text)}</span>`; }
       // one link for the record (user 2026-10-27: "why do i have values and record. they are the same functionality"):
       // it compares, updates now, and opens the values editor — the typed count rides on it
-      tail = `<button class="ds-dep-link${editN(r.sourceId) ? ' ds-lkp-on' : ''}" data-dep-fields="${esc(r.sourceId)}|${esc(r.targetId)}" title="The whole record, both orgs side by side — tick fields to update on the target now, or ✏ type the values and pick the lookups it is written with on ▶ Deploy">▸ record<span class="ds-lkp-count">${editN(r.sourceId) ? ` ✏ ${editN(r.sourceId)}` : ''}</span></button>`;
+      tail = `${blendBtn(r.sourceId)}<button class="ds-dep-link${editN(r.sourceId) ? ' ds-lkp-on' : ''}" data-dep-fields="${esc(r.sourceId)}|${esc(r.targetId)}" title="The whole record, both orgs side by side — tick fields to update on the target now, or ✏ type the values and pick the lookups it is written with on ▶ Deploy">▸ record<span class="ds-lkp-count">${editN(r.sourceId) ? ` ✏ ${editN(r.sourceId)}` : ''}</span></button>`;
     } else if (tabDef.k === 'ext') {
       const del = isRoot ? _recSel.del.has(r.targetId) : sel.del.has(r.targetId);
       const pull = isRoot && _recSel.pull.has(r.targetId);
@@ -2671,7 +2723,8 @@ function _depPaintList(p, scan, cur, s, tabDef, opts) {
       extra = r.personAccount ? '<span class="ds-rec-pnote" title="The Contact behind a Person Account — Salesforce creates and owns it.">👤 person account</span>' : '';
       // Synced = the COMPARED fields are equal. ▸ compare reads both records
       // live and shows every compared field side by side (user 2026-09-21).
-      tail = `<button class="ds-dep-link" data-dep-fields="${esc(r.sourceId)}|${esc(r.targetId)}" title="Reads this record live from both orgs and shows every compared field side by side — what is equal, and anything that changed since the scan">▸ compare</button>`;
+      extra = plainTag(r.sourceId) + extra;
+      tail = `${blendBtn(r.sourceId)}<button class="ds-dep-link" data-dep-fields="${esc(r.sourceId)}|${esc(r.targetId)}" title="Reads this record live from both orgs and shows every compared field side by side — what is equal, and anything that changed since the scan">▸ compare</button>`;
     }
     return `<div class="ds-dep-row${tabDef.k === 'amb' ? ' ds-dep-row-amb' : ''}">${ctl || '<span></span>'}<span class="ds-dep-key" title="${k}">${k}</span><span class="ds-dep-mid">${near}${howTag}${extra}</span><span class="ds-dep-tail">${tail} <span class="ds-dep-open">${links}</span></span></div>`;
   };
@@ -2684,11 +2737,13 @@ function _depPaintList(p, scan, cur, s, tabDef, opts) {
     : tabDef.k === 'ext' ? `<button class="ds-btn ds-btn-xs" data-dep-bulk="all" title="Select every ${nAll} record(s) in this list for deletion">🗑 all ${nAll}${!isRoot ? ' (no orphans)' : ''}</button><button class="ds-btn ds-btn-xs" data-dep-bulk="none">✗ None</button>`
     : tabDef.k === 'link' ? `<button class="ds-btn ds-btn-xs" data-dep-bulk="all" ${relinkBlocked ? 'disabled' : ''}>⇄ all ${nAll}</button><button class="ds-btn ds-btn-xs" data-dep-bulk="none">✗ None</button>`
     : ambRoot && sftkAmbMergeAllPlan(rows, key).length ? (n => `<button class="ds-btn ds-btn-xs" data-dep-amb-mergeall="1" title="Every name whose org holds more than one copy, one merge at a time: each opens its own picker and confirmation; Cancel stops the walk; both orgs are read again once at the end.">🔀 Merge all — ${n} merge${n === 1 ? '' : 's'}, one by one</button>`)(sftkAmbMergeAllPlan(rows, key).length) : '';
+  const nPlain = _blendObj ? rows.filter(r => r.sourceId && _plain.has(r.sourceId)).length : 0;
+  const blendBulk = _blendObj && rows.length && (tabDef.k !== 'same' || nPlain) ? `<button class="ds-btn ds-btn-xs" data-dep-blend-bulk="all" title="Data blending for every record of this list: each is written with blended values in the fields data blending covers. This is how a list starts.">🎭 Blend all${nPlain ? ` (${nPlain.toLocaleString('en-US')} not blended now)` : ''}</button>${tabDef.k === 'same' ? '' : `<button class="ds-btn ds-btn-xs" data-dep-blend-bulk="ticked" title="Data blending for the ticked records of this list only: every other record of this list is marked as not blended and is written with its real values when you deploy it. Example: tick 3 of 50, press this, then tick all 50 and deploy: 3 go out blended, 47 with their real values. The 🎭 on a row changes one record.">🎭 Blend only the ticked</button>`}` : '';
   host.innerHTML = `
     <div class="ds-dep-tools">
       <input type="search" id="dsDepFilter" class="ds-dep-filter" placeholder="🔍 filter by name${isRoot ? '' : ' or parent'}…" value="${esc(_depFilter)}" aria-label="Filter records">
       <span>${tabDef.k === 'amb' && !all.length && !oneSidedAll.length && pairedDupsAll.length ? `No ${esc(cur.obj)} waits for a decision · ${pairedDupsAll.length.toLocaleString('en-US')} name${pairedDupsAll.length === 1 ? '' : 's'} held more than once, below` : tabDef.k === 'amb' && !all.length && oneSidedAll.length ? `No ${esc(cur.obj)} waits for a decision · ${oneSidedAll.length.toLocaleString('en-US')} name${oneSidedAll.length === 1 ? '' : 's'} with copies to merge, below` : `${esc(sftkDeployCountLabel(info.shown, info.total, info.capped, info.totalIsFloor))} ${esc(cur.obj)} ${esc(tabDef.noun)}`}${info.capped ? ` — the first ${Number(info.shown || 0).toLocaleString('en-US')} are listed here` : ''}</span>
-      <span class="ds-dep-sp"></span>${bulk}${ambRoot && rows.length ? `<button class="ds-btn ds-btn-xs ds-btn-primary" id="dsDepAmbApply" disabled>📌 Apply</button>` : ''}
+      <span class="ds-dep-sp"></span>${bulk}${blendBulk}${ambRoot && rows.length ? `<button class="ds-btn ds-btn-xs ds-btn-primary" id="dsDepAmbApply" disabled>📌 Apply</button>` : ''}
     </div>
     ${paired && (howN.mem || howN.stamp) ? `<div class="ds-dep-howbar" role="group" aria-label="How the pairs were found">
       <span class="ds-dep-howlbl">Paired by</span>
@@ -2876,6 +2931,29 @@ function _depPaintList(p, scan, cur, s, tabDef, opts) {
       else if (tabDef.k === 'link') { on ? sel.relink.add(r.targetId) : sel.relink.delete(r.targetId); }
     }
     touched();
+    repaint();
+  }));
+  // 🎭 the mark of one record, and of the whole list (every row that matches the filter, shown or not)
+  const blendStale = () => tabDef.k !== 'ins' ? ' The Changed and Synced lists still show the last comparison: 🔄 Refresh state compares these records again.' : '';
+  host.querySelectorAll('[data-dep-blend]').forEach(b => b.addEventListener('click', async () => {
+    const id = b.dataset.depBlend, wasPlain = _depPlainSet(p).has(id);
+    if (!await _depPlainMark(p, [id], wasPlain)) return;
+    if (tabDef.k !== 'ins') showToast(`🎭 ${wasPlain ? 'Blended again: an update writes its blended values' : 'Marked as not blended: an update writes its real values'}.${blendStale()}`, 'info', 6000);
+    repaint();
+  }));
+  host.querySelectorAll('[data-dep-blend-bulk]').forEach(b => b.addEventListener('click', async () => {
+    const ids = rows.map(r => r.sourceId).filter(Boolean);
+    if (b.dataset.depBlendBulk === 'all') {
+      if (!await _depPlainMark(p, ids, true)) return;
+      showToast(`🎭 All ${ids.length.toLocaleString('en-US')} ${cur.obj} of this list are blended.${blendStale()}`, 'success', 6000);
+    } else {
+      const pick = sftkDepBlendOnlyTicked(ids, tabDef.k === 'chg' ? (isRoot ? _recSel.overwrite : sel.overwrite) : (isRoot ? _recSel.push : sel.push));
+      if (!pick.blend.length) { showToast(`Tick the ${cur.obj} records to blend first — "Blend only the ticked" blends them and marks every other record of this list as not blended. Nothing changed.`, 'info', 7000); return; }
+      if (!await _depPlainMark(p, pick.blend, true) || !await _depPlainMark(p, pick.plain, false)) return;
+      showToast(pick.plain.length
+        ? `🎭 ${pick.blend.length.toLocaleString('en-US')} ticked ${cur.obj} blended, ${pick.plain.length.toLocaleString('en-US')} marked as not blended: they are written with their real values when you deploy them. 🎭 Blend all puts them back.${blendStale()}`
+        : `🎭 Every ${cur.obj} of this list is ticked, so all ${pick.blend.length.toLocaleString('en-US')} are blended and none is marked as not blended. To write some with their real values, untick them and press this again, or press 🎭 on their rows.${blendStale()}`, 'success', 9000);
+    }
     repaint();
   }));
   host.querySelectorAll('[data-dep-fields]').forEach(b => b.addEventListener('click', () => {
@@ -3568,6 +3646,10 @@ function _depSummary(p, objTypeOrNull, objByPathOrNull) {
     const covered = sc.total ? sftkDeployPiiCovered(p.piiPolicy, Object.keys(sc.byObj)) : 0;
     piiBtn.disabled = !sc.total || !!window._sftkRunActive || !!p.ephemeral;
     piiBtn.textContent = sc.total ? `🎭 Disguise the ${sc.total.toLocaleString('en-US')} selected` : '🎭 Disguise';
+    // 🎭 how many of the selected records are marked as not blended (the confirmation counts them again, with the parents a run adds)
+    const plainSel = (sc.total && covered && p.piiSalt && typeof sftkRecPiiPlainCount === 'function' && typeof sftkScanPiiCovered === 'function')
+      ? sftkRecPiiPlainCount(_depPlainSet(p), Object.entries(sc.byObj).map(([o, ids]) => ({ obj: o, covered: sftkScanPiiCovered(p.piiPolicy, o).length > 0, ids }))) : { total: 0 };
+    if (el && plainSel.total) el.insertAdjacentHTML('beforeend', ` <span class="ds-rec-pnote ds-rec-pnote-missing ds-dep-plain-chip" title="${plainSel.total.toLocaleString('en-US')} of the selected records ${plainSel.total === 1 ? 'is' : 'are'} marked as not blended and ${plainSel.total === 1 ? 'is' : 'are'} written to ${esc(orgLabel(p.targetOrg))} with real values (${esc(plainSel.byObj.map(x => x.n.toLocaleString('en-US') + ' ' + x.obj).join(', '))}). To blend them, press 🎭 on their rows, or 🎭 Blend all, in the list they are in.">🎭 ${plainSel.total.toLocaleString('en-US')} not blended · real values</span>`);
     if (el && sc.total && covered) el.insertAdjacentHTML('beforeend', ` <span class="ds-rec-tag ds-dep-pii-chip" title="Fields of the selected objects that are never written as they are — the target gets a blended look-alike value. 🎭 Disguise shows and changes them.">🎭 ${covered} field${covered === 1 ? '' : 's'} disguised</span>`);
   }
 }

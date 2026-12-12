@@ -1863,6 +1863,7 @@ function bldProfileRuntimeFields() {
   return [
     'lastScan',      // diff-scan buckets vs ONE target at ONE time on the exporter's machine — stale + record ids
     'matchMemory',   // learned {srcId→tgtId} pairs per target org — machine-learned state, not config
+    'piiPlain',      // record ids marked as not blended, per target org — this machine's marks on its own orgs' records
     'ringScans',     // per-target ring scan summaries — the exporter's scan status, not the importer's
     'schedule',      // legacy schedule — its alarms live in the exporter's browser only; the chip would lie here
     'ephemeral',     // internal flag for unsaved org-compare/ring clones — never meaningful in a file

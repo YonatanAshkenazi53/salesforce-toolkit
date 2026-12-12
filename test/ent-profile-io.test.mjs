@@ -117,10 +117,10 @@ describe('bldProfileExportPayload — envelope + strip list', () => {
     for (const f of bldProfileRuntimeFields()) {
       expect(out[f], `runtime field "${f}" must not export`).toBeUndefined();
     }
-    // and the strip list is exactly the documented eleven — a new machine-local
+    // and the strip list is exactly the documented twelve (piiPlain added 2026-12-11) — a new machine-local
     // field must be added HERE consciously, not leak silently
     expect(bldProfileRuntimeFields().sort()).toEqual(
-      ['_ringOf', '_srcCrownMoved', 'ephemeral', 'importedFrom', 'lastScan', 'matchMemory', 'piiSalt', 'ringScans', 'schedule', 'sourcePinned', 'targetOrgs']);
+      ['_ringOf', '_srcCrownMoved', 'ephemeral', 'importedFrom', 'lastScan', 'matchMemory', 'piiPlain', 'piiSalt', 'ringScans', 'schedule', 'sourcePinned', 'targetOrgs']);
   });
 
   it('PII: the masking POLICY exports, the machine-local SALT never does', () => {

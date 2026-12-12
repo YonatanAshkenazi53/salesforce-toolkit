@@ -1478,6 +1478,16 @@ function sftkPiiRulesForObject(policy, objectApi, describeFields) {
   return out;
 }
 
+// PURE. THE RECORDS WRITTEN WITH THEIR REAL VALUES (owner 2026-12-01: data blending for the marked records only,
+// next to blending all). profile.piiPlain = { [org key of the target]: [source record ids] } - the records the user
+// marked on the Deploy page as not blended. Every other record is blended, as before: a record nobody marked, a
+// parent the run adds on its own and a record that is new in the source all get the blended values.
+// → a Set of source ids, or null when none is marked for this target.
+function sftkPiiPlainOf(piiPlain, orgKey) {
+  const list = (piiPlain && typeof piiPlain === 'object' && orgKey) ? piiPlain[orgKey] : null;
+  return (Array.isArray(list) && list.length) ? new Set(list.filter(Boolean).map(String)) : null;
+}
+
 // Mask every covered field of every fetched record BEFORE payloads, History
 // labels or the upsert-injection read them. rows[i] maps FieldApi →
 // { value, action } for record i; counts tally every non-kept application
@@ -1498,11 +1508,14 @@ function sftkPiiRulesForObject(policy, objectApi, describeFields) {
 // source) and unchanged (a free text in which nothing was found).
 // reg = the run's name register (sftkPiiClaim): with it every person and every company of the run holds a
 // name of their own; without it (a caller that has none) the plain pick is written, as before 2026-12-02.
-async function sftkPiiMaskRows(recs, objectApi, rules, salt, cache, reg) {
+// plain = the source ids written with their real values (sftkPiiPlainOf): such a record keeps every value, takes no
+// name from the register, and is counted apart (byField[fn].plain, and `plain` = how many records) - never as blended.
+async function sftkPiiMaskRows(recs, objectApi, rules, salt, cache, reg, plain) {
   const SFTK_PII_CACHE_MAX = 50000;
   const counts = { hashed: 0, nulled: 0, fixed: 0 };
   const byField = Object.create(null);
   const rows = [];
+  let plainN = 0;
   const fields = rules ? Object.keys(rules) : [];
   // PII v2 — the persona of a record (its fabricated names) is hashed over
   // its own name parts, so FirstName, LastName and an e-mail made from them
@@ -1515,6 +1528,17 @@ async function sftkPiiMaskRows(recs, objectApi, rules, salt, cache, reg) {
   const nameBlended = fields.some(fn => rules[fn].rule && rules[fn].rule.strategy === 'pattern' && (rules[fn].rule.pattern === 'first-name' || rules[fn].rule.pattern === 'person-name'));
   for (const r of (recs || [])) {
     const row = Object.create(null);
+    if (plain && r && r.Id && plain.has(String(r.Id))) {
+      for (const fn of fields) {
+        const v = r[fn];
+        const bf = byField[fn] || (byField[fn] = { blended: 0, emptied: 0, fixed: 0, blank: 0, unchanged: 0 });
+        if (v === null || v === undefined || v === '') bf.blank++; else bf.plain = (bf.plain || 0) + 1;
+        row[fn] = { value: v, action: 'kept' };
+      }
+      rows.push(row);
+      plainN++;
+      continue;
+    }
     let ctx = null, ctxKey = '';
     if (needsPersona && r) {
       const seed = sftkPiiPersonaSeed(r, '');
@@ -1563,7 +1587,7 @@ async function sftkPiiMaskRows(recs, objectApi, rules, salt, cache, reg) {
     }
     rows.push(row);
   }
-  return { rows, counts, byField };
+  return { rows, counts, byField, ...(plainN ? { plain: plainN } : {}) };
 }
 
 // WHAT A RUN WOULD WRITE for these source rows, said by the run's own engine (found live 2026-11-21: after a run with
@@ -1616,6 +1640,7 @@ async function sftkPiiBlendRows(srcOrgUrl, srcSid, tgtOrgUrl, objType, policy, s
     sftkPiiRegUnpack(got && got[key], reg);
   } catch (e) { note = `the table of names given in earlier runs could not be read (${(e && e.message) || e})`; }
   const shaped = list.map(r => sftkPiiRunShapedRow(r && again.has(r.Id) ? Object.assign({}, again.get(r.Id), r) : r, copy));
+  // (a record marked as not blended never comes here: the scan and the update leave it out and read its real values)
   const out = await sftkPiiMaskRows(shaped, objType, rules, String(salt), new Map(), reg);
   const rows = out.rows.map(row => { const o = {}; for (const fn of Object.keys(row)) if (row[fn] && row[fn].action !== 'kept') o[fn] = { value: row[fn].value == null ? null : row[fn].value, action: row[fn].action }; return o; });
   return { rows, covered: Object.keys(rules), ...(note ? { note } : {}) };
@@ -1628,7 +1653,8 @@ function sftkPiiReportLines(byField, total) {
   return Object.keys(byField || {}).sort().map(fn => {
     const b = byField[fn] || {};
     const parts = [b.blended ? `${n(b.blended)} blended` : '', b.emptied ? `${n(b.emptied)} written empty` : '', b.fixed ? `${n(b.fixed)} set to the fixed value` : '',
-      b.blank ? `${n(b.blank)} empty in the source` : '', b.unchanged ? `${n(b.unchanged)} left as written (nothing found in the text)` : ''].filter(Boolean);
+      b.blank ? `${n(b.blank)} empty in the source` : '', b.unchanged ? `${n(b.unchanged)} left as written (nothing found in the text)` : '',
+      b.plain ? `${n(b.plain)} written with the real value (the record is marked as not blended)` : ''].filter(Boolean);
     return `${fn}: ${parts.join(', ') || 'no record'}${total ? ` of ${n(total)}` : ''}`;
   });
 }
@@ -1805,6 +1831,9 @@ async function sftkOutsideParentsPlan(profile, legs, treeObjs, srcOrgUrl, srcSid
           const fd = ad ? (ad.fields.find(x => x && x.name && x.name.toLowerCase() === String(res.matchField).toLowerCase()) || null) : null;
           const masked = fd ? await sftkPiiMaskAnchorMap(anchors, piiPolicy[anchorKey], fd, piiSalt) : { map: null };
           if (!masked.map) { say(`${refObj}: data blending covers ${mLabel}, the field ${leg.objType}.${f} finds its parent by, and the blended value could not be compared here — no ${refObj} is brought along. Deploy ${refObj} first from "Start with parents first".`); continue; }
+          // a parent marked as not blended was written with its real key: it is looked for by that one
+          const plainP = typeof sftkPiiPlainOf === 'function' ? sftkPiiPlainOf(profile.piiPlain, sftkOrgKey(tgtOrgUrl)) : null;
+          if (plainP) for (const [id, v] of anchors) if (plainP.has(String(id))) masked.map.set(id, v);
           anchors = masked.map;
         }
         // which of those keys the target holds
@@ -2257,6 +2286,9 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
   }
   const piiSalt  = piiPolicyKeys.length ? String(profile.piiSalt) : null;
   const piiCache = new Map();   // "<salt>|<Object>.<Field>|<value>" → mask result
+  // the records marked on the Deploy page as not blended (owner 2026-12-01): written with their real values by this
+  // run, a dry run and every later one, until the mark is taken back
+  const piiPlain = (piiSalt && typeof sftkPiiPlainOf === 'function') ? sftkPiiPlainOf(profile.piiPlain, sftkOrgKey(tgtOrgUrl)) : null;
   // THE NAME TABLE (owner 2026-12-02, on "the moved names depend on what else is in the run": "do it also") —
   // which blended name went to whom, kept on this computer per salt and target org, so a person keeps the name
   // an earlier run gave them whatever else this run carries. It holds slots and 52 bits of a salted hash, never
@@ -2905,6 +2937,8 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
               continue;
             }
             anchorMap = bridged.map;
+            // a parent marked as not blended was written with its real value: it is matched by that one
+            if (piiPlain) for (const [id, v] of srcAnchorMap) if (piiPlain.has(String(id))) anchorMap.set(id, v);
           }
 
           // 3. Query TARGET for matching records: anchorValue → tgtId.
@@ -2995,9 +3029,10 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
       // NOW, before payloads, History labels or the upsert-injection read
       // them. rows align with recs; counts land in the summary as the
       // masking disclosure for this object.
-      const piiRows = piiRules ? await sftkPiiMaskRows(recs, objType, piiRules, piiSalt, piiCache, piiReg) : null;
+      const piiRows = piiRules ? await sftkPiiMaskRows(recs, objType, piiRules, piiSalt, piiCache, piiReg, piiPlain) : null;
       if (piiRows && recs.length) {
         const pc = piiRows.counts;
+        if (piiRows.plain) diagnostics.push(`${objType}: 🎭 ${piiRows.plain.toLocaleString('en-US')} of ${recs.length.toLocaleString('en-US')} record(s) ${PROBE ? 'checked' : 'written'} with their real values — they are marked as not blended on the Deploy page. To blend them, press 🎭 on their rows there (or 🎭 Blend all) and update them.`);
         // plain words (owner 2026-11-23: "dry run is unreadable"; 2026-11-22: say data blending) — it spoke of
         // masking, hashes, nulled and fixed values and a salt
         // the blending report (owner 2026-12-01: all the next steps) — one line per covered field
@@ -3035,7 +3070,7 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
             if (mv.value != null) return String(mv.value);
             continue;
           }
-          if (piiNamePartCovered) continue;   // raw name may embed masked parts
+          if (piiNamePartCovered && !(piiPlain && r0.Id && piiPlain.has(String(r0.Id)))) continue;   // raw name may embed masked parts (a record marked as not blended is written with its real name)
           return raw;
         }
         return fallback;
@@ -3201,7 +3236,7 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
             // the rules are keyed by the field's own name (its case): the look-up used to lower-case the name and so never
             // matched — a typed value replaced the masked one on that record (found by the PII review, 2026-11-13)
             if (tgtCreatable.size && !tgtCreatable.has(tf)) { skippedForTarget.add(tf); continue; }
-            if (piiRules && (piiRules[sf] || Object.keys(piiRules).some(k => k.toLowerCase() === String(sf).toLowerCase()))) { valOverridesMasked++; continue; }
+            if (piiRules && !(piiPlain && piiPlain.has(String(r.Id))) && (piiRules[sf] || Object.keys(piiRules).some(k => k.toLowerCase() === String(sf).toLowerCase()))) { valOverridesMasked++; continue; }
             p[tf] = tv;
             valOverridesUsed++;
           }
@@ -3633,7 +3668,10 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
       // run reads partial), a clean sample is one honest line.
       if (piiRules && ok > 0 && !PROBE) {
         try {
-          const written = transferredSourceIds.map(id => idMap[id]).filter(Boolean);
+          // a record written with its real values by the user's own mark is not audited: its covered fields hold what they should
+          const plainWritten = piiPlain ? transferredSourceIds.filter(id => piiPlain.has(String(id)) && idMap[id]).length : 0;
+          if (plainWritten) diagnostics.push(`🔎 ${objType}: ${plainWritten.toLocaleString('en-US')} record(s) written with their real values (marked as not blended) are not part of the PII audit below. To have them blended and audited, press 🎭 on their rows on the Deploy page and update them.`);
+          const written = transferredSourceIds.filter(id => !(piiPlain && piiPlain.has(String(id)))).map(id => idMap[id]).filter(Boolean);
           const ids = written.slice(0, 2000);   // 200 an object until 2026-11-21 — a run of thousands was audited on its first page only
           const ofAll = written.length > ids.length ? ` of the ${written.length.toLocaleString('en-US')} written` : '';
           const textTypes = new Set(['string', 'textarea', 'email', 'phone', 'url']);
@@ -3677,7 +3715,7 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
         // writeRefused: every unanswered record sat in a call that was refused
         // before anything was saved (see the line pushed above).
         ...(chunkThrew ? { writeError: chunkThrew, ...(refusedN && refusedN === unconfirmed ? { writeRefused: true } : {}) } : {}),
-        ...(piiRows ? { masked: piiRows.counts, maskedByField: piiRows.byField, maskedOf: recs.length } : {}) };
+        ...(piiRows ? { masked: piiRows.counts, maskedByField: piiRows.byField, maskedOf: recs.length, ...(piiRows.plain ? { maskedPlain: piiRows.plain } : {}) } : {}) };
       // B3 — one line for everything the aborted Bulk job did not confirm.
       // "not confirmed written" rather than "never attempted": when the job's
       // result files are unreadable after an abort we genuinely cannot tell,
