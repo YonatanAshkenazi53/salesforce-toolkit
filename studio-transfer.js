@@ -1977,6 +1977,11 @@ async function runTransfer() {
   // runner can use the identical checks against every target.
   if (_transferDryRun) {
     logRow('🧪', `DRY RUN — validating "${_transferProfile.name}" (nothing will be written)…`);
+    // 🎭 this check reads every sampled record as blended; the run writes the records marked as not blended with their real values
+    if (_transferProfile?.piiSalt && typeof sftkRecPiiPlain === 'function') {
+      const nPlainDry = sftkRecPiiPlain(_transferProfile.piiPlain, _orgKey(_transferTgt?.orgUrl || '')).size;
+      if (nPlainDry) logRow('🎭', `${nPlainDry.toLocaleString('en-US')} record(s) of this deployment are marked as not blended for ${orgLabel(_transferTgt.orgUrl)}: a run writes those it carries with their real values, but this check reads every sampled record as blended, so what it says below about a field's length, a picklist or a lookup may not hold for them. To check them as they are written, use 🧪 Dry run on the Deploy page: it sends the records as the run writes them and Salesforce rolls them back.`, 'ds-prog-warn');
+    }
     const dryRes = await sftkDryRunAgainst(
       buildTransferProfile().tree, _transferSrc, _transferTgt, logRow,
       _transferProfile?.ownerMapping,

@@ -225,3 +225,38 @@ describe('the Deploy page', () => {
     expect(SCAN).toContain('if (prev.piiPlain) toSave.piiPlain = prev.piiPlain; else delete toSave.piiPlain;');
   });
 });
+
+// Review of 2026-12-12: three places still spoke as if every record were blended.
+describe('what the page says about a record marked as not blended (review 2026-12-12)', () => {
+  const V = extractFunctions('studio-valueedit.js', ['sftkVePiiNote']);
+  const POL = { 'Contact.Email': { strategy: 'pattern', pattern: 'email-person' } };
+  it('the values editor no longer says "the policy wins" for a record whose typed value is written', () => {
+    const plain = new Set(['c1', 'c2']);
+    expect(V.sftkVePiiNote(POL, ['c1'], plain)).toBe(' This record is marked as not blended: a value typed in a field data blending covers is written as typed.');
+    expect(V.sftkVePiiNote(POL, ['c1', 'c2'], plain)).toBe(' These records are marked as not blended: a value typed in a field data blending covers is written as typed.');
+    // some marked, some not: both are said, with the count
+    expect(V.sftkVePiiNote(POL, ['c1', 'c3', 'c4'], plain)).toBe(' A field the PII policy covers keeps its masked value — the policy wins. Except for the 1 of these 3 records marked as not blended: there the typed value is written.');
+    // none marked, or no list: as before
+    expect(V.sftkVePiiNote(POL, ['c3'], plain)).toBe(' A field the PII policy covers keeps its masked value — the policy wins.');
+    expect(V.sftkVePiiNote(POL, ['c3'], null)).toBe(' A field the PII policy covers keeps its masked value — the policy wins.');
+    // no policy: nothing to say
+    expect(V.sftkVePiiNote({}, ['c1'], plain)).toBe('');
+    expect(V.sftkVePiiNote(undefined, ['c1'], plain)).toBe('');
+    const VE = read('studio-valueedit.js');
+    expect(VE).toContain("const piiNote = veNote(p.piiPolicy, ids, (typeof sftkRecPiiPlain === 'function' && typeof _orgKey === 'function') ? sftkRecPiiPlain(p.piiPlain, _orgKey(p.targetOrg || '')) : null);");
+    expect(VE).not.toContain("? ' A field the PII policy covers keeps its masked value — the policy wins.' : '';");
+  });
+  it('"Blend only the ticked" with every record ticked says that none is marked, not "0 marked ... they are written"', () => {
+    expect(DEP).toContain('showToast(pick.plain.length\n        ? `🎭 ${pick.blend.length.toLocaleString(\'en-US\')} ticked ${cur.obj} blended, ${pick.plain.length.toLocaleString(\'en-US\')} marked as not blended:');
+    expect(DEP).toContain('are blended and none is marked as not blended. To write some with their real values, untick them and press this again, or press 🎭 on their rows.');
+  });
+  it('the Run page\'s own dry run reads every sample as blended, and says so when records are marked, with what to do', () => {
+    const TR = read('studio-transfer.js');
+    const i = TR.indexOf('DRY RUN — validating'), j = TR.indexOf('await sftkDryRunAgainst(', i);
+    const part = TR.slice(i, j);
+    expect(i).toBeGreaterThan(0); expect(j).toBeGreaterThan(i);
+    expect(part).toContain("const nPlainDry = sftkRecPiiPlain(_transferProfile.piiPlain, _orgKey(_transferTgt?.orgUrl || '')).size;");
+    expect(part).toContain('this check reads every sampled record as blended');
+    expect(part).toContain('use 🧪 Dry run on the Deploy page');
+  });
+});

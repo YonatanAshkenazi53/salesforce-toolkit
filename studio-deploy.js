@@ -2933,7 +2933,9 @@ function _depPaintList(p, scan, cur, s, tabDef, opts) {
       const pick = sftkDepBlendOnlyTicked(ids, tabDef.k === 'chg' ? (isRoot ? _recSel.overwrite : sel.overwrite) : (isRoot ? _recSel.push : sel.push));
       if (!pick.blend.length) { showToast(`Tick the ${cur.obj} records to blend first — "Blend only the ticked" blends them and marks every other record of this list as not blended. Nothing changed.`, 'info', 7000); return; }
       if (!await _depPlainMark(p, pick.blend, true) || !await _depPlainMark(p, pick.plain, false)) return;
-      showToast(`🎭 ${pick.blend.length.toLocaleString('en-US')} ticked ${cur.obj} blended, ${pick.plain.length.toLocaleString('en-US')} marked as not blended: they are written with their real values when you deploy them. 🎭 Blend all puts them back.${blendStale()}`, 'success', 9000);
+      showToast(pick.plain.length
+        ? `🎭 ${pick.blend.length.toLocaleString('en-US')} ticked ${cur.obj} blended, ${pick.plain.length.toLocaleString('en-US')} marked as not blended: they are written with their real values when you deploy them. 🎭 Blend all puts them back.${blendStale()}`
+        : `🎭 Every ${cur.obj} of this list is ticked, so all ${pick.blend.length.toLocaleString('en-US')} are blended and none is marked as not blended. To write some with their real values, untick them and press this again, or press 🎭 on their rows.${blendStale()}`, 'success', 9000);
     }
     repaint();
   }));
