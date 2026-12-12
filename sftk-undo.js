@@ -146,7 +146,7 @@ function sftkUndoLimits() {
     'Files (ContentVersion) copied by the run are NOT covered — the rollback only touches the record objects in the deployment tree. Remove copied files in the target by hand.',
     'Owner changes are not restored: OwnerId is not captured, because re-assigning owners re-fires assignment rules and sharing recalculation.',
     'Records the run’s AUTOMATION created (a flow that adds a task per new account, for example) are not in the deployment tree and are not deleted.',
-    'Records other people CREATED after the run finished are left alone, and so are records the run changed that someone EDITED after it finished. A record the run itself created is deleted even if someone edited it afterwards — their edits go with it. Anything anyone created or edited BETWEEN the restore point and the end of the run cannot be told apart from the run’s own writes and is included.',
+    'Records other people CREATED after the run finished are left alone, and so are records the run changed that someone EDITED after it finished (for those, 🕒 Left alone on the rollback page offers to restore only the fields nobody touched). A record the run itself created is deleted even if someone edited it afterwards — their edits go with it. Anything anyone created or edited BETWEEN the restore point and the end of the run cannot be told apart from the run’s own writes and is included.',
     'Deleting a record deletes what hangs under it (its master-detail children and cascading lookups). Children added after the run protect their parent — that parent is kept — but children created DURING the run, by the run’s automation or by anyone else, go with it.',
     'Objects that have no Recycle Bin (Salesforce reports them as not undeletable) are deleted PERMANENTLY by a rollback; the plan marks them in red before you confirm.',
     'Metadata the run deployed (Flows, Custom Metadata, Custom Settings, Labels) is not data and is not covered here — a Flow deploy created a new version, which has to be rolled back by re-activating the previous one.',
@@ -479,6 +479,8 @@ function sftkUndoResultSummary(results) {
       // Capped per object so a History entry stays a History entry; said when capped.
       ...(r.deletedRecords && r.deletedRecords.length ? { deletedRecords: r.deletedRecords.slice(0, 5000) } : {}),
       ...(r.restoredRecords && r.restoredRecords.length ? { restoredRecords: r.restoredRecords.slice(0, 5000) } : {}),
+      // records edited after the run whose untouched fields went back (2026-12-11)
+      ...(r.partRestored ? { partRestored: r.partRestored } : {}),
       ...(((r.deletedRecords || []).length > 5000 || (r.restoredRecords || []).length > 5000) ? { recordsCapped: 5000 } : {}),
     };
   }
@@ -701,7 +703,223 @@ function sftkUndoKeptOnlyText(plan) {
   return `${total.toLocaleString('en-US')} record(s) the run created are still in the org and are kept, because records were added under them after the run and would be deleted with them: ${parts.join('; ')}. Remove those records in the org and open the rollback again to delete the kept ones. Nothing is written.`;
 }
 
+// ── A record edited after the run, field by field (2026-12-11) ─────────────
+// Owner 2026-11-25: "If someone changed records before you undo, what will
+// occur? Can we do a diff on their changes, roll them back, and resume the
+// operation. And how this feature will work in mass".
+// Until now such a record was Left alone, whole. The restore point knows each
+// field BEFORE the run, the re-read knows it NOW, and the run's own History
+// entry keeps what the run WROTE (sftkFieldChanges: before/after per field of
+// every updated record). Three values per field are enough to decide:
+//   now = what the run wrote   → nobody touched it since → it can go back
+//   now ≠ what the run wrote   → edited since            → it stays
+// Never the default: the user ticks the record on the Left alone tab.
+// In mass: no call per record. `now` is the one whole-object read the plan
+// already made (2,000 rows a page), `wrote` is one stored list per run, and
+// the comparison runs in memory — so it reaches as far as a restore point
+// does, sftkUndoMaxRows() records per object.
+
+// Two values are the same value. Text compare, as sftkUndoDiff; plus the two
+// spellings Salesforce has for one moment (…Z in a payload, …+0000 read back)
+// and a number against its text. PURE.
+function sftkUndoSameValue(a, b) {
+  const x = a == null ? '' : String(a), y = b == null ? '' : String(b);
+  if (x === y) return true;
+  const dt = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:?\d\d)$/;
+  if (dt.test(x) && dt.test(y)) {
+    const t = s => Date.parse(s.replace(/([+-]\d\d)(\d\d)$/, '$1:$2'));
+    return t(x) === t(y);
+  }
+  if ((typeof a === 'number' || typeof b === 'number') && x.trim() !== '' && y.trim() !== '') return Number(x) === Number(y);
+  return false;
+}
+
+// The decision for ONE record. PURE.
+//   before:   the record in the restore point · now: the record as re-read
+//             (null = it is no longer in the org)
+//   written:  { field: value the run wrote } from the run's History entry, or
+//             null when the entry holds no values for this record
+//   editable: the field names the user can write NOW (Set / array), or null
+//             when that is unknown (then Salesforce's own answer decides)
+// → { state, fields: [{ field, before, wrote, now, verdict }], restore: [name],
+//     kept: [{ field, verdict }] }
+//   state:   'gone' (deleted since — nothing to write) · 'same' (nothing
+//            differs from the restore point) · 'unknown' (no written values:
+//            an edit cannot be told from the run's write) · 'fields'
+//   verdict: 'restore' · 'edited' · 'notRun' (differs, but the run has no
+//            write recorded for it) · 'locked' (untouched, but not editable
+//            now) · 'derived' (a Person Account's Name follows its parts) ·
+//            'unknown'
+function sftkUndoFieldVerdicts(before, now, written, editable) {
+  const out = { state: 'fields', fields: [], restore: [], kept: [] };
+  if (!now) { out.state = 'gone'; return out; }
+  if (!before) { out.state = 'unknown'; return out; }
+  const can = editable == null ? null : (editable instanceof Set ? editable : new Set(editable));
+  const person = before.IsPersonAccount === true;
+  const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+  for (const f of Object.keys(before)) {
+    if (f === 'Id' || f === 'attributes' || f === 'IsPersonAccount') continue;
+    if (now[f] === undefined) continue;                       // not read now: no evidence either way
+    const was = before[f] == null ? '' : String(before[f]);
+    const is = now[f] == null ? '' : String(now[f]);
+    if (was === is) continue;                                 // the same rule as sftkUndoDiff
+    const row = { field: f, before: before[f] == null ? null : before[f], wrote: undefined, now: now[f] == null ? null : now[f], verdict: 'unknown' };
+    if (written) {
+      if (!has(written, f)) row.verdict = 'notRun';
+      else {
+        row.wrote = written[f] == null ? null : written[f];
+        if (!sftkUndoSameValue(now[f], written[f])) row.verdict = 'edited';
+        else if (person && f === 'Name') row.verdict = 'derived';
+        else if (can && !can.has(f)) row.verdict = 'locked';
+        else row.verdict = 'restore';
+      }
+    }
+    out.fields.push(row);
+    if (row.verdict === 'restore') out.restore.push(f); else out.kept.push({ field: f, verdict: row.verdict });
+  }
+  if (!out.fields.length) out.state = 'same';
+  else if (!written) out.state = 'unknown';
+  return out;
+}
+
+// What a verdict means, and what to do about the ones that keep a field. PURE.
+function sftkUndoVerdictText(verdict) {
+  switch (verdict) {
+    case 'restore': return 'still the value the run wrote: goes back to its value before the run';
+    case 'edited':  return 'no longer the value the run wrote (edited since the run, by a person or by automation): stays as it is now. To take it back too, set it by hand in the org';
+    case 'notRun':  return 'History lists no write of the run to this field: stays as it is now. If the run did change it (a lookup the run relinked is not listed field by field), set it by hand in the org';
+    case 'locked':  return 'still the value the run wrote, but you cannot edit this field now: stays. Ask an admin for edit access to the field, then open the rollback again';
+    case 'derived': return 'a person account\'s name is made of its parts: it follows FirstName and LastName';
+    default:        return 'History holds no written value for it, so an edit cannot be told from the run\'s write: stays as it is now';
+  }
+}
+// The few words of a verdict, for a list. PURE.
+function sftkUndoVerdictShort(verdict) {
+  return ({ restore: 'goes back', edited: 'edited since', notRun: 'not written by the run', locked: 'not editable for you now',
+    derived: 'follows its parts' })[verdict] || 'no written value kept';
+}
+
+// What the run wrote, by object, record and field — from the flat before/after
+// lines of the run's History entries (histFieldChanges / sftkFcLoad). Lines
+// are taken in order, so a later step of a sequence wins over an earlier one.
+// PURE. → { objType: { recordId: { field: value written } } }
+function sftkUndoWrittenIndex(lines) {
+  const out = {};
+  for (const l of (lines || [])) {
+    if (!l || !l.object || !l.id || !l.field) continue;
+    const o = out[l.object] || (out[l.object] = {});
+    (o[l.id] || (o[l.id] = {}))[l.field] = l.after == null ? null : l.after;
+  }
+  return out;
+}
+
+// The Left alone records of one object, decided in one pass over what is
+// already in memory. PURE.
+//   ids: the records edited after the run · beforeById: the restore point ·
+//   nowById: the re-read (a Map or an object) · writtenById: one object's
+//   part of sftkUndoWrittenIndex, or null
+// → { rows: [{ id, state, restore, kept, fields }], eligible (records with at
+//     least one field that can go back), restoreFields, keptFields, unknown
+//     (records with no written values), none (records whose every changed
+//     field stays), notRun }
+//   complete: the written list is the run's WHOLE list (sftkUndoWrittenComplete).
+//   Then a record that is not on it is one the run did not change — state
+//   'notRun', counted apart — and not one that "cannot be judged": in a busy
+//   org most records edited after a run are records the run never touched.
+function sftkUndoPartPlan(ids, beforeById, nowById, writtenById, editable, complete) {
+  const out = { rows: [], eligible: 0, restoreFields: 0, keptFields: 0, unknown: 0, none: 0, notRun: 0 };
+  const nowOf = id => (nowById && typeof nowById.get === 'function') ? nowById.get(id) : (nowById || {})[id];
+  const can = editable == null ? null : (editable instanceof Set ? editable : new Set(editable));
+  for (const id of (ids || [])) {
+    const w = (writtenById && writtenById[id]) || null;
+    const v = sftkUndoFieldVerdicts((beforeById || {})[id] || null, nowOf(id) || null, w || (complete ? {} : null), can);
+    const state = (!w && complete && v.state === 'fields') ? 'notRun' : v.state;
+    out.rows.push({ id, state, restore: v.restore, kept: v.kept, fields: v.fields });
+    if (state === 'unknown') { out.unknown++; continue; }
+    if (state === 'notRun') { out.notRun++; continue; }
+    if (v.restore.length) { out.eligible++; out.restoreFields += v.restore.length; out.keptFields += v.kept.length; }
+    else out.none++;
+  }
+  return out;
+}
+
+// Is what History holds the run's WHOLE list of changed fields? PURE.
+//   runs: the History entries of the run (every step of a sequence)
+//   full: sftkFcLoad's answer — { runId: [lines] } for the entries whose full
+//         list is stored
+// True only when every entry either has its full list, or reports no updated
+// record at all (nothing to list) and no list that failed to save. A
+// counts-only run, a run from before values were kept, or a run whose list
+// could not be saved reports updates without a list → false → a record that
+// is not on the list stays "cannot be judged".
+function sftkUndoWrittenComplete(runs, full) {
+  const list = (runs || []).filter(Boolean);
+  if (!list.length) return false;
+  for (const h of list) {
+    if (full && Array.isArray(full[h.id])) continue;
+    if (h.fieldChangesNotStored) return false;
+    let updated = 0;
+    for (const s of Object.values(h.summary || {})) {
+      if (s && typeof s === 'object') updated += (Number(s.updated) || 0) + (Number(s.updatedSource) || 0) + (Number(s.overwritten) || 0);
+    }
+    if (updated) return false;
+  }
+  return true;
+}
+
+// The picked Left alone records as `changed` items for the restore: only the
+// fields that can go back are named, so sftkUndoRestorePayload writes only
+// those. PURE.
+function sftkUndoPartChanged(rows, picked, beforeById) {
+  const want = picked instanceof Set ? picked : new Set(picked || []);
+  const out = [];
+  for (const r of (rows || [])) {
+    if (!r || !want.has(r.id) || !(r.restore || []).length) continue;
+    const before = (beforeById || {})[r.id];
+    if (!before) continue;
+    out.push({ id: r.id, before, fields: r.restore.slice(), kept: (r.kept || []).slice(), partial: true });
+  }
+  return out;
+}
+
+// After the restore: a record restored in part is verified on the fields that
+// were written, never on the ones kept (they differ from the restore point on
+// purpose). `diff` is sftkUndoDiff of the verification re-read. PURE.
+// → { done, failed, stillDiffer } — stillDiffer: how many of them the diff
+//   still lists (kept fields or a refusal), so the caller can keep them out of
+//   the "left alone" count.
+function sftkUndoPartVerify(diff, part) {
+  const byId = new Map(((diff && diff.changed) || []).map(c => [c.id, c]));
+  const gone = new Set((diff && diff.deleted) || []);
+  const out = { done: 0, failed: 0, stillDiffer: 0 };
+  for (const p of (part || [])) {
+    if (!p || !p.id) continue;
+    const c = byId.get(p.id);
+    if (c) out.stillDiffer++;
+    const left = c ? (p.fields || []).filter(f => (c.fields || []).includes(f)) : [];
+    if (left.length || gone.has(p.id)) out.failed++; else out.done++;
+  }
+  return out;
+}
+
+// The words for a count of records to restore in part — the plan page, the
+// confirmation and the log say the same thing. PURE.
+function sftkUndoPartText(records, restoreFields, keptFields) {
+  const n = v => Number(v || 0).toLocaleString('en-US');
+  return `${n(records)} edited record(s) in part: ${n(restoreFields)} field(s) nobody touched go back, ${n(keptFields)} field(s) changed since stay as they are`;
+}
+
 if (typeof globalThis !== 'undefined') {
+  globalThis.sftkUndoSameValue         = sftkUndoSameValue;
+  globalThis.sftkUndoFieldVerdicts     = sftkUndoFieldVerdicts;
+  globalThis.sftkUndoVerdictText       = sftkUndoVerdictText;
+  globalThis.sftkUndoVerdictShort      = sftkUndoVerdictShort;
+  globalThis.sftkUndoWrittenIndex      = sftkUndoWrittenIndex;
+  globalThis.sftkUndoPartPlan          = sftkUndoPartPlan;
+  globalThis.sftkUndoWrittenComplete   = sftkUndoWrittenComplete;
+  globalThis.sftkUndoPartChanged       = sftkUndoPartChanged;
+  globalThis.sftkUndoPartVerify        = sftkUndoPartVerify;
+  globalThis.sftkUndoPartText          = sftkUndoPartText;
   globalThis.sftkUndoPickCoverage      = sftkUndoPickCoverage;
   globalThis.sftkUndoLeftText          = sftkUndoLeftText;
   globalThis.sftkUndoKeptOnlyText      = sftkUndoKeptOnlyText;

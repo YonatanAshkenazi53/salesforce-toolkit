@@ -21,7 +21,7 @@ describe('rollback: child objects Salesforce refuses to query do not keep the pa
   });
   it('the plan offers "delete these anyway" only for unreadable children, keeps the typed word, and the Go applies it', () => {
     expect(U).toContain("const forceable = plan.some(it => !it.refused && it.keptIds && it.keptIds.length && it.cascadeUnknown && it.cascadeUnknown.length);");
-    expect(U).toContain("if (ctx.anyWork || ctx.forceable) return '';");   // the verdict helper
+    expect(U).toContain("if (ctx.anyWork || ctx.forceable || ctx.partable) return '';");   // the verdict helper
     expect(RB).toContain('data-rb-pick="force|${esc(r.id)}"');   // per RECORD on the rollback page now
     expect(RB).toContain('Delete anyway — I checked what hangs under it');
     expect(RB).toContain('they did not stop the deletion');
