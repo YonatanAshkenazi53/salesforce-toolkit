@@ -96,7 +96,7 @@ describe('a run brings along the parents of the records it UPDATES too', () => {
   });
   it('the run passes its updates, and the record editor says the parent is brought along', () => {
     expect(rec).toContain('sftkBringLegs(profile.tree, objType, onePass, childActs, ovwIds)');
-    expect(ve).toContain('A run that writes this record brings it along');
+    expect(ve).toContain('a run that writes this record brings it along');
     expect(ve).not.toContain('the lookup lands EMPTY unless you pick one');
   });
 });

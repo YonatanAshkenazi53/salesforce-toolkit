@@ -60,6 +60,16 @@ function sftkVeOwnerFinal(o) {
   if (x.src && x.matched) return x.matched;
   return x.fallbackName || stays;
 }
+// PURE. Would a run bring a missing parent of this object along? The same list as sftkBringableParent in
+// background.js (a test holds the two equal): users, groups, record types and the like are set up in an org, never copied.
+function sftkVeBringable(refObj) {
+  const NO = new Set(['User', 'Group', 'Profile', 'UserRole', 'RecordType', 'Organization', 'BusinessHours', 'PermissionSet',
+    'PermissionSetGroup', 'UserLicense', 'Network', 'Site', 'Folder', 'EmailTemplate', 'BrandTemplate', 'Document', 'CollaborationGroup',
+    'CurrencyType', 'Holiday', 'Period', 'FiscalYearSettings', 'Territory2', 'Territory2Model', 'Territory2Type', 'ApexClass', 'Report',
+    'Dashboard', 'ContentWorkspace', 'Calendar', 'Community', 'CallCenter', 'ExternalDataSource', 'NamedCredential', 'ConnectedApplication',
+    'Pricebook2', 'DandBCompany']);
+  return !!refObj && !NO.has(String(refObj));
+}
 // IS THE PARENT A LOOKUP POINTS AT WRITTEN BY THIS SAME RUN? The tree's objects are walked with the page's scan:
 // a parent the target lacks is inserted with the record ("parent missing — comes along" on the row), and the lookup
 // is connected to it, so the window must not call that lookup empty (owner 2026-11-27). PURE.
@@ -578,7 +588,7 @@ async function sftkOpenValueEditor(p, obj, node, srcIds, tgtId, label, mode, onS
       if (!box.isConnected) return;
       if (!r || r.error) { res.innerHTML = `<div class="ds-drift-compare-err">⚠ ${esc((r && r.error) || 'search failed')}</div>`; return; }
       const recs = r.records || [];
-      res.innerHTML = recs.length ? recs.map(x => `<button class="ds-lkpo-hit" data-ve-hit="${esc(x.Id)}" title="${esc(x.Id)}">${esc(x.Name != null ? x.Name : x.Id)}</button>`).join('')
+      res.innerHTML = recs.length ? `<div class="ds-ve-lkp-reshdr">${esc(refObj)} records in ${esc(tgtL)} (click one to use it instead):</div>` + recs.map(x => `<button class="ds-lkpo-hit" data-ve-hit="${esc(x.Id)}" title="${esc(x.Id)}">${esc(x.Name != null ? x.Name : x.Id)}</button>`).join('')
         : `<div class="ds-drift-compare-empty">No ${esc(refObj)} record matches ${term ? `“${esc(term)}”` : 'that'} in ${esc(tgtL)}.</div>`;
       wireHits(res);
     };
@@ -626,7 +636,15 @@ async function sftkOpenValueEditor(p, obj, node, srcIds, tgtId, label, mode, onS
         else if (inTree) { land.className = 'ds-ve-land'; land.innerHTML = `ℹ no ${esc(refObj)} named “${esc(nm)}” in ${esc(tgtL)} yet — ${esc(refObj)} is part of this deployment: inserted in the same run it is connected after insert, otherwise pick one here or the lookup lands empty`; }
         // outside the deployment and not in the target: a run brings it along (2026-12-07; since 2026-12-08 also for a record it updates).
         // The confirmation is where it is listed - an object a run never creates (a user, a record type) is not, and then a pick is the way.
-        else { land.className = 'ds-ve-land ds-ve-land-bad'; land.innerHTML = `⚠ no ${esc(refObj)} named “${esc(nm)}” in ${esc(tgtL)} yet. A run that writes this record brings it along: it is inserted first and the lookup is connected, and the run’s confirmation lists it. When it is not listed there, pick one here or the lookup lands empty`; }
+        // Owner 2026-12-11, on this very line shown as an orange warning under an empty box ("still empty."): the case
+        // works - the run inserts the parent first - so it is said as what the lookup is written as, not as a problem.
+        // Only an object a run never creates on its own (a user, a record type) keeps the warning, with what to do.
+        else if (sftkVeBringable(refObj)) {
+          land.className = 'ds-ve-land ds-ve-land-ok';
+          land.innerHTML = `✓ written as <b>${esc(nm)}</b>. ${esc(tgtL)} does not have it yet, so a run that writes this record brings it along: the ${esc(refObj)} is inserted first, the lookup is connected to it, and the run’s confirmation lists it under “Brought along first”. Nothing to pick here, unless you want another ${esc(refObj)}`;
+          const inB = box.querySelector('.ds-ve-lkp-in'); if (inB && !inB.value) inB.placeholder = `${nm} (brought along by the run), or pick another ${refObj} in ${tgtL}…`;
+        }
+        else { land.className = 'ds-ve-land ds-ve-land-bad'; land.innerHTML = `⚠ no ${esc(refObj)} named “${esc(nm)}” in ${esc(tgtL)} yet, and a run never creates a ${esc(refObj)} on its own. Pick one here, or the lookup is written empty`; }
       }
     })();
   });
