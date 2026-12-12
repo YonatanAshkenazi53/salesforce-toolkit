@@ -7211,6 +7211,11 @@ a.ds-dep-open:hover { text-decoration: underline; }
 .ds-dep-actionbar > #dsDepPausePanel:empty { display: none; }
 .ds-dep-actionbar .ds-dep-pause { border: none; padding: 0; background: transparent; }
 .ds-prog-verdict { scroll-margin-top: 76px; }
+/* the result of a real run (2026-12-11): its table, its notes as chips, its own cards — the dry run's classes */
+.ds-run-facts { display: flex; flex-wrap: wrap; gap: 6px; }
+.ds-run-facts .ds-run-fact-warn { color: var(--c-warn-fg); }
+.ds-run-notices { margin-top: 10px; }
+.ds-refuse.ds-refuse-warn { border-left-color: var(--c-warn-fg); }
 /* a Changed row says why it is changed (2026-12-04) */
 .ds-rec-drift-why { font-size: 11.5px; font-style: normal; max-width: 52%; }
 .ds-rec-drift-blend { color: var(--subtext); }

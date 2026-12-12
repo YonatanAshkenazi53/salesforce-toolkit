@@ -74,7 +74,7 @@ describe('sftkRunNodeOf', () => {
 
 describe('the run log', () => {
   it('a real run ends on a headline and its drawers, the lines folded under them', () => {
-    expect(REC).toContain("{ real: true, fold: true, drawersHtml: _recRunDrawersHtml(_drawers, profile.targetOrg, profile.sourceOrg) });");
+    expect(REC).toContain("{ real: true, fold: true, drawersHtml: _recRunDrawersHtml(_drawers, profile.targetOrg, profile.sourceOrg), tableHtml: ");   // 2026-12-11: the table and the notes of the run follow (run-result-1211)
     expect(REC).toContain("s.textContent = o.real ? 'Step by step: what the run did, and the engine\\'s notes'");
     expect(REC).toContain("(prog.querySelector(':scope > details.ds-prog-steps') || prog).appendChild(row);");
   });
