@@ -112,6 +112,9 @@ async function _sftkFpSwitch(sess, flows, wantOn, journal, send) {
       body: { Metadata: { activeVersionNumber: wantOn ? f.version : 0 } } }),
   })), {
     journal,
+    // four at a time (2026-12-11: one after the other took most of an 85 s dry run). Each flow is its own
+    // FlowDefinition; the same definition is never written twice at once.
+    concurrency: 4, lockOf: (it, k) => `flow:${flows[k].defId}`,
     verifyAll: async results => {
       // read back by the definition's Id: a package flow and the org's own may bear one ApiName (2026-12-05)
       const names = flows.filter((f, k) => results[k] && results[k].accepted).map(f => f.defId);

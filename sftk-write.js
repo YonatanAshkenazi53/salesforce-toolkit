@@ -140,6 +140,54 @@ async function sftkWriteVerified(spec) {
   return out;
 }
 
+// PURE. Run `worker(item, index)` over `items`, at most `limit` at a time (default 4). → an array aligned with
+// items: { value } when the worker answered, { error } when it threw — one failure never stops the others.
+// opts.lockOf(item, index) → a key, an array of keys, or nothing: two items that share a key are never in flight
+// together (two validation rules of one object go one after the other; rules of two objects go side by side).
+// The key '*' means alone: that item starts only when nothing is in flight, and nothing starts while it runs.
+// Items start in input order, except that an item whose key is held waits while later free ones go ahead.
+function sftkRunBounded(items, worker, opts) {
+  const list = Array.isArray(items) ? items : [];
+  const limit = Math.max(1, Math.floor(Number(opts && opts.limit) || 4));
+  const keys = list.map((it, i) => {
+    let k = null;
+    try { k = opts && typeof opts.lockOf === 'function' ? opts.lockOf(it, i) : null; } catch (_) { k = '*'; }   // no key could be read: alone is the safe side
+    return (Array.isArray(k) ? k : [k]).filter(x => x !== null && x !== undefined && x !== '').map(String);
+  });
+  const out = new Array(list.length), started = new Array(list.length).fill(false), held = new Set();
+  let active = 0, left = list.length, alone = false;
+  return new Promise(resolve => {
+    if (!left) { resolve(out); return; }
+    const end = (i, res) => {
+      out[i] = res; active--; left--;
+      for (const k of keys[i]) held.delete(k);
+      if (keys[i].includes('*')) alone = false;
+      if (!left) resolve(out); else pump();
+    };
+    const pump = () => {
+      for (let i = 0; i < list.length && active < limit && !alone; i++) {
+        if (started[i]) continue;
+        const solo = keys[i].includes('*');
+        // an item that must go alone and is next in line holds the later ones back, so it is not overtaken for ever
+        if (solo) { if (active > 0) break; } else if (keys[i].some(k => held.has(k))) continue;
+        started[i] = true; active++;
+        for (const k of keys[i]) held.add(k);
+        if (solo) alone = true;
+        let p;
+        try { p = Promise.resolve(worker(list[i], i)); } catch (e) { p = Promise.reject(e); }
+        p.then(value => end(i, { value }), error => end(i, { error }));
+      }
+    };
+    pump();
+  });
+}
+
+// PURE. Does this refusal say Salesforce was busy with another setup change (a lock), not that the change is wrong?
+// Such a refusal switched nothing; the same request sent alone is expected to pass.
+function sftkWriteLockRefusal(text) {
+  return /UNABLE_TO_LOCK_ROW|ORG_ADMIN_LOCKED|admin operation already in progress|lock your organization|unable to obtain exclusive access/i.test(String(text || ''));
+}
+
 // Many writes in one go (one org, several records): the same discipline per
 // item, one summary. items: [{ describe, write, verify, noVerify }].
 // Returns { results, ok, accepted, verified, failed, text }.
@@ -147,12 +195,26 @@ async function sftkWriteVerified(spec) {
 // fifty flows instead of fifty): it returns an array aligned with items of
 // { ok, text?, detail? } (or null for "could not check"); items then carry
 // no verify of their own.
+// opts.concurrency (a number above 1) — the writes go out that many at a time instead of one after the other
+// (sftkRunBounded; results stay in input order, one refusal does not stop the others), and opts.lockOf(item, index)
+// names what must not be written together. A write refused because Salesforce was locked by another one is sent
+// once more, alone, after the pass. Without it — and with stopOnRefusal — the writes go one after the other.
 async function sftkWriteVerifiedAll(items, opts) {
   const list = Array.isArray(items) ? items : [];
   const results = [];
   const batched = opts && typeof opts.verifyAll === 'function';
-  for (const it of list) {
-    results.push(await sftkWriteVerified(batched ? { describe: it.describe, write: it.write, noVerify: 'checked below for the whole batch' } : (it.journal || !(opts && opts.journal) ? it : { ...it, journal: opts.journal })));
+  const specOf = it => (batched ? { describe: it.describe, write: it.write, noVerify: 'checked below for the whole batch' } : (it.journal || !(opts && opts.journal) ? it : { ...it, journal: opts.journal }));
+  if (opts && Number(opts.concurrency) > 1 && !opts.stopOnRefusal && typeof sftkRunBounded === 'function') {
+    // the journal hears each item once — after a lock refusal was sent again, not once per attempt
+    const quiet = it => { const s = specOf(it); return batched || !s.journal ? s : { ...s, journal: null }; };
+    const ran = await sftkRunBounded(list, it => sftkWriteVerified(quiet(it)), { limit: opts.concurrency, lockOf: opts.lockOf });
+    ran.forEach((x, i) => results.push(x.value || { ok: false, accepted: false, verified: false, text: `${String(list[i].describe || 'the change')}: refused — ${(x.error && x.error.message) || String(x.error)}`, detail: null, raw: x.error || null }));
+    for (let i = 0; i < list.length; i++) {
+      if (!results[i].accepted && typeof sftkWriteLockRefusal === 'function' && sftkWriteLockRefusal(results[i].text)) results[i] = await sftkWriteVerified(quiet(list[i]));
+    }
+    if (!batched && typeof sftkHistoryNote === 'function') list.forEach((it, i) => { const j = specOf(it).journal; if (j) sftkHistoryNote(j, results[i], it.describe); });
+  } else for (const it of list) {
+    results.push(await sftkWriteVerified(specOf(it)));
     if (opts && opts.stopOnRefusal && !results[results.length - 1].accepted) break;
   }
   if (batched) {
@@ -191,4 +253,6 @@ if (typeof window !== 'undefined') {
   window.sftkWriteVerified = sftkWriteVerified;
   window.sftkWriteVerifiedAll = sftkWriteVerifiedAll;
   window.sftkWriteRefusalRead = sftkWriteRefusalRead;
+  window.sftkRunBounded = sftkRunBounded;
+  window.sftkWriteLockRefusal = sftkWriteLockRefusal;
 }
