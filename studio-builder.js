@@ -193,6 +193,7 @@ function renderBuilder() {
             </div>
             <button class="ds-btn ds-btn-primary" id="dsSetRoot">Set Root</button>
           </div>
+          <div class="ds-obj-sup-help">Any object the API can read and create can be deployed. A badge after a name marks one that needs care or cannot be deployed: hover it for the reason and what to do. Files travel with 📎 Files on the object they are attached to.</div>
         </div>` : `
         <div id="dsTreeArea" class="ds-tree-area">
           ${renderTreeNode(p.tree, [], true)}
@@ -596,15 +597,138 @@ async function _bldLoadRootObjects() {
     const res = await sendBg({ type: 'SF_REST_GET', orgUrl: sess.orgUrl, sid: sess.sid,
       path: 'services/data/v62.0/sobjects' });
     if (res?.error || !Array.isArray(res?.sobjects)) { fallback('Object list unavailable — type the API name (Account, Case__c…)'); return; }
-    list = res.sobjects
-      .filter(o => o.queryable && o.createable && o.name)
-      .map(o => ({ name: o.name, label: o.label || o.name }))
-      .sort((a, b) => a.label.localeCompare(b.label));
+    list = bldObjectList(res.sobjects);
     _bldObjCache[key] = list;
   }
   if (!eid('dsRootObj')) return;   // view changed while loading
   _bldRootObjList = list;
-  inp.placeholder = `Type to search ${list.length} objects — Account, Case__c…`;
+  inp.placeholder = `Type to search ${list.filter(o => !o.sup || o.sup.level !== 'no').length} objects — Account, Case__c…`;
+}
+
+// Owner 2026-12-01: "how do i know if we support data deployments of contact roles … price books … etc".
+// PURE. What a data deployment can do with one object, from its row in the org's object list (the global describe:
+// name, queryable, createable, updateable, deletable) and from the special cases the engine holds.
+//   → { level: 'yes' | 'note' | 'no', reason, todo }   yes = plainly supported (reason and todo are empty)
+// Only what the code does is claimed: files travel in their own pass (sftkTransferFilesForNode, 35 MB a file), an
+// object with no Name is keyed by sftkMatchingFallback, a price book entry by its two parents when it is a child
+// (scan R1b), and the objects of SETUP are never brought along as parents (sftkBringableParent in the worker).
+function bldObjectSupport(o) {
+  const name = String((o && o.name) || '');
+  const res = (level, reason, todo) => ({ level, reason, todo });
+  if (!name) return res('yes', '', '');
+  const FILES = new Set(['ContentDocument', 'ContentVersion', 'ContentDocumentLink']);
+  const BODIES = new Set(['Attachment', 'Document']);
+  const SETUP = new Set(['User', 'Group', 'Profile', 'UserRole', 'RecordType', 'Organization', 'BusinessHours', 'PermissionSet',
+    'PermissionSetGroup', 'UserLicense', 'Network', 'Site', 'Folder', 'EmailTemplate', 'BrandTemplate', 'CollaborationGroup',
+    'CurrencyType', 'Holiday', 'Period', 'FiscalYearSettings', 'Territory2', 'Territory2Model', 'Territory2Type', 'ApexClass', 'Report',
+    'Dashboard', 'ContentWorkspace', 'Calendar', 'Community', 'CallCenter', 'ExternalDataSource', 'NamedCredential', 'ConnectedApplication',
+    'DandBCompany']);
+  const NO_NAME = new Set(['Case', 'Order', 'Contract', 'Task', 'Event', 'CaseComment', 'OrderItem', 'CampaignMember', 'EmailMessage',
+    'FeedItem', 'Note', 'ReturnOrder', 'WorkOrder']);
+  if (FILES.has(name)) return res('no', 'Files do not travel as an object of their own: Salesforce creates the document from its first version, and the body of a file is a separate download.',
+    'Add the object the files are attached to and turn on 📎 Files on it. The latest version of each file is copied and linked, up to 35 MB a file; no file is copied while data blending is on.');
+  if (BODIES.has(name)) return res('no', 'A record of this object holds a file body, and a deployment copies field values only: the body would not arrive.',
+    'Move these with Data Loader, or convert them to Salesforce Files in the source org and use 📎 Files on the object they are attached to.');
+  if (o.queryable === false) return res('no', 'Salesforce does not let the API read the records of this object.',
+    'Nothing can be deployed from it. Deploy the objects around it, and set this one up in the target org by hand.');
+  if (o.createable === false) {
+    const why = /__mdt$/.test(name) ? 'Custom metadata records are metadata, not data: the data API cannot create them.'
+      : /(__History|History|FieldHistory)$/.test(name) ? 'History is written by Salesforce itself, when a record changes or an event happens; the API cannot create it.'
+      : /(__Feed|Feed|__Share|Share|ChangeEvent)$/.test(name) ? 'Salesforce writes the records of this object itself; the API cannot create them.'
+      : 'Salesforce does not let the API create records of this object.';
+    return res('no', why, /__mdt$/.test(name) ? 'Move custom metadata records with a change set or a metadata deployment.'
+      : 'Deploy the records it belongs to; what Salesforce derives from them is written in the target by Salesforce.');
+  }
+  if (SETUP.has(name)) return res('note', 'Records of this object are set up in an org rather than copied. A run never creates one on its own when a lookup points at it: a user is found by the owner mapping of the deployment, a record type by its API name.',
+    'Create these in the target org first, then deploy the records that point at them.');
+  if (name === 'Pricebook2') return res('note', 'Price books can be deployed, but each org has its own standard price book, which cannot be created. A run never creates a price book on its own when a lookup points at one: it is found by name.',
+    'Deploy the price books before their entries, or create them in the target org first with the same names.');
+  if (name === 'PricebookEntry') return res('note', 'A price book entry carries the name of its product, so the entries of every price book share one Name. As a child of Product2 it is matched by its product and its price book together; as a root object it is matched by that shared Name. Salesforce also refuses a price in a custom price book until the product has a standard price.',
+    'Add it as a child of Product2, or set its key in 🎯 Pick Records > Matching. Deploy the entries of the standard price book first (a filter on Pricebook2.IsStandard), then the others.');
+  if (/ContactRole$/.test(name) || NO_NAME.has(name)) return res('note', 'This object has no name that identifies a record in both orgs. With no key set, the scan matches by what the object offers: an external ID, a unique field, or the records it points at by their names (for a contact role: its contact and the record it belongs to).',
+    'Add it as a child of the object it belongs to and check its key in 🎯 Pick Records > Matching before the first run. An external ID field gives the surest match.');
+  if (o.updateable === false) return res('note', 'Salesforce lets the API create records of this object but not change them.',
+    'Deploy the inserts and leave the changed records unticked: Salesforce would refuse those updates.');
+  if (o.deletable === false) return res('note', 'Salesforce does not let the API delete records of this object, so a rollback cannot remove what a run created.',
+    'Run it in a sandbox first, and deploy only the records you are sure of.');
+  return res('yes', '', '');
+}
+
+// PURE. The org's object list (the sobjects of a global describe) as the builder keeps it: every object by label,
+// each with what a deployment can do with it. Until 2026-12-11 an object that cannot be deployed was left out of
+// the list without a word; it is listed now, marked, and offered after the others.
+function bldObjectList(sobjects) {
+  return (Array.isArray(sobjects) ? sobjects : [])
+    .filter(o => o && o.name)
+    .map(o => ({ name: o.name, label: o.label || o.name, sup: bldObjectSupport(o) }))
+    .sort((a, b) => String(a.label).localeCompare(String(b.label)));
+}
+
+// PURE. The small badge after an object's name where it is picked; nothing for a plainly supported object. The
+// title holds the reason and what to do about it. escFn = the page's esc().
+function bldObjectSupportBadge(sup, escFn) {
+  if (!sup || (sup.level !== 'note' && sup.level !== 'no')) return '';
+  const e = typeof escFn === 'function' ? escFn : (x => String(x));
+  return `<span class="ds-obj-sup ds-obj-sup--${sup.level}" title="${e(`${sup.reason} What to do: ${sup.todo}`)}">${sup.level === 'no' ? 'not deployable' : 'read the note'}</span>`;
+}
+
+// What the loaded object list says about one object of the source org; null when the list is not loaded or does
+// not hold the object (then no badge is shown, and nothing is claimed).
+function _bldObjSupportOf(objName) {
+  const list = _bldObjCache[_orgKey((_editingProfile && _editingProfile.sourceOrg) || '')];
+  if (!Array.isArray(list) || !objName) return null;
+  // Set Root takes a typed API name, and Salesforce reads it in any case: "contentversion" is ContentVersion.
+  const lc = String(objName).toLowerCase();
+  const hit = list.find(o => o.name === objName) || list.find(o => String(o.name).toLowerCase() === lc);
+  return hit ? hit.sup : null;
+}
+
+// The object list arrives a moment after a saved deployment's tree is on screen, and the tree is redrawn for its
+// badges. A WHERE filter is written to the deployment when its box loses focus, and an open list (+ Add child
+// relationship) is a plain <details>: a bare refreshTree() here would drop the filter being typed and close the
+// list under the pointer. So the typed filter is written first, and focus, caret and open lists are put back.
+function _bldRefreshTreeKeeping() {
+  const area = eid('dsTreeArea');
+  if (!area || !_editingProfile || !_editingProfile.tree) return;
+  const act = document.activeElement;
+  const typing = act && act.classList && act.classList.contains('ds-tree-where-input') && area.contains(act)
+    ? { path: act.dataset.where, value: act.value, from: act.selectionStart, to: act.selectionEnd } : null;
+  if (typing) {
+    const node = getNodeByPath(_editingProfile.tree, typing.path);
+    if (node) node.where = typing.value.trim() || null;
+  }
+  const open = [...area.querySelectorAll('details')].map(d => d.open === true);
+  refreshTree();
+  const after = [...area.querySelectorAll('details')];
+  if (after.length === open.length) after.forEach((d, i) => { if (open[i] && !d.open) d.open = true; });
+  if (typing) {
+    const inp = [...area.querySelectorAll('.ds-tree-where-input')].find(i => i.dataset.where === typing.path);
+    if (inp) {
+      inp.value = typing.value;
+      inp.focus();
+      try { inp.setSelectionRange(typing.from, typing.to); } catch (_) { /* the caret goes to the end */ }
+    }
+  }
+}
+
+// A saved deployment opens on its tree, with no root picker to load the list: read it once for the badges of the
+// tree and of "+ Add child relationship" (one API call per source org, kept while the page is open).
+let _bldObjSupLoading = {};
+async function _bldEnsureObjSupport() {
+  const srcUrl = _editingProfile && _editingProfile.sourceOrg;
+  if (!srcUrl) return;
+  const key = _orgKey(srcUrl);
+  if (_bldObjCache[key] || _bldObjSupLoading[key]) return;
+  _bldObjSupLoading[key] = true;
+  try {
+    const sess = await getOrgSession(srcUrl);
+    if (!sess) return;
+    const res = await sendBg({ type: 'SF_REST_GET', orgUrl: sess.orgUrl, sid: sess.sid, path: 'services/data/v62.0/sobjects', _suppressError: true });
+    if (!res || res.error || !Array.isArray(res.sobjects)) return;
+    _bldObjCache[key] = bldObjectList(res.sobjects);
+    if (_editingProfile && _orgKey(_editingProfile.sourceOrg || '') === key) _bldRefreshTreeKeeping();   // not the tree of another deployment opened meanwhile
+  } catch (_) { /* no list: no badge is shown, and nothing is claimed */ }
+  finally { delete _bldObjSupLoading[key]; }
 }
 
 // PURE — rank the object list for the combobox. Prefix hits on the API name
@@ -638,11 +762,13 @@ function _bldWireRootCombo() {
   const rows  = () => [...ac.querySelectorAll('.ds-autocomplete-item')];
   const paint = () => {
     if (!_bldRootObjList.length) { close(); return; }   // no list — plain typing mode
-    const ranked = bldRankObjects(_bldRootObjList, inp.value);
+    const noLast = o => (o.sup && o.sup.level === 'no') ? 1 : 0;
+    const ranked = bldRankObjects(_bldRootObjList, inp.value).sort((a, b) => noLast(a) - noLast(b));   // a stable sort: the rank holds inside each group
     const shown  = ranked.slice(0, AC_CAP);
     ac.innerHTML = shown.map(o =>
       `<div class="ds-autocomplete-item" role="option" data-name="${esc(o.name)}">
          <span class="ds-autocomplete-item-api">${esc(o.name)}</span>
+         ${bldObjectSupportBadge(o.sup, esc)}
          <span class="ds-autocomplete-item-label">${esc(o.label)}</span>
        </div>`).join('')
       + (ranked.length > shown.length ? `<div class="ds-autocomplete-note">+${ranked.length - shown.length} more — keep typing</div>` : '')
@@ -692,6 +818,8 @@ function _bldWireRootCombo() {
 function setRootObject() {
   const objType = (eid('dsRootObj')?.value || '').trim();
   if (!objType) return;
+  const sup = _bldObjSupportOf(objType);
+  if (sup && sup.level === 'no') showToast(`${objType} cannot be deployed as an object. ${sup.reason} What to do: ${sup.todo}`, 'warning', 12000);
   _editingProfile.tree = {
     objectType: objType,
     where: '',
@@ -1263,6 +1391,7 @@ function renderTreeNode(node, path, isRoot, depth = 0) {
                     <button class="ds-btn ds-btn-xs ds-btn-primary ds-tree-rel-add-btn"
                             tabindex="-1" aria-label="Add ${esc(r.childSObject)}">+</button>
                     <span class="ds-rel-obj-name">${esc(r.childSObject)}</span>
+                    ${bldObjectSupportBadge(_bldObjSupportOf(r.childSObject), esc)}
                     <span class="ds-rel-rel-name">${esc(r.relationshipName)}</span>
                     <span class="ds-rel-field-name">via ${esc(r.field)}</span>
                   </div>`).join('')}
@@ -1278,6 +1407,7 @@ function renderTreeNode(node, path, isRoot, depth = 0) {
           <button class="ds-tree-toggle" data-path="${esc(pathKey)}" aria-expanded="${meta.expanded ? 'true' : 'false'}" aria-label="${meta.expanded ? 'Collapse' : 'Expand'} ${esc(objName)}">${meta.expanded ? '▼' : '▶'}</button>
           <span class="ds-tree-node-icon">${icon}</span>
           <span class="ds-tree-obj-name">${esc(objName)}</span>
+          ${bldObjectSupportBadge(_bldObjSupportOf(objName), esc)}
           ${relBadge}
           ${countBadge}${loadingBadge}
           ${!meta.expanded && (node.recordIds?.length || node.insertOrder === 'childFirst') ? (() => {
@@ -1684,6 +1814,7 @@ async function loadNodeRels(node, _path) {
   if (!objType || node._meta?.relsLoaded) return;
   if (node._meta) node._meta.loading = true;
   refreshTree();
+  _bldEnsureObjSupport();   // not awaited: the badges arrive when the list does
 
   const desc = await describe(objType);
   if (!desc) {
