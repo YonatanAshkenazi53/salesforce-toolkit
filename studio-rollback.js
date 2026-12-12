@@ -132,6 +132,7 @@ function _rbBuckets(it) {
              const part = partOf.get(id) || null;
              const note = !part ? 'edited after the run → left alone'
                : part.state === 'unknown' ? 'edited after the run → left alone, whole: History holds no written values for it, so compare it by hand (open)'
+               : part.state === 'notRun' ? 'edited after the run → left alone: History lists no field the run changed on this record, so nothing of the run is on it to take back'
                : part.restore.length ? `edited after the run → left alone · tick = restore the ${part.restore.length} field(s) nobody touched, ${part.kept.length} stay`
                : 'edited after the run → left alone: every field that differs was changed since the run';
              return { id, name: name(id), note, part, partable: !!(part && part.restore.length) };
@@ -286,6 +287,8 @@ function _rbPaintList(it) {
   const partNote = me.tab !== 'later' || !pp || !pp.rows.length ? '' : `<div class="ds-dep-note" id="dsRbPartNote">🕒 <b>${N(pp.rows.length)}</b> record(s) were edited after the run and are left alone.
       ${pp.eligible ? `<b>${N(pp.eligible)}</b> of them still hold the value the run wrote in <b>${N(pp.restoreFields)}</b> field(s) nobody touched: tick a record to put only those fields back to their value before the run. The <b>${N(pp.keptFields)}</b> field(s) changed since stay as they are, named per record in the result. Ticked now: <b>${N(pc.records)}</b> record(s), ${N(pc.back)} field(s) go back, ${N(pc.stay)} stay.` : 'None of them has a field that can go back on its own.'}
       ${pp.none ? `${N(pp.none)} have no such field (every field that differs was changed since the run, or you cannot edit it now): open "field by field" for the reason per field.` : ''}
+      ${pp.notRun ? `${N(pp.notRun)} are not among the records History lists as changed by the run: the edit is not the run's, and there is nothing to take back on them.` : ''}
+      ${pp.eligible ? 'A rollback that completes and verifies closes this run, and this choice is not offered again: tick now every edited record you want restored in part.' : ''}
       ${pp.unknown ? `${N(pp.unknown)} cannot be judged: History holds no written values for them (counts-only mode, a run from before values were kept, or a list that could not be saved). They stay whole; compare them by hand with "open".` : ''}
       The comparison uses the read this page already made, so it covers every record of a restore point (up to ${N(sftkUndoMaxRows())} per object) with no extra API call.</div>`;
   host.innerHTML = `
@@ -332,7 +335,9 @@ function _rbPaintList(it) {
     showModal(`<div class="ds-modal-header">▸ ${esc(it.objType)} · ${esc(r.name)} <span class="ds-dc-modal-sub">edited after the run — field by field</span>
         <button class="ds-btn ds-btn-xs ds-dc-modal-close" data-dsaction="closeModal" title="Close">✕</button></div>
       <div class="ds-modal-body ds-dc-modal-body">
-        <div class="ds-dep-note">${r.part.state === 'unknown'
+        <div class="ds-dep-note">${r.part.state === 'notRun'
+          ? 'History lists no field the run changed on this record: the differences from the restore point were made after the run, and a rollback leaves them alone. To take a field back anyway, set it by hand in the org from the "before the run" column.'
+          : r.part.state === 'unknown'
           ? 'History holds no written values for this record, so the page cannot tell an edit from the run\'s own write. It stays left alone, whole. To take a field back, set it by hand in the org from the "before the run" column.'
           : r.part.restore.length
             ? `Tick this record on the Left alone tab to write ${r.part.restore.length} field(s) back to the "before the run" value. ${r.part.kept.length} field(s) stay as they are now. Nothing is written until you confirm the rollback.`

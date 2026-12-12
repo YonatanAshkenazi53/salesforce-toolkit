@@ -787,7 +787,7 @@ function sftkUndoVerdictText(verdict) {
   switch (verdict) {
     case 'restore': return 'still the value the run wrote: goes back to its value before the run';
     case 'edited':  return 'no longer the value the run wrote (edited since the run, by a person or by automation): stays as it is now. To take it back too, set it by hand in the org';
-    case 'notRun':  return 'the run has no write recorded for this field, so the change is someone else\'s: stays as it is now';
+    case 'notRun':  return 'History lists no write of the run to this field: stays as it is now. If the run did change it (a lookup the run relinked is not listed field by field), set it by hand in the org';
     case 'locked':  return 'still the value the run wrote, but you cannot edit this field now: stays. Ask an admin for edit access to the field, then open the rollback again';
     case 'derived': return 'a person account\'s name is made of its parts: it follows FirstName and LastName';
     default:        return 'History holds no written value for it, so an edit cannot be told from the run\'s write: stays as it is now';
@@ -821,19 +821,50 @@ function sftkUndoWrittenIndex(lines) {
 // → { rows: [{ id, state, restore, kept, fields }], eligible (records with at
 //     least one field that can go back), restoreFields, keptFields, unknown
 //     (records with no written values), none (records whose every changed
-//     field stays) }
-function sftkUndoPartPlan(ids, beforeById, nowById, writtenById, editable) {
-  const out = { rows: [], eligible: 0, restoreFields: 0, keptFields: 0, unknown: 0, none: 0 };
+//     field stays), notRun }
+//   complete: the written list is the run's WHOLE list (sftkUndoWrittenComplete).
+//   Then a record that is not on it is one the run did not change — state
+//   'notRun', counted apart — and not one that "cannot be judged": in a busy
+//   org most records edited after a run are records the run never touched.
+function sftkUndoPartPlan(ids, beforeById, nowById, writtenById, editable, complete) {
+  const out = { rows: [], eligible: 0, restoreFields: 0, keptFields: 0, unknown: 0, none: 0, notRun: 0 };
   const nowOf = id => (nowById && typeof nowById.get === 'function') ? nowById.get(id) : (nowById || {})[id];
   const can = editable == null ? null : (editable instanceof Set ? editable : new Set(editable));
   for (const id of (ids || [])) {
-    const v = sftkUndoFieldVerdicts((beforeById || {})[id] || null, nowOf(id) || null, (writtenById && writtenById[id]) || null, can);
-    out.rows.push({ id, state: v.state, restore: v.restore, kept: v.kept, fields: v.fields });
-    if (v.state === 'unknown') { out.unknown++; continue; }
+    const w = (writtenById && writtenById[id]) || null;
+    const v = sftkUndoFieldVerdicts((beforeById || {})[id] || null, nowOf(id) || null, w || (complete ? {} : null), can);
+    const state = (!w && complete && v.state === 'fields') ? 'notRun' : v.state;
+    out.rows.push({ id, state, restore: v.restore, kept: v.kept, fields: v.fields });
+    if (state === 'unknown') { out.unknown++; continue; }
+    if (state === 'notRun') { out.notRun++; continue; }
     if (v.restore.length) { out.eligible++; out.restoreFields += v.restore.length; out.keptFields += v.kept.length; }
     else out.none++;
   }
   return out;
+}
+
+// Is what History holds the run's WHOLE list of changed fields? PURE.
+//   runs: the History entries of the run (every step of a sequence)
+//   full: sftkFcLoad's answer — { runId: [lines] } for the entries whose full
+//         list is stored
+// True only when every entry either has its full list, or reports no updated
+// record at all (nothing to list) and no list that failed to save. A
+// counts-only run, a run from before values were kept, or a run whose list
+// could not be saved reports updates without a list → false → a record that
+// is not on the list stays "cannot be judged".
+function sftkUndoWrittenComplete(runs, full) {
+  const list = (runs || []).filter(Boolean);
+  if (!list.length) return false;
+  for (const h of list) {
+    if (full && Array.isArray(full[h.id])) continue;
+    if (h.fieldChangesNotStored) return false;
+    let updated = 0;
+    for (const s of Object.values(h.summary || {})) {
+      if (s && typeof s === 'object') updated += (Number(s.updated) || 0) + (Number(s.updatedSource) || 0) + (Number(s.overwritten) || 0);
+    }
+    if (updated) return false;
+  }
+  return true;
 }
 
 // The picked Left alone records as `changed` items for the restore: only the
@@ -885,6 +916,7 @@ if (typeof globalThis !== 'undefined') {
   globalThis.sftkUndoVerdictShort      = sftkUndoVerdictShort;
   globalThis.sftkUndoWrittenIndex      = sftkUndoWrittenIndex;
   globalThis.sftkUndoPartPlan          = sftkUndoPartPlan;
+  globalThis.sftkUndoWrittenComplete   = sftkUndoWrittenComplete;
   globalThis.sftkUndoPartChanged       = sftkUndoPartChanged;
   globalThis.sftkUndoPartVerify        = sftkUndoPartVerify;
   globalThis.sftkUndoPartText          = sftkUndoPartText;

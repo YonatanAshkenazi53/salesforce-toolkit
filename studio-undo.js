@@ -409,6 +409,7 @@ async function sftkUndoBuildPlan(loaded, io) {
   const legs = [];
   let anyWork = false, prod = false;
   let written = {};   // what the run wrote: { objType: { id: { field: value } } } (2026-12-11)
+  let writtenComplete = false;   // that list is the run's whole list: a record not on it was not changed by the run
   const prodUnknown = [];
   const withDates = fields => [...(fields || []), 'CreatedDate', 'LastModifiedDate'];
   try {
@@ -449,7 +450,8 @@ async function sftkUndoBuildPlan(loaded, io) {
         const lines = [];
         for (const h of sibs) lines.push(...((full && full[h.id]) || (typeof histFieldChanges === 'function' ? histFieldChanges(h) : [])));
         written = sftkUndoWrittenIndex(lines);
-      } catch (_) { written = {}; }
+        writtenComplete = typeof sftkUndoWrittenComplete === 'function' && sftkUndoWrittenComplete(sibs, full);
+      } catch (_) { written = {}; writtenComplete = false; }
     }
 
     // 2. Automation that can reject or re-fire, then the re-read and the diff.
@@ -528,7 +530,7 @@ async function sftkUndoBuildPlan(loaded, io) {
         const dNow = descs[o.objType];
         const editable = (dNow && Array.isArray(dNow.fields)) ? new Set(dNow.fields.filter(f => f && f.updateable).map(f => f.name)) : null;
         const part = (scoped.changedLaterIds && scoped.changedLaterIds.length && typeof sftkUndoPartPlan === 'function')
-          ? sftkUndoPartPlan(scoped.changedLaterIds, before.byId, nowById, written[o.objType] || null, editable) : null;
+          ? sftkUndoPartPlan(scoped.changedLaterIds, before.byId, nowById, written[o.objType] || null, editable, writtenComplete) : null;
         const item = { leg, ...o, before, diff, scoped, p, part, runEndedAt: legEnd, nowCount: nowRows.length, nowById, personIds,
           kept: 0, keptForChildren: 0, cascadeNotes: [], cascadeUnknown: [], cascadeUnchecked: [], keptIds: [], personSkipped };
         // What hangs under the records we would delete? Deleting a parent

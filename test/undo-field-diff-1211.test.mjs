@@ -20,7 +20,7 @@ const RB = read('studio-rollback.js');
 
 const F = extractFunctions('sftk-undo.js', [
   'sftkUndoSameValue', 'sftkUndoFieldVerdicts', 'sftkUndoVerdictText', 'sftkUndoVerdictShort', 'sftkUndoWrittenIndex',
-  'sftkUndoPartPlan', 'sftkUndoPartChanged', 'sftkUndoPartVerify', 'sftkUndoPartText',
+  'sftkUndoPartPlan', 'sftkUndoPartChanged', 'sftkUndoPartVerify', 'sftkUndoPartText', 'sftkUndoWrittenComplete',
   'sftkUndoCapture', 'sftkUndoDiff', 'sftkUndoScopeByTime', 'sftkUndoRestorePayload', 'sftkUndoResultSummary',
   'sftkUndoMaxRows', 'sftkUndoLimits',
 ]);
@@ -167,6 +167,55 @@ describe('in mass — one pass in memory, no call per record', () => {
     expect(q.eligible).toBe(0);
   });
 
+  // Review 2026-12-12: with the run's whole list in hand, a record that is not
+  // on it is a record the run did not change. It used to be reported as
+  // "cannot be judged: History holds no written values (counts-only mode...)",
+  // which is untrue for the commonest Left alone record of all: one the run
+  // never touched and a colleague edited the next day.
+  it('the whole list is known: a record that is not on it is "not changed by the run", never "cannot be judged"', () => {
+    const beforeById = { a1: BEFORE, a3: { ...BEFORE, Id: 'a3' } };
+    const now = { a1: { ...BEFORE, Name: 'Acme Ltd', Phone: '333' }, a3: { ...BEFORE, Id: 'a3', Website: 'new.example' } };
+    const p = F.sftkUndoPartPlan(['a1', 'a3'], beforeById, now, { a1: WROTE }, null, true);
+    expect(p.rows.map(r => r.state)).toEqual(['fields', 'notRun']);
+    expect({ eligible: p.eligible, unknown: p.unknown, none: p.none, notRun: p.notRun }).toEqual({ eligible: 1, unknown: 0, none: 0, notRun: 1 });
+    expect(p.rows[1].restore).toEqual([]);                                   // nothing of it is ever written
+    expect(p.rows[1].kept).toEqual([{ field: 'Website', verdict: 'notRun' }]);
+    expect(F.sftkUndoPartChanged(p.rows, new Set(['a3']), beforeById)).toEqual([]);
+    // no list at all for the object, but the run updated nothing: the same answer
+    const q = F.sftkUndoPartPlan(['a3'], beforeById, now, null, null, true);
+    expect(q.rows[0].state).toBe('notRun');
+    // the list is not known to be whole → still "cannot be judged"
+    const u = F.sftkUndoPartPlan(['a3'], beforeById, now, { a1: WROTE }, null, false);
+    expect(u.rows[0].state).toBe('unknown');
+    expect(u.unknown).toBe(1);
+  });
+
+  it('sftkUndoWrittenComplete: whole only when every step has its full list or updated nothing', () => {
+    const upd = { id: 'r1', summary: { Account: { updated: 3 } } };
+    const ins = { id: 'r2', summary: { Account: { created: 5, updated: 0 }, Contact: { inserted: 2 } } };
+    expect(F.sftkUndoWrittenComplete([upd], { r1: [] })).toBe(true);          // the full list is stored
+    expect(F.sftkUndoWrittenComplete([upd], {})).toBe(false);                 // counts-only, an older run, or a list swept away
+    expect(F.sftkUndoWrittenComplete([ins], {})).toBe(true);                  // an insert-only run has nothing to list
+    expect(F.sftkUndoWrittenComplete([upd, ins], { r1: [] })).toBe(true);
+    expect(F.sftkUndoWrittenComplete([{ id: 'r3', summary: { Account: { updatedSource: 1 } } }], {})).toBe(false);
+    expect(F.sftkUndoWrittenComplete([{ id: 'r4', summary: { Contact: { overwritten: 2 } } }], null)).toBe(false);
+    expect(F.sftkUndoWrittenComplete([{ id: 'r5', summary: {}, fieldChangesNotStored: 40 }], {})).toBe(false);
+    expect(F.sftkUndoWrittenComplete([], {})).toBe(false);
+    expect(F.sftkUndoWrittenComplete(null, null)).toBe(false);
+  });
+
+  it('the planner asks whether the list is whole and the page words the two cases apart', () => {
+    expect(UI).toContain("writtenComplete = typeof sftkUndoWrittenComplete === 'function' && sftkUndoWrittenComplete(sibs, full);");
+    expect(UI).toContain('written[o.objType] || null, editable, writtenComplete)');
+    expect(RB).toContain("part.state === 'notRun' ? 'edited after the run → left alone: History lists no field the run changed on this record");
+    expect(RB).toContain('are not among the records History lists as changed by the run');
+    // a verdict never claims whose change it was: a relinked lookup is written by the run without a History line
+    expect(F.sftkUndoVerdictText('notRun')).not.toMatch(/someone else/);
+    expect(F.sftkUndoVerdictText('notRun')).toMatch(/set it by hand/);
+    // what a completed rollback does to this choice is said before the user confirms
+    expect(RB).toContain('closes this run, and this choice is not offered again: tick now every edited record you want restored in part');
+  });
+
   it('100,000 records are decided without a call — the size a restore point holds', () => {
     expect(F.sftkUndoMaxRows()).toBe(100000);
     const n = F.sftkUndoMaxRows();
@@ -189,7 +238,7 @@ describe('in mass — one pass in memory, no call per record', () => {
 
   it('the plan path reads the org per object, never per record', () => {
     const plan = UI.slice(UI.indexOf('async function sftkUndoBuildPlan('), UI.indexOf('\nasync function sftkUndoExecute('));
-    expect(plan).toContain('sftkUndoPartPlan(scoped.changedLaterIds, before.byId, nowById, written[o.objType] || null, editable)');
+    expect(plan).toContain('sftkUndoPartPlan(scoped.changedLaterIds, before.byId, nowById, written[o.objType] || null, editable, writtenComplete)');
     expect(plan).toContain('await sftkFcLoad(sibs.map(h => h.id))');
     // no query keyed on one record id anywhere in the planner
     expect(/WHERE Id = /.test(plan)).toBe(false);
