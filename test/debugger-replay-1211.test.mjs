@@ -197,6 +197,25 @@ describe('where a press goes', () => {
     // out of a method an exception unwound: the step that closed it
     expect(go(at('STATEMENT_EXECUTE|[10]'), 'out')).toBe(at('CODE_UNIT_FINISHED|AccTrg'));
   });
+  it('step out stops in the call the caller makes next, it does not run through it', () => {
+    // b() then c() with no statement line between them (a FINE log, or one expression that calls both)
+    const m = R.sftkReplayBuild([
+      '10:00:00.0 (100)|CODE_UNIT_STARTED|[EXTERNAL]|execute_anonymous_apex',
+      '10:00:00.0 (200)|METHOD_ENTRY|[1]|01p|A.run()',
+      '10:00:00.0 (300)|METHOD_ENTRY|[2]|01p|A.b()',
+      '10:00:00.0 (400)|USER_DEBUG|[8]|DEBUG|in b',
+      '10:00:00.0 (500)|METHOD_EXIT|[2]|01p|A.b()',
+      '10:00:00.0 (600)|METHOD_ENTRY|[2]|01p|A.c()',
+      '10:00:00.0 (700)|USER_DEBUG|[9]|DEBUG|in c',
+      '10:00:00.0 (800)|METHOD_EXIT|[2]|01p|A.c()',
+      '10:00:00.0 (900)|METHOD_EXIT|[1]|01p|A.run()',
+      '10:00:00.0 (950)|CODE_UNIT_FINISHED|execute_anonymous_apex',
+    ].join('\n'));
+    expect(R.sftkReplayStepText(m, 3)).toBe('Debug message at line 8 in A.b()');
+    const out = R.sftkReplayMove(m, 3, 'out');
+    expect(R.sftkReplayStepText(m, out)).toBe('Enters A.c(), called from line 2');
+    expect(R.sftkReplayStepText(m, R.sftkReplayMove(m, out, 'out'))).toBe('Leaves A.run()');
+  });
   it('a log with no steps answers -1', () => {
     const empty = R.sftkReplayBuild('');
     expect(empty.count).toBe(0);
@@ -431,6 +450,23 @@ describe('a truncated log', () => {
     expect(vars(C, cat('STATEMENT_EXECUTE|[6]', 2))['Calc.calls']).toMatchObject({ value: '2', scope: 'static' });
     expect(names(C, cat('STATEMENT_EXECUTE|[9]', 2))).toEqual(['Calc.bump()', 'Calc.add(Integer, Integer)']);   // the third pass, entered after the hole
   });
+  it('a variable assigned after a hole, outside any frame, is not called a static and does not follow into later methods', () => {
+    const m = R.sftkReplayBuild([
+      '10:00:00.0 (100)|CODE_UNIT_STARTED|[EXTERNAL]|execute_anonymous_apex',
+      '10:00:00.0 (200)|VARIABLE_SCOPE_BEGIN|[1]|Cfg.limitRows|Integer|false|true',
+      '10:00:00.0 (300)|VARIABLE_ASSIGNMENT|[1]|Cfg.limitRows|5',
+      '*** Skipped 2,048 bytes of detailed log',
+      '10:00:00.0 (400)|VARIABLE_ASSIGNMENT|[7]|orphan|1',
+      '10:00:00.0 (500)|METHOD_ENTRY|[8]|01p|A.later()',
+      '10:00:00.0 (600)|STATEMENT_EXECUTE|[20]',
+      '10:00:00.0 (700)|METHOD_EXIT|[8]|01p|A.later()',
+    ].join('\n'));
+    const orphanAt = m.kind.lastIndexOf('assign'), inLater = m.kind.indexOf('statement');
+    expect(R.sftkReplayStack(m, orphanAt)).toEqual([]);
+    expect(vars(m, orphanAt).orphan).toMatchObject({ value: '1', scope: 'frame' });
+    expect(vars(m, orphanAt)['Cfg.limitRows']).toMatchObject({ value: '5', scope: 'static' });
+    expect(Object.keys(vars(m, inLater))).toEqual(['Cfg.limitRows']);
+  });
   it('the log ends inside a method: its frames are closed on the last step', () => {
     const last = C.count - 1;
     expect(C.ln[last]).toBe(cutLines.length - 1);
@@ -495,6 +531,10 @@ describe('the viewer draws it', () => {
     expect(bar).not.toContain('data-adbg-icon');
   });
   it('the keys of the bar are the keys the viewer listens for, and typing in a box is left alone', () => {
+    // a run that found no breakpoint says so (it stops at the end of the log, which would read as a hit)
+    expect(VIEWER).toContain("const ranOut = (how === 'continue' || how === 'rewind') && _rp.n !== from && !_rp.bps.has(sftkReplayBpKey(_rp.model, _rp.n));");
+    expect(VIEWER).toContain('No breakpoint was ahead, so this is the last step of the log. Set one with P or a click on a line number, then run back (Shift+C).');
+    expect(VIEWER).toContain('No breakpoint was behind, so this is the first step of the log. Set one with P or a click on a line number, then run forward (C).');
     expect(VIEWER).toContain("const KEYS = { n: 'forward', b: 'back', o: 'over', u: 'out', c: 'continue', p: 'bp' };");
     expect(VIEWER).toContain("_replayGo(how === 'continue' && e.shiftKey ? 'rewind' : how);");
     expect(VIEWER).toContain("if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;");

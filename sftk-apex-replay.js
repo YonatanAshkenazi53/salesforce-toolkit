@@ -308,9 +308,12 @@ function sftkReplayVars(model, n, since, frameId) {
   for (const [f, scope] of groups) {
     for (const [name, v] of f.vars) {
       if (v.d > n) continue;   // not declared yet at this step
+      // the root also holds what was assigned outside any frame (after a gap of the log the stack is empty): that is
+      // not a static, and it is no variable of a method entered later
+      if (f.id === 0 && !v.sc && frame.id !== 0) continue;
       const at = sftkReplayVarAt(v, n), was = sftkReplayVarAt(v, from);
       out.push({
-        name, type: v.t, scope,
+        name, type: v.t, scope: (f.id === 0 && !v.sc) ? 'frame' : scope,
         value: at === -1 ? '' : v.v[at], set: at !== -1, addr: at === -1 ? '' : v.a[at],
         changed: at !== was, was: was === -1 ? '' : v.v[was], wasSet: was !== -1,
       });
@@ -354,7 +357,7 @@ function sftkReplayNearestStep(model, line) {
 // Where one press takes the replay from step n.
 //   forward / back   the next / the previous step
 //   over             the next step that is not deeper: a call made here is run through
-//   out              the first step after the running frame has returned
+//   out              the first step after the running frame has returned (a call its caller makes next is stopped in)
 //   continue         the next step a breakpoint stops at; the last step when none does
 //   rewind           the same, backwards; the first step when none does
 //   first / last
@@ -375,8 +378,10 @@ function sftkReplayMove(model, n, how, bps) {
       return last;
     }
     case 'out': {
-      const d = sftkReplayDepth(model, at);
-      if (d > 0) for (let m = at + 1; m <= last; m++) if (sftkReplayDepth(model, m) < d) return m;
+      // the step after the running frame's last one. Not "the next shallower step": a sibling call the caller
+      // makes next (b() then c(), with no statement line between them) is as deep as this frame and would be run through.
+      const f = model.frames[model.fr[at]];
+      if (f.id !== 0 && f.e >= at) return Math.min(last, f.e + 1);
       return last;
     }
     case 'continue':

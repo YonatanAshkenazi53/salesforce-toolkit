@@ -328,7 +328,12 @@
     _rp.n = sftkReplayMove(_rp.model, from, how, _rp.bps);
     _rp.since = from;
     _rp.sel = null;
-    _rp.say = _rp.n !== from ? ''
+    // C and Shift+C with no breakpoint that way stop at the end of the log: say so, or it reads as a breakpoint hit
+    const ranOut = (how === 'continue' || how === 'rewind') && _rp.n !== from && !_rp.bps.has(sftkReplayBpKey(_rp.model, _rp.n));
+    _rp.say = ranOut ? (how === 'continue'
+        ? 'No breakpoint was ahead, so this is the last step of the log. Set one with P or a click on a line number, then run back (Shift+C).'
+        : 'No breakpoint was behind, so this is the first step of the log. Set one with P or a click on a line number, then run forward (C).')
+      : _rp.n !== from ? ''
       : (how === 'back' || how === 'rewind') ? 'This is the first step of the log: there is nothing before it. Step forward (N) from here.'
       : 'This is the last step of the log: there is nothing after it. Step back (B), or run back to a breakpoint (Shift+C).';
     _replayPaint(true);
