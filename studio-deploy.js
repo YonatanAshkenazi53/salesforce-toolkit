@@ -1715,7 +1715,8 @@ async function _depParentMatchEdit(p, scan, step) {
   let _pmSample = null;
   const _pmRead = async () => {
     if (_pmSample) return _pmSample;
-    const flds = cands.filter(c => c.inTgt).slice(0, 30);
+    const inT = cands.filter(c => c.inTgt);
+    const flds = (typeof sftkCandidatesToMeasure === 'function') ? sftkCandidatesToMeasure(inT, 30, 8) : inT.slice(0, 30);   // room for a date or a number: they sort after every text field
     const read = s => sftkMatchSampleRead(step.refObj, s, flds.map(f => f.name));
     const src = await read(sess);
     let tgt = [], tgtErr = null;

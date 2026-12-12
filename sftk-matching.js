@@ -952,6 +952,20 @@ function sftkSuggestionsFromRank(ranked, depth, cands) {
   return { list, fewer, best };
 }
 
+// The candidates a ranking reads from the orgs, capped at max - with room kept for the ones marked later (a lookup by
+// name in the builder, a date or a number in the parents' window). They sort after every text field, so a plain
+// "first 30" dropped all of them on an object with 30 text fields (Contact or Account with a few custom fields) and
+// Name + Account.Name or Name + Birthdate was never measured. room: how many later ones are kept at the least.
+// PURE. Returns the kept candidates in their own order.
+function sftkCandidatesToMeasure(cands, max, room) {
+  const C = (Array.isArray(cands) ? cands : []).filter(Boolean);
+  const cap = Math.max(1, Number(max) || 30);
+  const later = C.filter(c => c.later).slice(0, Math.max(0, Math.min(cap - 1, Number(room) || 0)));
+  const keep = new Set([...C.filter(c => !c.later).slice(0, cap - later.length), ...later]);
+  for (const c of C) { if (keep.size >= cap) break; keep.add(c); }
+  return C.filter(c => keep.has(c));
+}
+
 // Records read under other field names (the target's, through the field mapping), given back under the names the
 // ranking knows them by. pairs: [[name, readAs]]. PURE.
 function sftkRecordsAs(records, pairs) {
@@ -980,6 +994,7 @@ if (typeof globalThis !== 'undefined') {
   globalThis.sftkMatchKeyCandidates  = sftkMatchKeyCandidates;
   globalThis.sftkSuggestionsFromRank = sftkSuggestionsFromRank;
   globalThis.sftkRecordsAs           = sftkRecordsAs;
+  globalThis.sftkCandidatesToMeasure = sftkCandidatesToMeasure;
   globalThis.sftkMemoryMerge         = sftkMemoryMerge;
   globalThis.sftkIdentityPrepass     = sftkIdentityPrepass;
   globalThis.sftkTakeIdPairs         = sftkTakeIdPairs;

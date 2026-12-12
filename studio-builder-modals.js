@@ -876,27 +876,34 @@ async function openRecordPickerModal(pathStr) {
   const _rankErr = e => (typeof sftkFriendlyError === 'function') ? sftkFriendlyError(e?.message || String(e)).message : String(e?.message || e);
   const _rankRead = () => _rankSample || (_rankSample = (async () => {
     const tgtUrl = _editingProfile?.targetOrg || '';
+    // the sessions as they are NOW: an org opened (or signed in again) after this window was opened is read too
+    const _now = async (url, held) => { if (!url || typeof getOrgSession !== 'function') return held; try { const s = await getOrgSession(url); return s?.sid ? s : held; } catch (_) { return held; } };
+    const sS = await _now(_editingProfile?.sourceOrg || '', sess), tS = await _now(tgtUrl, tgtSess);
+    if (tS?.sid && !tgtFieldNames) {
+      try { const td = await describe(objType, tS.orgUrl, tS.sid); if (td?.fields?.length) { tgtFieldNames = new Set(td.fields.map(f => f.name)); tgtRelNames = new Set(td.fields.map(f => f.relationshipName).filter(Boolean)); } } catch (_) { /* measured without the target's field list */ }
+    }
     const fm = (tgtUrl && node.fieldMappingOverrides && typeof sftkResolveMappings === 'function')
       ? sftkResolveMappings(node.fieldMappings, node.fieldMappingOverrides, _orgKey(tgtUrl)) : (node.fieldMappings || {});
     const tName = f => (fm[f] !== null && fm[f] !== undefined && fm[f] !== '') ? fm[f] : f;
     // a field the target does not hold cannot match a record there: it is not measured
     const inTgt = c => !tgtFieldNames || (c.name.includes('.') ? tgtRelNames.has(c.name.split('.')[0]) : tgtFieldNames.has(tName(c.name)));
-    let cands = sftkMatchKeyCandidates(desc?.fields || []).filter(inTgt).slice(0, 30);
+    let cands = sftkCandidatesToMeasure(sftkMatchKeyCandidates(desc?.fields || []).filter(inTgt), 30, 6);   // room for the lookups by name: they sort last
     if (!cands.length) throw new Error('no field of this object can be part of a key');
     let src;
-    try { src = await sftkMatchSampleRead(objType, sess, cands.map(c => c.name)); }
+    try { src = await sftkMatchSampleRead(objType, sS, cands.map(c => c.name)); }
     catch (e) {
       // a record it points at that has no Name refuses the whole read: once more with the object's own fields
       const own = cands.filter(c => !c.name.includes('.'));
       if (!own.length || own.length === cands.length) throw e;
       cands = own;
-      src = await sftkMatchSampleRead(objType, sess, cands.map(c => c.name));
+      src = await sftkMatchSampleRead(objType, sS, cands.map(c => c.name));
     }
     let tgt = [], tgtErr = '';
     if (!tgtUrl) tgtErr = 'no target org is set on this deployment — pick one to measure both orgs';
-    else if (!tgtSess?.sid) tgtErr = `${orgLabel(tgtUrl)} is not open — open it in a Chrome tab and press 💡 Try another rule again to measure both orgs`;
-    else try { tgt = sftkRecordsAs(await sftkMatchSampleRead(objType, tgtSess, cands.map(c => tName(c.name))), cands.map(c => [c.name, tName(c.name)])); }
-    catch (e) { tgtErr = `${orgLabel(tgtUrl)} could not be read (${_rankErr(e)}) — check that this user may read ${objType} there, then press 💡 Try another rule again`; }
+    else if (!tS?.sid) tgtErr = `${orgLabel(tgtUrl)} is not open — open it in a Chrome tab, then close this list and open it again (💡 Try another rule) to measure both orgs`;
+    else try { tgt = sftkRecordsAs(await sftkMatchSampleRead(objType, tS, cands.map(c => tName(c.name))), cands.map(c => [c.name, tName(c.name)])); }
+    catch (e) { tgtErr = `${orgLabel(tgtUrl)} could not be read (${_rankErr(e)}) — check that this user may read ${objType} there, then close this list and open it again (💡 Try another rule)`; }
+    if (tgtErr) _rankSample = null;   // a target that was not read is tried again the next time the list is opened
     return { cands, src, tgt, tgtErr, tgtUrl };
   })().catch(e => { _rankSample = null; throw e; }));
   // QA sweep 2026-08-10 — grading concurrency lives at MODAL scope, not
@@ -1758,7 +1765,7 @@ async function openRecordPickerModal(pathStr) {
     async function _rankSuggest() {
       const n = matchSuggestDepth, seq = ++_rankSeq;
       const repaint = () => { const boxEl = eid('dsMatchSuggestBox'); if (boxEl && matchSuggestOpen) { boxEl.innerHTML = suggestListHtml(); wireSuggestRows(); } };
-      if (typeof sftkRankMatchKeys !== 'function' || typeof sftkSuggestionsFromRank !== 'function' || typeof sftkMatchKeyCandidates !== 'function') { matchRankInfo = null; return _autoGradeTop(); }
+      if (typeof sftkRankMatchKeys !== 'function' || typeof sftkSuggestionsFromRank !== 'function' || typeof sftkMatchKeyCandidates !== 'function' || typeof sftkCandidatesToMeasure !== 'function') { matchRankInfo = null; return _autoGradeTop(); }
       matchRankInfo = { state: 'reading' };
       repaint();
       let sample = null, err = '';
@@ -1771,13 +1778,15 @@ async function openRecordPickerModal(pathStr) {
       const lab = f => { const c = sample.cands.find(x => x.name === f); return c ? c.label : f; };
       if (rows.length) {
         suggestions = rows;
-        matchRankInfo = { state: 'ranked', depth: n, none: n > 1 && !view.list.length, best: view.best ? { label: view.best.fields.map(lab).join(' + '), score: view.best.score } : null,
+        // no key of this size: what none of them beats is the best key of FEWER fields (rows[0]), not the best single field
+        const none = n > 1 && !view.list.length, top = none ? rows[0] : view.best;
+        matchRankInfo = { state: 'ranked', depth: n, none, best: top ? { label: top.fields.map(lab).join(' + '), score: top.score, n: top.fields.length } : null,
           capped: sample.src.length >= 2000 || sample.tgt.length >= 2000, tgtErr: sample.tgtErr, tgtUrl: sample.tgtUrl, apart: ranked.apart.map(lab) };
       } else {
         suggestions = _suggestionsAt(n);
         matchRankInfo = sample
-          ? { state: 'schema', why: `no record of ${objType} read from the orgs holds a value in one of them`, fix: 'Each row is graded on its own. Once the records are filled, press 💡 Try another rule again.' }
-          : { state: 'schema', why: `the records could not be read (${err})`, fix: 'Each row is graded on its own. Check that both orgs are open in Chrome tabs, then press 💡 Try another rule again.' };
+          ? { state: 'schema', why: `no record of ${objType} read from the orgs holds a value in a field a key can be made of`, fix: 'Each row is graded on its own. Once the records are filled, close this list and open it again (💡 Try another rule).' }
+          : { state: 'schema', why: `the records could not be read (${err})`, fix: 'Each row is graded on its own. Check that both orgs are open in Chrome tabs, then close this list and open it again (💡 Try another rule).' };
       }
       repaint();
       if (matchRankInfo.state === 'schema') _autoGradeTop();
@@ -2422,7 +2431,8 @@ function bldMatchBetter(curScore, cands) {
 }
 
 // What the Suggestions list on screen is, in sentences shown above it (2026-12-11). PURE.
-//   info: null | { state: 'ranked', none, best: { label, score }, depth, capped, tgtErr, apart: [labels] }
+//   info: null | { state: 'ranked', none, best: { label, score, n }, depth, capped, tgtErr, apart: [labels] }
+//              best: the best one-field key; when none (no key of this depth), the best key of fewer fields, of n fields
 //              | { state: 'schema', why, fix }   - the list built from the fields, and why the records were not used
 //   w: { obj, src } - the object and the source org in words
 function bldRankNotes(info, w) {
@@ -2433,7 +2443,7 @@ function bldRankNotes(info, w) {
   out.push(x.tgtErr
     ? `Ranked on the records of ${(w && w.src) || 'the source'} only${x.capped ? ' (the first 2,000)' : ''}: ${x.tgtErr}.`
     : `Ranked on the records of both orgs${first}: the score is the share of records a key names alone, in the weaker org.`);
-  if (x.none) out.push(`No combination of ${x.depth} fields names more records alone than ${x.best ? `${x.best.label} does on its own (${x.best.score}/100)` : 'a key of fewer fields'}: a key of fewer fields does as well. The best of them are listed — choose a smaller number above to see every key of that size.`);
+  if (x.none) out.push(`No combination of ${x.depth} fields names more records alone than ${x.best ? `${x.best.label} does${x.best.n > 1 ? '' : ' on its own'} (${x.best.score}/100)` : 'a key of fewer fields'}: a key of fewer fields does as well. The best of them are listed — choose a smaller number above to see every key of that size.`);
   const ap = Array.isArray(x.apart) ? x.apart.filter(Boolean) : [];
   if (ap.length) out.push(`Left out: ${ap.slice(0, 3).join(', ')}${ap.length > 3 ? ` and ${ap.length - 3} more` : ''} — unique in each org, but no value of ${ap.length === 1 ? 'it' : 'them'} is in both orgs, so no record would be matched by ${ap.length === 1 ? 'it' : 'them'}. To use one anyway, pick it in the rule above.`);
   return out;

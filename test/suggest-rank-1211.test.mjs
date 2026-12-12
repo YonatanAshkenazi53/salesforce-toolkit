@@ -6,8 +6,8 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { extractFunctions } from './extract.mjs';
 
-const { sftkRankMatchKeys: rank, sftkMatchKeyCandidates: candsOf, sftkSuggestionsFromRank: fromRank, sftkRecordsAs: recordsAs, sftkMatchSuggestionsOfDepth: oldList } =
-  extractFunctions('sftk-matching.js', ['sftkRankMatchKeys', 'sftkMatchKeyCandidates', 'sftkSuggestionsFromRank', 'sftkRecordsAs', 'sftkMatchSuggestionsOfDepth', 'sftkNormalizeValue', 'sftkPathValue', 'sftkCrossOrgPreview']);
+const { sftkRankMatchKeys: rank, sftkMatchKeyCandidates: candsOf, sftkSuggestionsFromRank: fromRank, sftkRecordsAs: recordsAs, sftkMatchSuggestionsOfDepth: oldList, sftkCandidatesToMeasure: toMeasure } =
+  extractFunctions('sftk-matching.js', ['sftkRankMatchKeys', 'sftkMatchKeyCandidates', 'sftkSuggestionsFromRank', 'sftkRecordsAs', 'sftkMatchSuggestionsOfDepth', 'sftkCandidatesToMeasure', 'sftkNormalizeValue', 'sftkPathValue', 'sftkCrossOrgPreview']);
 const { sftkParentKeyCandidates: parentCands, sftkParentKeyOrder: keyOrder } = extractFunctions('studio-deploy.js', ['sftkParentKeyCandidates', 'sftkParentKeyOrder']);
 const { bldRankNotes: notes, bldRankedRowScore: rowScore } = extractFunctions('studio-builder-modals.js', ['bldRankNotes', 'bldRankedRowScore']);
 const M = readFileSync(new URL('../studio-builder-modals.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
@@ -247,7 +247,7 @@ describe('the ranking: four fields, and nothing changed for the keys it ranked b
 
 describe('the builder\'s window', () => {
   it('the list is the ranking; the list built from the fields is the fallback, and it says so with what to do', () => {
-    expect(M).toContain('let cands = sftkMatchKeyCandidates(desc?.fields || []).filter(inTgt).slice(0, 30);');
+    expect(M).toContain('let cands = sftkCandidatesToMeasure(sftkMatchKeyCandidates(desc?.fields || []).filter(inTgt), 30, 6);');
     expect(M).toContain('const view = ranked ? sftkSuggestionsFromRank(ranked, n, sample.cands) : null;');
     expect(M).toContain("if (boxEl) { boxEl.innerHTML = suggestListHtml(); wireSuggestRows(); _rankSuggest(); }");
     expect(M).toContain("if (matchSuggestOpen) { wireSuggestRows(); _rankSuggest(); }");
@@ -269,8 +269,8 @@ describe('the builder\'s window', () => {
     expect(notes({ state: 'reading' }, w)).toEqual([]);
     expect(notes({ state: 'ranked' }, w)).toEqual(['Ranked on the records of both orgs: the score is the share of records a key names alone, in the weaker org.']);
     expect(notes({ state: 'ranked', capped: true }, w)[0]).toContain('(the first 2,000 of each org)');
-    const only = notes({ state: 'ranked', tgtErr: 'UAT is not open — open it in a Chrome tab and press 💡 Try another rule again to measure both orgs' }, w);
-    expect(only[0]).toBe('Ranked on the records of Prod only: UAT is not open — open it in a Chrome tab and press 💡 Try another rule again to measure both orgs.');
+    const only = notes({ state: 'ranked', tgtErr: 'UAT is not open — open it in a Chrome tab, then close this list and open it again (💡 Try another rule) to measure both orgs' }, w);
+    expect(only[0]).toBe('Ranked on the records of Prod only: UAT is not open — open it in a Chrome tab, then close this list and open it again (💡 Try another rule) to measure both orgs.');
     const none = notes({ state: 'ranked', none: true, depth: 3, best: { label: 'Name', score: 67 } }, w);
     expect(none[1]).toBe('No combination of 3 fields names more records alone than Name does on its own (67/100): a key of fewer fields does as well. The best of them are listed — choose a smaller number above to see every key of that size.');
     const apart = notes({ state: 'ranked', apart: ['Photo URL'] }, w);
@@ -278,5 +278,47 @@ describe('the builder\'s window', () => {
     expect(notes({ state: 'ranked', apart: ['A', 'B', 'C', 'D', 'E'] }, w)[1]).toContain('Left out: A, B, C and 2 more — ');
     expect(notes({ state: 'schema', why: 'the records could not be read (session expired)', fix: 'Check that both orgs are open in Chrome tabs, then press 💡 Try another rule again.' }, w))
       .toEqual(['This list is built from the fields of Contact, not ranked on its records: the records could not be read (session expired). Check that both orgs are open in Chrome tabs, then press 💡 Try another rule again.']);
+  });
+});
+
+// ── review of 2026-12-12 ─────────────────────────────────────────────────────────────────────────────────────────
+describe('review: what the window says is true, and what it tells the user to do works', () => {
+  it('no key of three fields: the sentence names the best key of FEWER fields, not the best single field a three-field key does beat', () => {
+    const C = ['Name', 'Email', 'Phone'].map(name => ({ name, kind: '' }));
+    const recs = [{ Name: 'Dana', Email: 'a@x', Phone: '1' }, { Name: 'Dana', Email: 'b@x', Phone: '1' }, { Name: 'Omer', Email: 'b@x', Phone: '2' }, { Name: 'Noa', Email: 'c@x', Phone: '2' }];
+    const r = rank(recs, recs, C, { depth: 3 });
+    const v = fromRank(r, 3, C);
+    expect(v.list).toEqual([]);
+    expect(v.best).toEqual({ fields: ['Email'], score: 50 });               // the best single field: 50
+    expect(v.fewer[0]).toMatchObject({ fields: ['Email', 'Name'], score: 100 });   // and all three together name every record alone - more than 50
+    expect(M).toContain('const none = n > 1 && !view.list.length, top = none ? rows[0] : view.best;');
+    expect(notes({ state: 'ranked', none: true, depth: 3, best: { label: 'Email + Name', score: 100, n: 2 } }, { obj: 'Contact', src: 'Prod' })[1])
+      .toBe('No combination of 3 fields names more records alone than Email + Name does (100/100): a key of fewer fields does as well. The best of them are listed — choose a smaller number above to see every key of that size.');
+  });
+  it('an object with more than 30 text fields still has its lookups by name, its dates and its numbers measured', () => {
+    const many = [f('Name', 'string', { nameField: true })];
+    for (let i = 0; i < 34; i++) many.push(f('T' + String(i).padStart(2, '0') + '__c', 'string'));
+    many.push(f('AccountId', 'reference', { relationshipName: 'Account', referenceTo: ['Account'] }), f('Birthdate', 'date'));
+    const b = candsOf(many);
+    expect(b.slice(0, 30).some(c => c.name === 'Account.Name')).toBe(false);          // what the plain first 30 did
+    const kept = toMeasure(b, 30, 6);
+    expect(kept.length).toBe(30);
+    expect(kept.map(c => c.name)).toContain('Account.Name');
+    expect(kept[0].name).toBe('Name');
+    const pc = parentCands(many, null);
+    expect(pc.slice(0, 30).some(c => c.name === 'Birthdate')).toBe(false);
+    expect(toMeasure(pc, 30, 8).map(c => c.name)).toContain('Birthdate');
+    // nothing is dropped below the cap, the order is kept, and room is only kept for what is there
+    expect(toMeasure(b.slice(0, 5), 30, 6)).toEqual(b.slice(0, 5));
+    expect(toMeasure([{ name: 'A' }, { name: 'D', later: true }, { name: 'B' }], 2, 1).map(c => c.name)).toEqual(['A', 'D']);
+    expect(toMeasure([{ name: 'D1', later: true }, { name: 'D2', later: true }, { name: 'A' }], 3, 1).map(c => c.name)).toEqual(['D1', 'D2', 'A']);
+    expect(toMeasure(null, 30, 6)).toEqual([]);
+    expect(DV).toContain("const flds = (typeof sftkCandidatesToMeasure === 'function') ? sftkCandidatesToMeasure(inT, 30, 8) : inT.slice(0, 30);");
+  });
+  it('a target opened after the window: the next opening of the list reads it (the session is asked for again, the one-org sample is not kept)', () => {
+    expect(M).toContain("const sS = await _now(_editingProfile?.sourceOrg || '', sess), tS = await _now(tgtUrl, tgtSess);");
+    expect(M).toContain('if (tgtErr) _rankSample = null;');
+    expect(M).toContain('else if (!tS?.sid) tgtErr = ');
+    expect(M).not.toContain('press 💡 Try another rule again');   // the button closes the list first: the sentence says close and open
   });
 });
