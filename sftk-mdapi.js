@@ -1512,6 +1512,49 @@ function sftkMdEditField(type, innerXml, objApi, fieldApi, newField) {
       how.push(nf ? `rule entries: ${plural(hits, 'reference')} ${verb}` : `rule entries: the field’s criteria removed${dropped ? `; ${plural(dropped, 'entry', 'entries')} whose only criterion it was dropped` : ''}, ${plural(r.kept, 'entry', 'entries')} kept`);
       break;
     }
+    case 'EntitlementProcess': {
+      // 2026-12-11 (the row "✂ inside an entitlement process (take the one criterion out)"). A process names fields in
+      // four places: its exit criteria (<exitCriteriaFilterItems>, or <exitCriteriaFormula>), each milestone's criteria
+      // (<milestoneCriteriaFilterItems>, or <milestoneCriteriaFormula>) and the date its clock starts from
+      // (<entryStartDateField>). Its <fullName> has no object in it: the object is its <SObjectType> (Case when absent).
+      // ✂ takes a criterion out only where another one is left — with none left an exit rule or a milestone would
+      // apply to every record — and never out of numbered logic or a formula, as the rules above. ⇄ renames all four.
+      const on = (sftkMdChildText(xml, 'SObjectType') || 'Case').trim();
+      if (!sftkMdIsOwnObj(on, ownApi)) { refuse(`the process runs on ${on} — its ${fieldApi} is ${on}’s same-named field, not this one, so there is nothing of this field to edit`); break; }
+      const hasText = (src, tag) => { const el = sftkMdFindElement(src, tag, 0); return !!el && src.slice(el.bodyStart, el.bodyEnd).trim() !== ''; };
+      let relKind = null, formulaCut = false, logic = '', emptied = '', nCrit = 0, nForm = 0, nKept = 0;
+      const xf = formulas(xml, 'exitCriteriaFormula', on);
+      const xc = items(xf.xml, 'exitCriteriaFilterItems', 'field');
+      if (xf.rel) relKind = xf.kind || 'custom';
+      if (xf.n && !nf) formulaCut = true;
+      nCrit += xc.n; nForm += xf.n; nKept += xc.n ? xc.left : 0;
+      if (!nf && xc.n && hasText(xml, 'exitCriteriaBooleanFilter')) logic = 'the exit criteria';
+      else if (!nf && xc.n && xc.left === 0 && !hasText(xml, 'exitCriteriaFormula')) emptied = 'the exit criteria';
+      const ms = _sftkMdWalk(xc.xml, 'milestones', body => {
+        const f = formulas(body, 'milestoneCriteriaFormula', on);
+        if (f.rel) { relKind = relKind || f.kind || 'custom'; return 'keep'; }
+        if (f.n && !nf) { formulaCut = true; return 'keep'; }
+        const c = items(f.xml, 'milestoneCriteriaFilterItems', 'field');
+        if (!c.n && !f.n) return 'keep';
+        nCrit += c.n; nForm += f.n; nKept += c.n ? c.left : 0;
+        const what = `the milestone “${sftkMdChildText(body, 'milestoneName') || '?'}”`;
+        if (!nf && c.n && hasText(body, 'criteriaBooleanFilter')) { logic = logic || what; return 'keep'; }
+        if (!nf && c.n && c.left === 0 && !hasText(body, 'milestoneCriteriaFormula')) { emptied = emptied || what; return 'keep'; }
+        return { body: c.xml };
+      });
+      const st = texts(ms.xml, 'entryStartDateField');
+      if (relKind) { cannotTell(relWhy(relKind)); break; }
+      if (!nf && st.n) { refuse('the process counts its start time from this field — a process cannot lose its start date; ⇄ Replace it with another date field, or 🗑 delete the process'); break; }
+      if (formulaCut) { refuse('a criteria formula of the process names the field — a formula cannot lose a reference; ⇄ Replace it, or edit the process in Setup → Entitlement Processes'); break; }
+      if (logic) { refuse(`the filter logic of ${logic} numbers its criteria — taking one out changes what the others mean; ⇄ Replace, or edit the process in Setup → Entitlement Processes`); break; }
+      if (emptied) { refuse(`the field is the only criterion of ${emptied} — with none left ${emptied === 'the exit criteria' ? 'the process would lose its own exit rule' : 'the milestone would apply to every record of the process'}; ⇄ Replace it, or 🗑 delete the process`); break; }
+      if (!nCrit && !nForm && !st.n) { refuse('no criterion, formula or start date of the process names the field — edit it in Setup → Entitlement Processes'); break; }
+      xml = st.xml;
+      if (nCrit) how.push(`exit and milestone criteria: ${plural(nCrit, 'line')} ${verb}${nf ? '' : `, ${plural(nKept, 'line')} kept beside ${nCrit === 1 ? 'it' : 'them'}`}`);
+      if (nForm) how.push(`criteria formulas: ${plural(nForm, 'reference')} ${verb}`);
+      if (nf && st.n) how.push(`start date field ${verb}`);
+      break;
+    }
     case 'ApprovalProcess': {
       let hits = 0, emptied = false, logic = false, formulaCut = false, relKind = null;
       const r = _sftkMdWalk(xml, 'entryCriteria', body => {
@@ -1742,7 +1785,7 @@ function sftkMdEditWays(type) {
   const t = {
     ValidationRule: 'rr', CustomField: 'r', LookupFilter: 'rr', WebLink: 'r', RestrictionRule: 'r', WorkflowFieldUpdate: 'r',
     WorkflowRule: 'rr', SharingCriteriaRule: 'rr', MatchingRule: 'rr', WorkflowAlert: 'rr', WorkflowOutboundMessage: 'rr', FieldSet: 'rr',
-    AssignmentRule: 'rr', AutoResponseRule: 'rr', EscalationRule: 'rr', ApprovalProcess: 'rr', DuplicateRule: 'rr',
+    AssignmentRule: 'rr', AutoResponseRule: 'rr', EscalationRule: 'rr', ApprovalProcess: 'rr', DuplicateRule: 'rr', EntitlementProcess: 'rr',
     CustomMetadataRecord: 'rr', CustomMetadataText: 'rr', LeadConvertSettings: 'rr',
     ListView: 'rr', CompactLayout: 'rr', QuickAction: 'rr', ValidationRuleInactive: 'r', PathAssistant: 'rr',
     GenAiPromptTemplate: 'r',

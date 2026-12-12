@@ -6132,6 +6132,17 @@ function sftkDeploySubmittedError(text, jobId) {
   return e;
 }
 
+// A status read that got no answer is told to the open pages as it happens (2026-12-11; the owner's run of
+// 2026-12-02 sat two minutes on one row with no word on why): the page then says that the org is not answering and
+// what to do, instead of a wait that only grows. misses = how many in a row (0 = it answers again). A page that is
+// not open, or does not listen, is no error.
+function sftkDeployTellMiss(orgUrl, jobId, misses) {
+  try {
+    const p = chrome.runtime.sendMessage({ type: 'SF_DEPLOY_STATUS_MISS', orgUrl, jobId: jobId || null, misses: Number(misses) || 0, waitSec: 8 });
+    if (p && typeof p.catch === 'function') p.catch(() => {});
+  } catch (_) { /* no page is listening */ }
+}
+
 async function sfMetadataDeploy(orgUrl, sid, zipBase64, testLevel, checkOnly) {
   // Decode base64 → raw bytes
   const binaryStr = atob(zipBase64);
@@ -6202,6 +6213,7 @@ async function sfMetadataDeploy(orgUrl, sid, zipBase64, testLevel, checkOnly) {
         throw unread(`Session expired while waiting for deployment ${jobId} — it was submitted and may still finish in Salesforce. Check Setup → Deployment Status before deploying again.`);
       }
       // a poll that could not be made is not a deployment that failed (QA 2026-11-11): the job is submitted
+      if (checkOnly !== true && typeof sftkDeployTellMiss === 'function') sftkDeployTellMiss(orgUrl, jobId, pollMisses + 1);   // a check sends no change: the page's note says "the change was sent"
       if (++pollMisses <= 5) continue;
       throw unread(stillRunning(String((e && e.message) || e)));
     }
@@ -6209,6 +6221,7 @@ async function sfMetadataDeploy(orgUrl, sid, zipBase64, testLevel, checkOnly) {
       if (++pollMisses <= 3) continue;
       throw unread(stillRunning(sfErrorMsg(statusRes.status, statusRes.body, statusUrl)));
     }
+    if (pollMisses && checkOnly !== true && typeof sftkDeployTellMiss === 'function') sftkDeployTellMiss(orgUrl, jobId, 0);   // it answers again
     pollMisses = 0;
 
     let payload;

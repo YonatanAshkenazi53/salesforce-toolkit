@@ -7663,6 +7663,10 @@ body.sftk-dark .fc-plan-way.on[data-kind="delete"] { background: #4a1b1f; color:
 /* in a run the list sits under the bar, full width; the stop stays beside the bar */
 .fc-plan-run { flex-wrap: wrap; }
 .fc-plan-run-list { flex: 1 1 100%; order: 3; max-width: none; margin-top: 4px; }
+/* "the org is not answering" (2026-12-11): above a run's list, or under the one row in work */
+.fc-plan-run-note { flex: 1 1 100%; order: 2; margin: 0; }
+.fc-org-silent { flex: 1 1 100%; margin-top: 4px; padding: 6px 9px; border: 1px solid var(--warning); border-radius: 6px; font-size: 11.5px; line-height: 1.45; color: var(--text); }
+.fc-item:has(> .fc-org-silent) { flex-wrap: wrap; }
 .fc-undoall-log ol.sftk-it-list { padding-left: 0; max-width: none; }
 .sftk-it-ok .sftk-it-name, .sftk-it-bad .sftk-it-name { font-weight: 500; }
 @media (prefers-reduced-motion: reduce) { .sftk-it-seg.now { animation: none; } }
