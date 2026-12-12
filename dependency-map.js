@@ -3696,7 +3696,9 @@ const DependencyMap = (() => {
 
   // 🧨 Blast radius panel — everything one flow touches + who calls IT,
   // ending in a plain-language delete/deactivate risk verdict.
-  function showBlastRadius(flow) {
+  function showBlastRadius(flow, orgUrl) {
+    // the org of the page that opened the panel: its ⛓ button opens flows in that org (the removed tree used to set it)
+    if (orgUrl) _lastOrgUrl = orgUrl;
     document.querySelector('.dep-blast-panel')?.remove();
     const refs = refsByFlowId[flow.Id];
     const callers = getParentsForApiName(flow.ApiName);
@@ -3736,7 +3738,7 @@ const DependencyMap = (() => {
     panel.querySelector('.dep-blast-close').addEventListener('click', () => panel.remove());
     panel.querySelector('.dep-blast-chain').addEventListener('click', () => {
       panel.remove();
-      showChainPanel(flow, _lastOrgUrl);
+      showChainPanel(flow, _lastOrgUrl || _scanOrgUrl);
     });
   }
 

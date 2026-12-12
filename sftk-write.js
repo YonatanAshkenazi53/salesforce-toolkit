@@ -73,6 +73,20 @@ async function _sftkWriteVerifiedCore(spec) {
     }
     // sent twice (a re-send after a 5xx) and refused the second time: not a plain refusal
     if (r.resent === true && typeof sftkWriteRefusalRead === 'function') {
+      // the org is asked, like for a submitted deploy: when it holds the change the first send was saved, and the
+      // write is done (and keeps its restore point in History); when it clearly does not, this is a refusal
+      let v = null;
+      if (typeof spec.verify === 'function') { try { v = await spec.verify(r); } catch (_) { v = null; } }
+      if (v && v.ok === true) {
+        out.accepted = true; out.verified = true; out.ok = true;
+        out.detail = v.detail === undefined ? null : v.detail;
+        out.text = `${describe} — sent twice (the first send got a server error, and Salesforce refused the second), and the org holds the change: verified by re-reading the org`;
+        return out;
+      }
+      if (v && v.ok === false) {
+        out.text = `${describe}: refused — ${String(r.error)}. It was sent twice (the first send got a server error), and the org, read again, does not show the change: fix what the refusal names, then run this again.`;
+        return out;
+      }
       out.resent = true;
       out.text = sftkWriteRefusalRead(describe, r).text;
       return out;

@@ -2125,7 +2125,7 @@ function buildGroupElement(label, versions, depMap, o) {
     const gov = versions.find(v => v.Status === 'Active') || versions[0];
     const tool = (text, title, run) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'flow-whole-btn flow-dep-btn'; b.textContent = text; b.title = title;
       b.addEventListener('click', e => { e.stopPropagation(); run(); }); groupInfo.appendChild(b); };
-    if (gov && typeof DependencyMap.showBlastRadius === 'function') tool('🧨', `Blast radius of ${label} (v${gov.VersionNumber}): the objects, fields, subflows, Apex and labels it touches, who calls it, and what deleting or switching it off risks`, () => DependencyMap.showBlastRadius(gov));
+    if (gov && typeof DependencyMap.showBlastRadius === 'function') tool('🧨', `Blast radius of ${label} (v${gov.VersionNumber}): the objects, fields, subflows, Apex and labels it touches, who calls it, and what deleting or switching it off risks`, () => DependencyMap.showBlastRadius(gov, orgUrl));
     if (gov && typeof DependencyMap.showChainPanel === 'function') tool('⛓', `Chain of ${label}: every flow it calls, down the whole tree, and every flow that calls it`, () => DependencyMap.showChainPanel(gov, orgUrl));
     const uses = _flowUses ? versions.reduce((n, v) => n + (_flowUses.counts[v.Id] || 0), 0) : 0;
     if (uses) { const c = document.createElement('span'); c.className = 'flow-uses-count'; c.textContent = `×${uses}`; c.title = `“${_flowUses.term}” is mentioned ${uses} time(s) in this flow's versions`; groupInfo.appendChild(c); }

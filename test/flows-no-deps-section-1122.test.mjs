@@ -84,7 +84,7 @@ describe('what the Dependencies view had, on the list', () => {
     expect(part.warn).toBe('This search read the text of 0 of 43 flow versions; the others were not searched. ↻ Rescan reads them all. 🔒 Managed-package flows are listed but hidden.');
   });
   it('each flow opens its blast radius and its chain; each version says who made and changed it', () => {
-    expect(PJ).toContain('() => DependencyMap.showBlastRadius(gov)');
+    expect(PJ).toContain('() => DependencyMap.showBlastRadius(gov, orgUrl)');   // 2026-12-12: the panel is told its org, for its chain button
     expect(PJ).toContain('() => DependencyMap.showChainPanel(gov, orgUrl)');
     const dates = extractFunction('popup.js', 'sftkFlowVersionDates');
     expect(dates({ CreatedDate: '2026-10-07T09:00:00.000+0000', CreatedBy: { Name: 'Dana' }, LastModifiedDate: '2026-11-02T10:00:00.000+0000', LastModifiedBy: { Name: 'Avi' } })).toBe('created 2026-10-07 by Dana · modified 2026-11-02 by Avi');

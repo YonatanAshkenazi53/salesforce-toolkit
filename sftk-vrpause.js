@@ -233,7 +233,9 @@ async function _sftkVpSwitch(sess, rules, wantOn, journal, send) {
     if (x.ok) return;
     if (x.accepted || !maybe.includes(rules[k])) { failed.push(x.text); return; }
     const isOn = seen ? seen.get(String(rules[k].id).slice(0, 15)) : undefined;
-    failed.push(`${x.text} — it may still have gone through, so it is treated as possibly OFF (${isOn === undefined ? 'the org could not be re-read for it' : `the org reads it ${isOn ? 'ON' : 'OFF'} now`})`);
+    // a re-sent switch-off (sftkWriteRefusalRead) says its own "check / run this again", which is not what happens here
+    const said = x.resent === true ? `${rules[k].name} (${rules[k].object}): sent twice — the first send got a server error with no clear answer, and Salesforce refused the second` : x.text;
+    failed.push(`${said} — it may still have gone through, so it is treated as possibly OFF (${isOn === undefined ? 'the org could not be re-read for it' : `the org reads it ${isOn ? 'ON' : 'OFF'} now`})`);
   });
   return { done: rules.filter((r, k) => batch.results[k] && batch.results[k].ok), failed, maybe };
 }
