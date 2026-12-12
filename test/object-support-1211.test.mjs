@@ -140,3 +140,48 @@ describe('the builder shows it where an object is picked', () => {
     expect(tokens.split('--c-critical-bg:').length).toBeGreaterThanOrEqual(3);   // light and dark
   });
 });
+
+// Review 2026-12-12. Two paths the first cut left open: a typed API name in another case got no verdict (no toast
+// on Set Root, no badge on the node), and the redraw for the late badges dropped a WHERE being typed.
+describe('the late badges do not cost the user what is on screen', () => {
+  const body = name => { const i = B.indexOf(`function ${name}(`); return B.slice(i, B.indexOf('\n}', i) + 2); };
+  it('a typed API name is found in any case, an exact name first', () => {
+    const list = [{ name: 'ContentVersion', sup: { level: 'no' } }, { name: 'Account', sup: { level: 'yes' } }];
+    const of = new Function('_bldObjCache', '_orgKey', '_editingProfile', `${body('_bldObjSupportOf')}\nreturn _bldObjSupportOf;`)({ k: list }, () => 'k', { sourceOrg: 'x' });
+    expect(of('ContentVersion').level).toBe('no');
+    expect(of('contentversion').level).toBe('no');
+    expect(of('ACCOUNT').level).toBe('yes');
+    expect(of('Nope__c')).toBe(null); expect(of('')).toBe(null);
+    const none = new Function('_bldObjCache', '_orgKey', '_editingProfile', `${body('_bldObjSupportOf')}\nreturn _bldObjSupportOf;`)({}, () => 'k', { sourceOrg: 'x' });
+    expect(none('Account')).toBe(null);   // no list: nothing is claimed
+  });
+  it('the redraw writes the WHERE being typed, and puts focus, caret and open lists back', () => {
+    const mkInput = (path, value) => ({ classList: { contains: c => c === 'ds-tree-where-input' }, dataset: { where: path }, value, selectionStart: 3, selectionEnd: 5,
+      focused: false, sel: null, focus() { this.focused = true; }, setSelectionRange(a, b) { this.sel = [a, b]; } });
+    const typed = mkInput('0', " Name LIKE 'A%' ");
+    let details = [{ open: false }, { open: true }], inputs = [mkInput('', ''), typed];
+    const area = { contains: el => inputs.includes(el), querySelectorAll: s => (s === 'details' ? details : inputs) };
+    const tree = { where: null, children: [{ where: null }] };
+    let redrawn = 0, whereAtRedraw;
+    const refreshTree = () => { redrawn++; whereAtRedraw = tree.children[0].where; details = [{ open: false }, { open: false }]; inputs = [mkInput('', ''), mkInput('0', "Name LIKE 'A%'")]; };
+    const run = (active, profile) => new Function('eid', 'document', '_editingProfile', 'getNodeByPath', 'refreshTree', `${body('_bldRefreshTreeKeeping')}\n_bldRefreshTreeKeeping();`)(
+      () => area, { activeElement: active }, profile, (root, p) => (p === '' ? root : root.children[Number(p)]), refreshTree);
+    run(typed, { tree });
+    expect(redrawn).toBe(1);
+    expect(whereAtRedraw).toBe("Name LIKE 'A%'");                 // written BEFORE the redraw, so the new box holds it
+    expect(tree.where).toBe(null);
+    expect(details.map(d => d.open)).toEqual([false, true]);      // the open list is open again
+    expect(inputs[1]).toMatchObject({ value: " Name LIKE 'A%' ", focused: true, sel: [3, 5] });
+    expect(inputs[0].focused).toBe(false);
+    // nothing focused in the tree: a plain redraw, no box is focused
+    run({ classList: { contains: () => false } }, { tree });
+    expect(redrawn).toBe(2); expect(inputs.some(i => i.focused)).toBe(false);
+    // no tree on screen: nothing is drawn
+    run(null, null); expect(redrawn).toBe(2);
+  });
+  it('the late list redraws through it, and only for the deployment it was read for', () => {
+    const fn = body('_bldEnsureObjSupport');
+    expect(fn).toContain("if (_editingProfile && _orgKey(_editingProfile.sourceOrg || '') === key) _bldRefreshTreeKeeping();");
+    expect(fn).not.toMatch(/\brefreshTree\(\)/);
+  });
+});

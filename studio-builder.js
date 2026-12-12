@@ -779,8 +779,39 @@ function bldObjectSupportBadge(sup, escFn) {
 // not hold the object (then no badge is shown, and nothing is claimed).
 function _bldObjSupportOf(objName) {
   const list = _bldObjCache[_orgKey((_editingProfile && _editingProfile.sourceOrg) || '')];
-  const hit = Array.isArray(list) && objName ? list.find(o => o.name === objName) : null;
+  if (!Array.isArray(list) || !objName) return null;
+  // Set Root takes a typed API name, and Salesforce reads it in any case: "contentversion" is ContentVersion.
+  const lc = String(objName).toLowerCase();
+  const hit = list.find(o => o.name === objName) || list.find(o => String(o.name).toLowerCase() === lc);
   return hit ? hit.sup : null;
+}
+
+// The object list arrives a moment after a saved deployment's tree is on screen, and the tree is redrawn for its
+// badges. A WHERE filter is written to the deployment when its box loses focus, and an open list (+ Add child
+// relationship) is a plain <details>: a bare refreshTree() here would drop the filter being typed and close the
+// list under the pointer. So the typed filter is written first, and focus, caret and open lists are put back.
+function _bldRefreshTreeKeeping() {
+  const area = eid('dsTreeArea');
+  if (!area || !_editingProfile || !_editingProfile.tree) return;
+  const act = document.activeElement;
+  const typing = act && act.classList && act.classList.contains('ds-tree-where-input') && area.contains(act)
+    ? { path: act.dataset.where, value: act.value, from: act.selectionStart, to: act.selectionEnd } : null;
+  if (typing) {
+    const node = getNodeByPath(_editingProfile.tree, typing.path);
+    if (node) node.where = typing.value.trim() || null;
+  }
+  const open = [...area.querySelectorAll('details')].map(d => d.open === true);
+  refreshTree();
+  const after = [...area.querySelectorAll('details')];
+  if (after.length === open.length) after.forEach((d, i) => { if (open[i] && !d.open) d.open = true; });
+  if (typing) {
+    const inp = [...area.querySelectorAll('.ds-tree-where-input')].find(i => i.dataset.where === typing.path);
+    if (inp) {
+      inp.value = typing.value;
+      inp.focus();
+      try { inp.setSelectionRange(typing.from, typing.to); } catch (_) { /* the caret goes to the end */ }
+    }
+  }
 }
 
 // A saved deployment opens on its tree, with no root picker to load the list: read it once for the badges of the
@@ -798,7 +829,7 @@ async function _bldEnsureObjSupport() {
     const res = await sendBg({ type: 'SF_REST_GET', orgUrl: sess.orgUrl, sid: sess.sid, path: 'services/data/v62.0/sobjects', _suppressError: true });
     if (!res || res.error || !Array.isArray(res.sobjects)) return;
     _bldObjCache[key] = bldObjectList(res.sobjects);
-    if (eid('dsTreeArea') && _editingProfile && _editingProfile.tree) refreshTree();
+    if (_editingProfile && _orgKey(_editingProfile.sourceOrg || '') === key) _bldRefreshTreeKeeping();   // not the tree of another deployment opened meanwhile
   } catch (_) { /* no list: no badge is shown, and nothing is claimed */ }
   finally { delete _bldObjSupLoading[key]; }
 }
