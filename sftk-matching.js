@@ -408,6 +408,20 @@ function sftkIdentityStrays(srcRecs, have, mem, NEW, cap) {
   return out;
 }
 
+// PURE. A ROOT scan with a record filter (2026-12-11): the source records no identity pairs with what the filtered
+// target read returned, as the Ids to ask the target's identity field for. A record written with data blending can
+// sit outside the filter in the target (the filter names the blended field), stamp and all. open = the source
+// records still unpaired; got = Set of source Ids (15 chars) a stamp already read answers. → { ids, more }
+function sftkIdentityStampAsk(open, got, cap) {
+  const out = { ids: [], more: 0 }, max = cap > 0 ? cap : 2000;
+  for (const sr of (Array.isArray(open) ? open : [])) {
+    const id = sr && sr.Id;
+    if (typeof id !== 'string' || !/^[a-zA-Z0-9]{18}$/.test(id) || (got && got.has(id.slice(0, 15)))) continue;
+    if (out.ids.length < max) out.ids.push(id); else out.more++;
+  }
+  return out;
+}
+
 // PURE. Every [srcId, tgtId] pair an engine answer carries, of every object — and they are taken OUT of the
 // summary (they live in the deployment's match memory, never in History). Mutates summary; returns the pairs.
 function sftkTakeIdPairs(summary) {
@@ -901,6 +915,7 @@ if (typeof globalThis !== 'undefined') {
   globalThis.sftkIdentityPrepass     = sftkIdentityPrepass;
   globalThis.sftkTakeIdPairs         = sftkTakeIdPairs;
   globalThis.sftkIdentityStrays      = sftkIdentityStrays;
+  globalThis.sftkIdentityStampAsk    = sftkIdentityStampAsk;
   globalThis.sftkPairSimilarityParts = sftkPairSimilarityParts;
   globalThis.sftkPairSimilarity      = sftkPairSimilarity;
   globalThis.sftkScanAccuracy        = sftkScanAccuracy;
