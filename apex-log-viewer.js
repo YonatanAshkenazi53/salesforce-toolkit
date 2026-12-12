@@ -21,6 +21,7 @@
   let _state    = null;     // { lines, shown, filter }
   let _payload  = null;     // raw stash from storage
   let _search   = null;     // { matches, idx, opts }
+  let _rp       = null;     // Replay, while it is on: { model, n, since, sel, bps, say } (sftk-apex-replay.js)
 
   // ── HTML escape ─────────────────────────────────────────
   // '=' → &#61; (renders identically): the page-wide Trusted Types sanitizer
@@ -63,7 +64,7 @@
   function _oneLogLine(ln, i) {
     const cls = _logLineClass(ln);
     const op  = _logDmlOp(ln);
-    return `<div class="adbg-log-line${cls ? ' ' + cls : ''}" data-ln="${i}">` +
+    return `<div class="adbg-log-line${cls ? ' ' + cls : ''}${_replayLineCls(i)}" data-ln="${i}">` +
            `<span class="adbg-ln-num">${i + 1}</span>` +
            `<span class="adbg-ln-txt">${op ? `<span class="adbg-op adbg-op-${op.toLowerCase()}" title="DML operation">${op}</span>` : ''}${_esc(ln) || '&nbsp;'}</span></div>`;
   }
@@ -261,6 +262,207 @@
     if (cntE) cntE.textContent = `${st.idx + 1} / ${st.matches.length}`;
   }
 
+  // ── Replay ──────────────────────────────────────────────
+  // The log stepped through like a debugger. sftk-apex-replay.js holds the
+  // model and answers every question (where a press goes, the stack, the
+  // variables); this part only draws. Log text reaches the page through
+  // textContent, never as markup.
+  const _el = (tag, cls, text) => {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  };
+  const _num = x => Number(x).toLocaleString('en-US');
+
+  // the marks of one line of the log view: the current step, a breakpoint
+  function _replayLineCls(i) {
+    if (!_rp || !_rp.model.count) return '';
+    const at = sftkReplayStepAtLine(_rp.model, i + 1);
+    if (at === -1) return '';
+    return (at === _rp.n ? ' alv-replay-cur' : '') + (_rp.bps.has(sftkReplayBpKey(_rp.model, at)) ? ' alv-bp' : '');
+  }
+
+  // put the marks on the lines already drawn (a breakpoint may sit on many lines: every pass of a loop)
+  function _replayMarks() {
+    const view = document.getElementById('alvLogView');
+    if (!view) return;
+    view.querySelectorAll('.adbg-log-line').forEach(el => {
+      const cls = _rp ? _replayLineCls(Number(el.dataset.ln)) : '';
+      el.classList.toggle('alv-replay-cur', cls.includes('alv-replay-cur'));
+      el.classList.toggle('alv-bp', cls.includes('alv-bp'));
+    });
+  }
+
+  function _replayToggle() {
+    const btn = document.getElementById('alvReplayBtn');
+    const bar = document.getElementById('alvReplayBar'), side = document.getElementById('alvReplaySide');
+    const view = document.getElementById('alvLogView');
+    if (!bar || !side || !view || typeof sftkReplayBuild !== 'function') return;
+    if (_rp) {
+      _rp = null;
+      bar.hidden = true; side.hidden = true;
+      view.classList.remove('alv-replay-on');
+      btn?.setAttribute('aria-pressed', 'false');
+      _replayMarks();
+      return;
+    }
+    const model = sftkReplayBuild((_payload && _payload.raw) || '');
+    _rp = { model, n: model.count ? 0 : -1, since: -1, sel: null, bps: new Map(), say: '' };
+    bar.hidden = false; side.hidden = false;
+    view.classList.add('alv-replay-on');
+    btn?.setAttribute('aria-pressed', 'true');
+    btn?.focus();   // out of the search box, where a key would be typed instead of stepping
+    bar.querySelectorAll('button[data-replay]').forEach(b => { b.disabled = !model.count; });
+    const notes = document.getElementById('alvReplayNotes');
+    notes.textContent = '';
+    for (const t of sftkReplayNotes(model)) notes.appendChild(_el('p', 'alv-replay-note', t));
+    _replayPaint(true);
+  }
+
+  // one press of the bar, or its key
+  function _replayGo(how) {
+    if (!_rp || !_rp.model.count) return;
+    if (how === 'bp') { _replayBp(_rp.model.ln[_rp.n] - 1); return; }
+    const from = _rp.n;
+    _rp.n = sftkReplayMove(_rp.model, from, how, _rp.bps);
+    _rp.since = from;
+    _rp.sel = null;
+    // C and Shift+C with no breakpoint that way stop at the end of the log: say so, or it reads as a breakpoint hit
+    const ranOut = (how === 'continue' || how === 'rewind') && _rp.n !== from && !_rp.bps.has(sftkReplayBpKey(_rp.model, _rp.n));
+    _rp.say = ranOut ? (how === 'continue'
+        ? 'No breakpoint was ahead, so this is the last step of the log. Set one with P or a click on a line number, then run back (Shift+C).'
+        : 'No breakpoint was behind, so this is the first step of the log. Set one with P or a click on a line number, then run forward (C).')
+      : _rp.n !== from ? ''
+      : (how === 'back' || how === 'rewind') ? 'This is the first step of the log: there is nothing before it. Step forward (N) from here.'
+      : 'This is the last step of the log: there is nothing after it. Step back (B), or run back to a breakpoint (Shift+C).';
+    _replayPaint(true);
+  }
+
+  // set or remove a breakpoint on one line of the log view (0-based, as data-ln)
+  function _replayBp(lnIdx) {
+    if (!_rp || !_rp.model.count) return;
+    const m = _rp.model;
+    let at = sftkReplayStepAtLine(m, lnIdx + 1), moved = false;
+    if (at === -1) { at = sftkReplayNearestStep(m, lnIdx + 1); moved = true; }
+    if (at === -1) {
+      _rp.say = `Log line ${_num(lnIdx + 1)} is not a step and no step follows it, so no breakpoint was set. Click the number of an earlier line.`;
+      _replayPaint(false);
+      return;
+    }
+    const key = sftkReplayBpKey(m, at);
+    if (_rp.bps.has(key)) {
+      _rp.bps.delete(key);
+      _rp.say = 'Breakpoint removed: ' + sftkReplayStepText(m, at) + '.';
+    } else {
+      _rp.bps.set(key, sftkReplayStepText(m, at));
+      _rp.say = (moved ? `Log line ${_num(lnIdx + 1)} is not a step: the breakpoint is on the next step, log line ${_num(m.ln[at])}. ` : '') +
+        'Breakpoint set: ' + sftkReplayStepText(m, at) + '. Run to it with C.';
+    }
+    _replayMarks();
+    _replayPaint(false);
+  }
+
+  function _replayPaint(scroll) {
+    const rp = _rp;
+    if (!rp) return;
+    const m = rp.model, view = document.getElementById('alvLogView');
+    const status = document.getElementById('alvReplayStatus');
+    const stackEl = document.getElementById('alvReplayStack'), varsEl = document.getElementById('alvReplayVars');
+    const bpsEl = document.getElementById('alvReplayBps'), varsH = document.getElementById('alvReplayVarsH');
+    stackEl.textContent = ''; varsEl.textContent = ''; bpsEl.textContent = '';
+    if (!m.count) {
+      status.textContent = 'Nothing to step through in this log: the note beside the log says what to set.';
+      stackEl.appendChild(_el('div', 'alv-replay-empty', 'No Apex steps in this log.'));
+      return;
+    }
+    // the current line: drawn (a filter hides it, so the filter is cleared; a far line needs its chunks), marked, in view
+    if (scroll && view && _state) {
+      const idx = m.ln[rp.n] - 1;
+      if (_state.filter) { document.getElementById('alvLogFilter').value = ''; _filter(''); }
+      let guard = 0;
+      while (_state.shown <= idx && _state.shown < _state.lines.length && guard++ < 10000) _appendChunk();
+      view.querySelectorAll('.alv-replay-cur').forEach(el => el.classList.remove('alv-replay-cur'));
+      const el = view.querySelector(`.adbg-log-line[data-ln="${idx}"]`);
+      if (el) { el.classList.add('alv-replay-cur'); el.scrollIntoView({ block: 'nearest' }); }
+    }
+    status.textContent = `Step ${_num(rp.n + 1)} of ${_num(m.count)} · log line ${_num(m.ln[rp.n])} · ${sftkReplayStepText(m, rp.n)}` + (rp.say ? ' · ' + rp.say : '');
+
+    // Call stack — the running frame first; a row shows that frame's variables
+    const stack = sftkReplayStack(m, rp.n);
+    const selId = rp.sel != null ? rp.sel : (stack.length ? stack[0].id : 0);
+    if (!stack.length) stackEl.appendChild(_el('div', 'alv-replay-empty', 'This step is outside any method or code unit.'));
+    stack.forEach((f, i) => {
+      const row = _el('button', 'alv-replay-row' + (f.id === selId ? ' is-sel' : ''));
+      row.type = 'button';
+      row.title = 'Show the variables of this frame';
+      row.appendChild(_el('span', '', f.n));
+      row.appendChild(_el('small', '', (f.src ? ' line ' + f.src : '') + (f.x ? ' · ' + f.x : '') + (i === 0 ? ' · running' : '')));
+      row.addEventListener('click', () => { rp.sel = f.id; _replayPaint(false); });
+      stackEl.appendChild(row);
+    });
+
+    // Variables — of the selected frame, then the statics; what changed since the step the user came from is marked
+    const selFrame = stack.find(f => f.id === selId);
+    varsH.textContent = selFrame ? 'Variables of ' + selFrame.n : 'Variables';
+    const vars = m.assigns ? sftkReplayVars(m, rp.n, rp.since, selId) : [];
+    if (!m.assigns) {
+      varsEl.appendChild(_el('div', 'alv-replay-empty', "No variable values in this log. Set Apex Code to FINEST in the Debugger's log levels, run the action again and open the new log."));
+    } else if (!vars.length) {
+      varsEl.appendChild(_el('div', 'alv-replay-empty', 'No variable exists yet at this step. Step forward (N) until one is declared or assigned.'));
+    }
+    for (const v of vars) {
+      const row = _el('div', 'alv-var' + (v.changed ? ' alv-var-changed' : ''));
+      row.appendChild(_el('span', 'alv-var-name', v.name));
+      row.appendChild(_el('small', '', (v.type ? ' ' + v.type : '') + (v.scope === 'static' ? ' · static' : '')));
+      if (v.changed) row.appendChild(_el('span', 'alv-var-tag', 'changed'));
+      const val = v.set ? v.value : '(nothing assigned yet)';
+      row.appendChild(_el('span', 'alv-var-val', val.length > 4000 ? val.slice(0, 4000) + ` … (${_num(val.length - 4000)} more characters; find the line in the log for all of it)` : val));
+      if (v.changed && v.wasSet) row.appendChild(_el('span', 'alv-var-was', (rp.since > rp.n ? 'at the later step: ' : 'was: ') + (v.was.length > 600 ? v.was.slice(0, 600) + ' …' : v.was)));
+      varsEl.appendChild(row);
+    }
+
+    // Breakpoints
+    if (!rp.bps.size) {
+      bpsEl.appendChild(_el('div', 'alv-replay-empty', 'None. Click a line number in the log, or press P on the current step. A breakpoint on a line of code stops every time that line runs.'));
+    }
+    for (const [key, label] of rp.bps) {
+      const row = _el('div', 'alv-bp-row');
+      row.appendChild(_el('span', '', label));
+      const rm = _el('button', '', 'Remove');
+      rm.type = 'button';
+      rm.addEventListener('click', () => { rp.bps.delete(key); rp.say = 'Breakpoint removed: ' + label + '.'; _replayMarks(); _replayPaint(false); });
+      row.appendChild(rm);
+      bpsEl.appendChild(row);
+    }
+  }
+
+  function _bindReplay() {
+    document.getElementById('alvReplayBtn')?.addEventListener('click', _replayToggle);
+    document.getElementById('alvReplayBar')?.addEventListener('click', e => {
+      const b = e.target.closest('button[data-replay]');
+      if (b) _replayGo(b.dataset.replay);
+    });
+    // a click on a line number sets or removes a breakpoint there
+    document.getElementById('alvLogView')?.addEventListener('click', e => {
+      if (!_rp) return;
+      const num = e.target.closest('.adbg-ln-num');
+      const line = num && num.closest('.adbg-log-line');
+      if (line) _replayBp(Number(line.dataset.ln));
+    });
+    // the keys of the bar — only while Replay is on, and never while typing in a box
+    const KEYS = { n: 'forward', b: 'back', o: 'over', u: 'out', c: 'continue', p: 'bp' };
+    document.addEventListener('keydown', e => {
+      if (!_rp || e.ctrlKey || e.metaKey || e.altKey) return;
+      const t = e.target;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+      const how = KEYS[String(e.key || '').toLowerCase()];
+      if (!how) return;
+      e.preventDefault();
+      _replayGo(how === 'continue' && e.shiftKey ? 'rewind' : how);
+    });
+  }
+
   // ── Header / actions ────────────────────────────────────
   function _renderHeader(p) {
     const meta = p.meta || {};
@@ -446,6 +648,7 @@
     _renderHeader(payload);
     _bindActions(payload);
     _bindControls();
+    _bindReplay();
     _renderInitial(payload.raw || '');
     _applyFont();   // restore the user's preferred log text size
 
