@@ -2436,10 +2436,12 @@ function sftkProbeObjPickHtml(objs, rootObj) {
 // left: [{ obj, ins, upd, sent }] — sent = records of that object the dry run sent all the same (new parents).
 function sftkProbeLeftOutLine(left) {
   const f = v => Number(v).toLocaleString('en-US');
-  const l = (left || []).filter(x => x && x.obj && (x.ins || x.upd));
-  if (!l.length) return '';
+  const all = (left || []).filter(x => x && x.obj);
+  const l = all.filter(x => x.ins || x.upd);
+  const sent = all.filter(x => Number(x.sent) > 0).map(x => `${f(x.sent)} ${x.obj}`);
+  // unticked, and nothing of it was left out: every record of it in this run is a new parent of a ticked record
+  if (!l.length) return sent.length ? `${sent.join(' and ')} record(s) were sent although their object was unticked in the dry run's dialog: they are new parents of ticked records, which cannot be checked without them. To leave them out, untick the child object too.` : '';
   const part = x => `${x.obj} (${[x.ins ? `${f(x.ins)} insert(s)` : '', x.upd ? `${f(x.upd)} update(s)` : ''].filter(Boolean).join(', ')})`;
-  const sent = l.filter(x => Number(x.sent) > 0).map(x => `${f(x.sent)} ${x.obj}`);
   return `Left out of this dry run, and still selected for the real run: ${l.map(part).join(' · ')}. Their object was unticked in the dry run's dialog.${sent.length ? ` ${sent.join(' and ')} record(s) were sent all the same: they are new parents of ticked records, which cannot be checked without them.` : ''} To check what was left out, press Dry run again and leave the object ticked.`;
 }
 // PURE. The updates of the SOURCE a dry run does not send, per object, and what to do about them (owner 2026-11-28:
@@ -2980,7 +2982,12 @@ async function runReconcile(profile, objType, buckets, opts) {
   const childDelTotal = childActs.reduce((s, a) => s + a.delIds.length, 0);
   const anyChildAct = childActs.some(a => a.groupA.length || a.groupB.length || a.groupC.length || a.sel.relink.size || a.ovwIds.length || a.delIds.length);
 
-  if (!pushIds.length && !ovwIds.length && !updSrcIds.length && !delIds.length && !pullIds.length && !anyChildAct) return;
+  if (!pushIds.length && !ovwIds.length && !updSrcIds.length && !delIds.length && !pullIds.length && !anyChildAct) {
+    // review 2026-12-12: the ticked objects held only the new parents of the unticked objects' records, so nothing is
+    // left to send. It ended here without a word after the dialog was confirmed.
+    if (_pOff) showToast('The dry run was not started: the objects left ticked held only the new parents of records of the unticked objects, so nothing was left to check. Nothing was switched off and nothing was sent. Press Dry run again and leave the child object ticked.', 'warning', 10000);
+    return;
+  }
 
   // ⛓ THE PARENTS THIS RUN BRINGS ALONG (2026-12-07) — asked before the confirmation, which lists them. Reads only.
   let bring = { steps: [], notes: [] };
@@ -3170,7 +3177,8 @@ async function runReconcile(profile, objType, buckets, opts) {
     updSrcIds.length ? (typeof sftkProbeSrcUpdLine === 'function' ? sftkProbeSrcUpdLine({ [objType]: updSrcIds.length }) : `${updSrcIds.length} update(s) of the source`) : '',
   ].filter(Boolean) : [];
   // 🧪 what the dialog's object ticks left out; sent = the records of that object that travelled all the same (new parents)
-  const probeLeftOut = _pSel.left.map(l => ({ ...l, sent: (l.obj === objType ? onePass.ins[''].size : 0) + childActs.filter(a => (a.node.objectType || a.node.childSObject) === l.obj).reduce((t, a) => t + a.groupA.length + a.groupB.length + a.groupC.length, 0) }));
+  // review 2026-12-12: an unticked object with no tick of its own (only new parents of ticked records) is named too
+  const probeLeftOut = [..._pSel.left, ...(_pOff ? [..._pOff].filter(o => !_pSel.left.some(l => l.obj === o)).map(o => ({ obj: o, ins: 0, upd: 0 })) : [])].map(l => ({ ...l, sent: (l.obj === objType ? onePass.ins[''].size : 0) + childActs.filter(a => (a.node.objectType || a.node.childSObject) === l.obj).reduce((t, a) => t + a.groupA.length + a.groupB.length + a.groupC.length, 0) }));
   const probeLeftLine = (probeLeftOut.length && typeof sftkProbeLeftOutLine === 'function') ? sftkProbeLeftOutLine(probeLeftOut) : '';
   const probeInserts = PROBE ? (onePass.ins[''].size + childActs.reduce((t, a) => t + a.groupA.length + a.groupB.length + a.groupC.length, 0) + ovwIds.length + childActs.reduce((t, a) => t + a.ovwIds.length, 0) + bringN) : 0;   // everything the dry run sends: inserts and (2026-11-26) updates
   if (PROBE && _pOff) {
@@ -3491,7 +3499,7 @@ async function runReconcile(profile, objType, buckets, opts) {
   // and the records it would write (owner 2026-12-06, on a dry run's drawer: "in the show records, we show only failed")
   const noteRecs = (o, kind, list, opt) => { sftkRunRecsAdd(runRecs, o, kind, list, opt); };
   // a dry run's inserts were rolled back, so they are known by their SOURCE record
-  const noteWould = (o, s) => { if (PROBE && s) { sftkRunRecsAdd(runRecs, o, 'written', s.wouldSourceIds, { side: 'src' }); sftkRunRecsAdd(runRecs, o, 'unsent', s.unsentSourceIds, { side: 'src' }); } };   // 2026-12-11: + the records not sent, each with its own reason
+  const noteWould = (o, s) => { if (PROBE && s) { sftkRunRecsAdd(runRecs, o, 'written', s.wouldSourceIds, { side: 'src' }); sftkRunRecsAdd(runRecs, o, 'unsent', s.unsentSourceIds, { side: 'src' }); const more = Array.isArray(s.unsentSourceIds) ? (Number(s.unsentTotal) || 0) - s.unsentSourceIds.length : 0; if (more > 0 && runRecs[o] && runRecs[o].more) runRecs[o].more.unsent = (runRecs[o].more.unsent || 0) + more; } };   // 2026-12-11: + the records not sent, each with its own reason
   const runSrcOf = new Map();   // target id -> source id of every insert of this run (the engine's idPairs, read before they are folded away)
   // Failure refs: failed INSERTS link to the SOURCE record (nothing exists in
   // target); failed UPDATES link to the TARGET record (PATCH refused).

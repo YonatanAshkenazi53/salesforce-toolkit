@@ -2136,7 +2136,7 @@ function sftkProbeChildVerdicts(subs, verdict, maxSubs) {
   const subOf = new Map(list.map(s => [s.ref, s]));
   const rowOf = new Map(list.map(s => [s.ref, new Map((s.rows || []).map(r => [r.srcId, r]))]));
   const stateOf = (ref, id) => ((verdict && verdict.get(ref) && verdict.get(ref).get(id)) || {});
-  const name = (ref, id) => { const r = rowOf.get(ref) && rowOf.get(ref).get(id); return `${subOf.get(ref).objType} ${(r && r.label) || id}`; };
+  const name = (ref, id) => { const r = rowOf.get(ref) && rowOf.get(ref).get(id); return `${subOf.get(ref).objType} ${(r && r.label) || ((subOf.get(ref).earlierLabel || {})[id]) || id}`; };
   const reason = v => { const t = ((v && v.errors) || []).map(e => e && (e.message || e.statusCode)).filter(Boolean).join('; ').replace(/\s+/g, ' '); return t ? (t.length > 240 ? t.slice(0, 240) + '…' : t) : 'Salesforce gave no reason'; };
   // the record above this one that keeps it out: refused itself, or written by an earlier step and rolled back
   const cause = (row, seen) => {
@@ -2163,12 +2163,16 @@ function sftkProbeChildVerdicts(subs, verdict, maxSubs) {
     else if (st === 'cascade') {
       const c = cause(row, new Set());
       if (!c) text = 'not sent: a record it points at would not be written in this run — see the refused records of the objects above it, fix them and check again';
-      else if (c.kind === 'earlier') text = `not checked: it points at a ${subOf.get(c.ref).objType} record an earlier step of this run writes, and a dry run rolls that record back — deploy that parent first, then check again`;
+      else if (c.kind === 'earlier') text = `not checked: its parent ${name(c.ref, c.id)} points at a record an earlier step of this run writes, and a dry run rolls that record back — deploy that record first, then check again`;
       else if (c.via) text = `not sent: its parent ${name(c.via.ref, c.via.id)} was not sent either, because ${name(c.ref, c.id)} above it was refused (${reason(c.v)}) — fix ${name(c.ref, c.id)} and check again`;
       else text = `not sent: its parent ${name(c.ref, c.id)} was refused (${reason(c.v)}) — fix the parent and check again`;
     }
+    // no transaction took it (review 2026-12-11): the count of transactions ran out, or its parents alone fill one
+    else if (st === 'unreached' && stateOf(s.ref, row.srcId).left) text = 'not checked: it did not fit the rolled-back transactions one dry run sends — dry-run fewer records or fewer objects at a time, then check again';
     if (text) (out[s.ref] = out[s.ref] || {})[row.srcId] = text;
   }
+  // the rows set aside themselves (they are not in rows): review 2026-12-11, they were a count and no record was named
+  for (const s of list) for (const id of (s.earlier || [])) (out[s.ref] = out[s.ref] || {})[id] = 'not checked: it points at a record an earlier step of this run writes, and a dry run rolls that record back, so there is no id to point at — deploy that record first, then check again';
   return out;
 }
 
@@ -3391,7 +3395,8 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
           const allRows = chunk.map((rec, k) => { const { attributes, ...payload } = rec; return { srcId: recs[i + k].Id, payload, label: recLabel(i + k, recs[i + k].Id) }; });
           probeSubs.push({ ref, objType, upsertField: useUpsert ? upsertField : null, node,
             rows: allRows.filter(r => !probeEarlierRows.has(r.srcId)),
-            earlier: allRows.filter(r => probeEarlierRows.has(r.srcId)).map(r => r.srcId) });
+            earlier: allRows.filter(r => probeEarlierRows.has(r.srcId)).map(r => r.srcId),
+            earlierLabel: Object.fromEntries(allRows.filter(r => probeEarlierRows.has(r.srcId)).map(r => [r.srcId, r.label])) });
           probeNodeInfo.set(node, { ref, total: chunk.length, sampledOf: probeSampledOf });
           if (probeEarlier) for (const r of allRows) probeEarlier[r.srcId] = true;
           return chunk.map((rec, k) => ({ success: true, id: sftkProbeToken(ref, recs[i + k].Id), probe: true }));
@@ -4011,10 +4016,17 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
       // The first verdict a record gets stands: a parent sent again in a later transaction (for the children that
       // did not fit beside it) is not judged twice.
       const setV = (ref, id, v) => { const vm = verdict.get(ref), cur = vm.get(id); if (!cur || cur.state === 'unreached') vm.set(id, v); };
-      const plan = sftkProbeWindows(live, PL.sample, PL.maxWindows, PL.maxSubs);
+      // review 2026-12-11: with more than PL.maxSubs objects the parents travel again with every further group of
+      // objects, so the same records need that many times the transactions. With the budget of one group, 5,000
+      // parents and 7 child objects left 3 whole objects "not reached".
+      const liveSubs = live.filter(s => s.rows.length).length;
+      const winMax = PL.maxWindows * (liveSubs > PL.maxSubs ? Math.ceil((liveSubs - 1) / (PL.maxSubs - 1)) : 1);
+      const plan = sftkProbeWindows(live, PL.sample, winMax, PL.maxSubs);
       probeResult.windows = plan.windows.length;
       // a row whose own chain of parents is deeper than one transaction: named as such, never "not reached"
+      for (const [ref, ids] of Object.entries(plan.left || {})) for (const id of ids) verdict.get(ref).set(id, { state: 'unreached', left: true });
       for (const [ref, ids] of Object.entries(plan.deep || {})) for (const id of ids) verdict.get(ref).set(id, { state: 'deep' });
+      probeResult.maxWindows = winMax;
       probeResult.left = Object.values(plan.left).reduce((t, a) => t + a.length, 0) - Object.values(plan.deep || {}).reduce((t, a) => t + a.length, 0);
       try {
         for (let w = 0; w < plan.windows.length; w++) {
@@ -4192,8 +4204,10 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
         const agg = probeResult.byObj[o] = probeResult.byObj[o] || { probed: 0, wouldWrite: 0, refused: 0, cascade: 0, unreached: 0, earlier: 0, sampledOf: 0 };
         const info = probeNodeInfo.get(s.node) || {};
         if (info.sampledOf) agg.sampledOf += info.sampledOf;
-        for (const _id of (s.earlier || [])) { agg.probed++; agg.earlier++; }
         if (!summary[o]) summary[o] = { created: 0, failed: 0 };
+        // every record that was not sent is counted; the first 200 an object are named
+        const noteUnsent = (id, label, text) => { summary[o].probeUnsentN = (summary[o].probeUnsentN || 0) + 1; const u = summary[o].probeUnsent = summary[o].probeUnsent || []; if (u.length < 200) u.push({ id, label: label || id, error: text }); };
+        for (const _id of (s.earlier || [])) { agg.probed++; agg.earlier++; const t = (unsentWhy[s.ref] || {})[_id]; if (t) noteUnsent(_id, (s.earlierLabel || {})[_id], t); }
         const fails = summary[o].probeFailed = summary[o].probeFailed || [];
         for (const row of s.rows) {
           const v = vm.get(row.srcId) || { state: 'unreached' };
@@ -4201,7 +4215,7 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
           const noLink = (noLinkNote && (row.payload[linkTgt] == null || row.payload[linkTgt] === '')) ? noLinkNote : '';
           if (noLink && (v.state === 'ok' || v.state === 'refused')) agg.noLink = (agg.noLink || 0) + 1;
           const unsent = (unsentWhy[s.ref] || {})[row.srcId];
-          if (unsent) { const u = summary[o].probeUnsent = summary[o].probeUnsent || []; if (u.length < 200) u.push({ id: row.srcId, label: row.label || row.srcId, error: unsent }); }
+          if (unsent) noteUnsent(row.srcId, row.label, unsent);
           // the records that would be written are named too, the first 200 an object (owner 2026-12-06: "in the show records, we show only failed")
           if (v.state === 'ok') { agg.wouldWrite++; const w = summary[o].probeWould = summary[o].probeWould || []; if (w.length < 200) w.push({ id: row.srcId, label: row.label || row.srcId, ...(noLink ? { note: noLink } : {}) }); }
           else if (v.state === 'refused') {
@@ -4226,14 +4240,14 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
         delete s.probeFailed;
         if (s.probeWould && s.probeWould.length) s.wouldSourceIds = s.probeWould;
         delete s.probeWould;
-        if (s.probeUnsent && s.probeUnsent.length) s.unsentSourceIds = s.probeUnsent;
-        delete s.probeUnsent;
+        if (s.probeUnsent && s.probeUnsent.length) { s.unsentSourceIds = s.probeUnsent; s.unsentTotal = s.probeUnsentN || s.probeUnsent.length; }
+        delete s.probeUnsent; delete s.probeUnsentN;
         postRunProgress({ phase: 'probeDone', obj: o, ...agg });
         diagnostics.push(`🧪 ${o}: ${agg.probed} record(s) in a transaction Salesforce rolled back — ${agg.wouldWrite} would be written, ${agg.refused} refused${agg.cascade ? `, ${agg.cascade} not checked (their parent would be refused)` : ''}${agg.earlier ? `, ${agg.earlier} not checked (they point at a record an earlier step of this run creates)` : ''}${agg.unreached ? `, ${agg.unreached} not reached` : ''}${agg.deep ? `, ${agg.deep} not checked (deeper than ${PL.maxSubs} object levels)` : ''}${agg.sampledOf ? ` · a sample: the first ${agg.probed} of ${agg.sampledOf}` : ''}.`);
         if (agg.deep) diagnostics.push(`🧪 ${o}: ${agg.deep} record(s) were not checked — with their parents they span more than ${PL.maxSubs} object levels, the most Salesforce takes in one rolled-back transaction. Every level above them was checked. To check these too: deploy the upper levels first (a parent already in the target is not a level), then run the dry run again.`);
         if (agg.noLink) diagnostics.push(`🧪 ${o}: ${agg.noLink} child-first record(s) were checked without their parent link — the link is written after the insert, which a dry run rolls back. To have the link checked, set ${o} to parent first in the deployment and run the dry run again.`);
       }
-      if (probeResult.left) diagnostics.push(`🧪 ${probeResult.left} record(s) were not checked: they did not fit the ${PL.maxWindows} rolled-back transactions a dry run sends.`);
+      if (probeResult.left) diagnostics.push(`🧪 ${probeResult.left} record(s) were not checked: they did not fit the ${probeResult.maxWindows || PL.maxWindows} rolled-back transactions a dry run sends. To check them, dry-run fewer records or fewer objects at a time.`);
       diagnostics.push(`🧪 Dry run limits: every selected record up to ${PL.sample * PL.maxWindows} per object, ${PL.sample} per object in each rolled-back transaction (${probeResult.windows} here); a record of one transaction is not seen by the rules of another; triggers and flows really ran and were rolled back with the transaction (their e-mails and queued jobs were cancelled too; the one exception is a platform event set to “Publish Immediately”, which was sent for real); 🔗 lookups connected after insert and 📎 files were not checked; row locks and limits at full volume can still differ; records that duplicate ANOTHER RECORD OF THIS RUN are looked for by sending the records that passed again in calls that stand for the real run’s batches — a different batch size in the real run can change which of them are refused.`);
     } else {
       diagnostics.push('🧪 dry run: nothing to send — no record reached a write.');

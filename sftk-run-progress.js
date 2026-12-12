@@ -141,7 +141,8 @@ function sftkRunProgressReduce(state, evt, now) {
       // parents, then under existing ones): the card adds them up
       const prev = c.verdict || { probed: 0, wouldWrite: 0, refused: 0, cascade: 0, unreached: 0, sampledOf: 0 };
       c.verdict = { probed: prev.probed + n('probed'), wouldWrite: prev.wouldWrite + n('wouldWrite'), refused: prev.refused + n('refused'),
-        cascade: prev.cascade + n('cascade') + n('earlier'), unreached: prev.unreached + n('unreached'), sampledOf: prev.sampledOf + n('sampledOf') };
+        cascade: prev.cascade + n('cascade') + n('earlier'), unreached: prev.unreached + n('unreached'), sampledOf: prev.sampledOf + n('sampledOf'),
+        deep: (Number(prev.deep) || 0) + n('deep') };   // 2026-12-11: more object levels than one transaction takes, not checked
       c.done = c.verdict.probed; if (!c.total) c.total = c.verdict.probed;
       c.failed = c.verdict.refused; c.created = c.verdict.wouldWrite;
       c.finished = true;
@@ -209,7 +210,8 @@ function sftkRunProgressCardText(c, now) {
     const v = c.verdict;
     const ub = Number(c.unbuilt) || 0;   // selected, never built: the stop came first (2026-11-15)
     if (v) {
-      const bad = v.refused + v.cascade + v.unreached + ub;
+      const dp = Number(v.deep) || 0;
+      const bad = v.refused + v.cascade + v.unreached + ub + dp;
       out.icon = bad ? '⚠' : '✅'; out.pct = 100;
       out.failPct = v.probed ? Math.min(100, Math.round(bad / v.probed * 100)) : 0;
       // 2026-11-15: records Salesforce never got to are named, with their count — "5 checked · 5 not reached"
@@ -218,7 +220,7 @@ function sftkRunProgressCardText(c, now) {
         : v.unreached ? `dry run stopped — ${sftkRunFmtN(v.unreached)} not reached`
         : ub ? `dry run stopped — ${sftkRunFmtN(ub)} never checked`
         : bad ? 'dry run: not every record was checked' : 'dry run: every record would be written';
-      out.numsText = `${sftkRunFmtN(v.probed)} ${v.unreached ? 'in the dry run' : 'checked'} · ${sftkRunFmtN(v.wouldWrite)} would be written${v.refused ? ` · ${sftkRunFmtN(v.refused)} refused` : ''}${v.cascade ? ` · ${sftkRunFmtN(v.cascade)} not checked (parent refused)` : ''}${v.unreached ? ` · ${sftkRunFmtN(v.unreached)} not reached` : ''}${v.sampledOf ? ` · a sample of ${sftkRunFmtN(v.sampledOf)}` : ''}${ub ? ` · ${sftkRunFmtN(ub)} more selected, never checked` : ''}`;
+      out.numsText = `${sftkRunFmtN(v.probed)} ${v.unreached ? 'in the dry run' : 'checked'} · ${sftkRunFmtN(v.wouldWrite)} would be written${v.refused ? ` · ${sftkRunFmtN(v.refused)} refused` : ''}${v.cascade ? ` · ${sftkRunFmtN(v.cascade)} not checked (parent refused)` : ''}${v.unreached ? ` · ${sftkRunFmtN(v.unreached)} not reached` : ''}${dp ? ` · ${sftkRunFmtN(dp)} not checked (more than 5 object levels deep)` : ''}${v.sampledOf ? ` · a sample of ${sftkRunFmtN(v.sampledOf)}` : ''}${ub ? ` · ${sftkRunFmtN(ub)} more selected, never checked` : ''}`;
       out.alive = false;
       return out;
     }

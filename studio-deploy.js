@@ -3515,6 +3515,10 @@ function sftkProbeHint(last) {
     return { cls: 'ds-rec-tag-fail', title: 'The dry run of these inserts checked no record — the run log and History say why. Nothing was written.',
       text: '🧪 dry run: no record was checked' };
   }
+  // review 2026-12-12: a dry run that refused nothing and could not check some records read "0 would be refused",
+  // under a title that said Salesforce refused some of them
+  if (!n('refused') && (n('cascade') + n('deep'))) return { cls: 'ds-rec-tag-fail', title: 'A dry run of exactly these inserts: Salesforce refused none of them, and some records could not be checked. The dry run result names each one and what to do.',
+    text: `🧪 dry run: ${f(n('cascade') + n('deep'))} not checked` };
   return { cls: 'ds-rec-tag-fail', title: 'A dry run of exactly these inserts: Salesforce refused some of them. The run log and History name each one.',
     text: `🧪 dry run: ${f(n('refused'))} would be refused${(n('cascade') + n('deep')) ? `, ${f(n('cascade') + n('deep'))} not checked` : ''}` };
 }

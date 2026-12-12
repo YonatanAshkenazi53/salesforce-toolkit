@@ -183,7 +183,7 @@ describe('a verdict of its own for every record that was not sent (sftkProbeChil
       { srcId: 'C2', label: 'Bob', payload: { AccountId: tok('n0', 'A2') } },
       { srcId: 'C3', label: 'Cy', payload: { AccountId: tok('n9', 'X1') } }] },
     { ref: 'n2', objType: 'Case', rows: [{ srcId: 'K1', label: '00001', payload: { ContactId: tok('n1', 'C1') } }, { srcId: 'K2', label: '00002', payload: { ContactId: tok('n1', 'C2') } }] },
-    { ref: 'n9', objType: 'Campaign', earlier: ['X1'], rows: [] },
+    { ref: 'n9', objType: 'Campaign', earlier: ['X1'], earlierLabel: { X1: 'Spring' }, rows: [] },
   ];
   const verdict = new Map([
     ['n0', new Map([['A1', { state: 'refused', errors: [{ statusCode: 'FIELD_CUSTOM_VALIDATION_EXCEPTION', message: 'Total may not\n be 7' }] }], ['A2', { state: 'ok' }]])],
@@ -200,9 +200,19 @@ describe('a verdict of its own for every record that was not sent (sftkProbeChil
     expect(out.n2.K1).toBe('not sent: its parent Contact Ann was not sent either, because Account Acme above it was refused (Total may not be 7) — fix Account Acme and check again');
   });
   it('a record behind a parent an earlier step writes is "not checked", not "refused"', () => {
-    expect(out.n1.C3).toContain('not checked: it points at a Campaign record an earlier step of this run writes');
-    expect(out.n1.C3).toContain('deploy that parent first, then check again');
+    // review 2026-12-11: X1 is a record of THIS step that points at an earlier step's record; C3 hangs under X1
+    expect(out.n1.C3).toBe('not checked: its parent Campaign Spring points at a record an earlier step of this run writes, and a dry run rolls that record back — deploy that record first, then check again');
     expect(out.n1.C3).not.toContain('refused');
+  });
+  it('the record set aside itself has a line too (it was a count, and no record was named)', () => {
+    expect(out.n9.X1).toContain('not checked: it points at a record an earlier step of this run writes');
+    expect(out.n9.X1).toContain('deploy that record first, then check again');
+  });
+  it('a record no transaction took says so and what to do; one the run merely did not get to has no such line', () => {
+    const v = new Map([['n0', new Map([['A1', { state: 'unreached', left: true }], ['A2', { state: 'unreached' }]])]]);
+    const o = eng.sftkProbeChildVerdicts(subs.slice(0, 1), v, 5);
+    expect(o.n0.A1).toBe('not checked: it did not fit the rolled-back transactions one dry run sends — dry-run fewer records or fewer objects at a time, then check again');
+    expect(o.n0.A2).toBeUndefined();
   });
   it('a record deeper than one transaction says so and what to do', () => {
     expect(out.n2.K2).toContain('more than 5 object levels');
@@ -367,8 +377,84 @@ describe('the result of the page: too deep, child-first, not sent', () => {
     const s = dep.sftkDeployNextStep({ selected: 5, probe: pk.kind, out: pk.out, tgt: 'UAT' });
     expect(s.text).toContain('refused none of the 5 records, and could not check every one of them');
     expect(s.text).toContain('The result names the ones it did not check and what to do');
-    expect(dep.sftkProbeHint(last).text).toContain('2 not checked');
+    expect(dep.sftkProbeHint(last).text).toBe('🧪 dry run: 2 not checked');   // not "0 would be refused"
+    expect(dep.sftkProbeHint(last).title).not.toContain('refused some');
+    expect(dep.sftkProbeHint({ status: 'partial', totals: { probed: 5, would: 2, refused: 1, cascade: 0, deep: 2 } }).text).toBe('🧪 dry run: 1 would be refused, 2 not checked');
     // a refusal still reads as before
     expect(dep.sftkDeployNextStep({ selected: 5, probe: 'refused', out: 2, tgt: 'UAT' }).text).toContain('2 of the 5 records would be left out');
+  });
+});
+
+// ── review 2026-12-11: what the first pass of this work left out ──────────
+import { readFileSync } from 'node:fs';
+const read = f => readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
+describe('review: more objects need more transactions, not fewer records checked', () => {
+  const wideN = (roots, kids) => [{ ref: 'n0', objType: 'Account', rows: Array.from({ length: roots }, (_, i) => ({ srcId: `A${i}`, payload: { Name: 'a' } })) },
+    ...Array.from({ length: kids }, (_, k) => ({ ref: `n${k + 1}`, objType: `Kid${k + 1}`, rows: Array.from({ length: roots }, (_, i) => ({ srcId: `K${k + 1}_${i}`, payload: { AccountId: tok('n0', `A${i}`) } })) }))];
+  it('with the budget of a deployment of 5 objects, whole child objects were never reached', () => {
+    // 6 parents, 2 a transaction, 3 transactions: enough for 5 objects, and objects 6 to 8 got none
+    const p = eng.sftkProbeWindows(wideN(6, 7), 2, 3, 5);
+    expect(Object.keys(p.left).sort()).toEqual(['n5', 'n6', 'n7']);
+  });
+  it('the engine gives every further group of objects the same budget again', () => {
+    const p = eng.sftkProbeWindows(wideN(6, 7), 2, 3 * Math.ceil((8 - 1) / (5 - 1)), 5);
+    expect(p.left).toEqual({}); expect(p.windows).toHaveLength(6);
+    const BG = read('background.js');
+    expect(BG).toContain('const winMax = PL.maxWindows * (liveSubs > PL.maxSubs ? Math.ceil((liveSubs - 1) / (PL.maxSubs - 1)) : 1);');
+    expect(BG).toContain('const plan = sftkProbeWindows(live, PL.sample, winMax, PL.maxSubs);');
+    // the line about records no transaction took says what to do
+    expect(BG).toContain('To check them, dry-run fewer records or fewer objects at a time.');
+  });
+  it('the engine counts every record that was not sent, also past the 200 it names', async () => {
+    installWorld('Account');
+    const r = await eng.executeProfileTransfer(tree(['Contact']), SRC, 'S', TGT, 'T');
+    expect(r.summary.Contact.unsentTotal).toBe(1);
+    const RC = read('studio-reconcile.js');
+    expect(RC).toContain("runRecs[o].more.unsent = (runRecs[o].more.unsent || 0) + more;");
+  });
+});
+
+describe('review: a record too deep to check is not shown as checked on the live card or in History', () => {
+  it('the live card of the object: not green, and the count is named', () => {
+    const api = new Function(`${read('sftk-run-progress.js')}\nreturn { sftkRunProgressNewState, sftkRunProgressReduce, sftkRunProgressCardText };`)();
+    const st = api.sftkRunProgressNewState(1000);
+    api.sftkRunProgressReduce(st, { phase: 'fetched', obj: 'Case', count: 5, probe: true }, 1000);
+    api.sftkRunProgressReduce(st, { phase: 'probeDone', obj: 'Case', probed: 5, wouldWrite: 3, refused: 0, cascade: 0, unreached: 0, sampledOf: 0, deep: 2 }, 1500);
+    const c = [...st.cards.values()].find(x => x.obj === 'Case');
+    const t = api.sftkRunProgressCardText(c, 1600);
+    expect(t.icon).toBe('⚠');
+    expect(t.stateText).toBe('dry run: not every record was checked');
+    expect(t.numsText).toContain('3 would be written · 2 not checked (more than 5 object levels deep)');
+    expect(t.failPct).toBe(40);
+  });
+  it('the sentence of the run in History', () => {
+    globalThis.orgLabel = u => u; globalThis.histRunTotals = () => ({});
+    try {
+      const h = extractFunctions('studio-history.js', ['_histSentence']);
+      const s = h._histSentence({ kind: 'dryrun', targetOrg: 'UAT', probe: { probed: 5, would: 3, refused: 0, cascade: 0, unreached: 0, deep: 2 } });
+      expect(s).toBe('Dry run into UAT: 3 of 5 would be written, 2 not checked (more than 5 object levels deep). Nothing was written.');
+      expect(s).not.toContain('every one');
+    } finally { delete globalThis.orgLabel; delete globalThis.histRunTotals; }
+  });
+  it('the chips of the object in History name both new counts, each with what to do', () => {
+    const H = read('studio-history.js');
+    expect(H).toContain('${a.deep} not checked (too deep)</span>');
+    expect(H).toContain('Deploy the upper levels first, then run the dry run again.');
+    expect(H).toContain('${a.noLink} checked without their parent link</span>');
+  });
+});
+
+describe('review: an unticked object that still travels, and a dry run with nothing left to send', () => {
+  it('an unticked object with no tick of its own is named when its records were sent as new parents', () => {
+    const l = page.sftkProbeLeftOutLine([{ obj: 'Account', ins: 0, upd: 0, sent: 3 }]);
+    expect(l).toBe("3 Account record(s) were sent although their object was unticked in the dry run's dialog: they are new parents of ticked records, which cannot be checked without them. To leave them out, untick the child object too.");
+    expect(page.sftkProbeLeftOutLine([{ obj: 'Account', ins: 0, upd: 0, sent: 0 }])).toBe('');
+    // beside an object that was left out, it joins the same sentence
+    expect(page.sftkProbeLeftOutLine([{ obj: 'Case', ins: 2, upd: 0, sent: 0 }, { obj: 'Account', ins: 0, upd: 0, sent: 3 }])).toContain('3 Account record(s) were sent all the same');
+  });
+  it('the run names every unticked object, and says so when the ticks leave nothing to send', () => {
+    const RC = read('studio-reconcile.js');
+    expect(RC).toContain("[..._pOff].filter(o => !_pSel.left.some(l => l.obj === o)).map(o => ({ obj: o, ins: 0, upd: 0 }))");
+    expect(RC).toContain("if (_pOff) showToast('The dry run was not started: the objects left ticked held only the new parents of records of the unticked objects");
   });
 });
