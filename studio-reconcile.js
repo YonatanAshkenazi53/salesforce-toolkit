@@ -6866,7 +6866,7 @@ function _recRunDrawersHtml(drawers, tgtUrl, srcUrl) {
   if (!drawers || !drawers.length) return '';
   const base = side => String((side === 'src' ? srcUrl : tgtUrl) || '').replace(/\/+$/, '');
   const rec = (obj, kind, r) => `<div class="ds-run-rec">
-      <div class="ds-run-rec-line"><a href="${esc(base(r.side))}/lightning/r/${esc(obj)}/${esc(r.id)}/view" target="_blank" rel="noopener" title="Open the record in ${esc(orgLabel(base(r.side)))}">${esc(r.label || r.id)} ↗</a>${r.side === 'src' ? `<span class="ds-run-rec-org">in ${esc(orgLabel(base('src')))}: ${r.probe ? 'the dry run wrote nothing, so this opens the source record' : 'nothing was created in the target'}</span>` : ''}<button type="button" class="ds-btn ds-btn-xs ds-run-rec-view" data-run-obj="${esc(obj)}" data-run-src="${esc(r.srcId || '')}" data-run-tgt="${r.side === 'src' ? '' : esc(r.id)}" data-run-label="${esc(r.label || r.id)}" title="${r.side === 'src' ? 'The record window: its fields and the values it is written with. Fix what refused it there, then deploy it again.' : 'The record window: every field, with the value in the source and in the target'}">View</button></div>
+      <div class="ds-run-rec-line"><a href="${esc(base(r.side))}/lightning/r/${esc(obj)}/${esc(r.id)}/view" target="_blank" rel="noopener" title="Open the record in ${esc(orgLabel(base(r.side)))}">${esc(r.label || r.id)} ↗</a>${r.side === 'src' ? `<span class="ds-run-rec-org">in ${esc(orgLabel(base('src')))}: ${r.probe ? 'the dry run wrote nothing, so this opens the source record' : 'nothing was created in the target'}</span>` : ''}<button type="button" class="ds-btn ds-btn-xs ds-run-rec-view" data-run-obj="${esc(obj)}" data-run-src="${esc(r.srcId || '')}" data-run-tgt="${r.side === 'src' ? '' : esc(r.id)}" data-run-label="${esc(r.label || r.id)}" title="${r.side === 'src' ? 'The whole record, to edit: every writable field and lookup with the value it is written with. Change a value there to fix what refused it; it is saved as you type, and the next dry run or run writes it.' : 'The whole record, to edit: every writable field and lookup, with the value in the source and in the target. A value you change is saved as you type, and the next run writes it.'}">▸ record</button></div>
       ${r.error ? `<div class="ds-run-rec-err">${esc(r.error)}</div>` : ''}${r.note ? `<div class="ds-run-rec-note">${esc(r.note)}</div>` : ''}
     </div>`;
   return '<div class="ds-run-drawers">' + drawers.map(d => `<details class="ds-run-drawer${d.failed ? ' ds-run-drawer-bad' : ''}">
@@ -6878,13 +6878,26 @@ function _recRunDrawersHtml(drawers, tgtUrl, srcUrl) {
         : `<div class="ds-run-grp-hd">${esc(d.emptyText || 'The records of this object are not listed for this run. Open the run in History, or the object in the target org.')}</div>`}</div>
     </details>`).join('') + '</div>';
 }
-// View: the Deploy page's own record window, for one record of the run.
+// PURE. The source record a target record is paired with, read from the scan of its object ('' = not in the scan).
+function sftkRunSrcOfTarget(scan, tgtId) {
+  if (!scan || !tgtId) return '';
+  const same = (a, b) => String(a || '').slice(0, 15) === String(b || '').slice(0, 15);
+  for (const k of ['changed', 'identical', 'linkMismatch']) for (const r of (scan[k] || [])) if (r && r.sourceId && same(r.targetId, tgtId)) return r.sourceId;
+  return '';
+}
+// ▸ record (was "View" until 2026-12-12; owner, on a dry run's drawers: "in the view, i would like to be able to edit
+// the records as well." / "so change it to the \"record\" view." / "the next run should reflect the new values"): the
+// Deploy page's own record window, for one record of the run. It always was that window and its boxes always were
+// saved as typed; the button now carries the name the Deploy page gives it, and says so.
 function _recRunRecView(btn) {
   const obj = btn.dataset.runObj || '', tgtId = btn.dataset.runTgt || '';
   const ctx = window._sftkRunRecs || {};
-  const srcId = btn.dataset.runSrc || (ctx.srcOf instanceof Map && ctx.srcOf.get(tgtId)) || '';
   const p = (typeof _reconcileProfile !== 'undefined' && _reconcileProfile && ctx.profile && _reconcileProfile.id === ctx.profile.id) ? _reconcileProfile : ctx.profile;
   const at = p && sftkRunNodeOf(p.tree, obj);
+  // an UPDATED record is listed by its target id; a run pairs it with its source, a dry run does not (seen live
+  // 2026-12-12: the window of an updated record of a dry run could not be opened) - the scan of the object knows the pair
+  const scanOf = at && p && (at.pathKey === '' ? p.lastScan : (p.lastScan && p.lastScan.children && p.lastScan.children[at.pathKey]));
+  const srcId = btn.dataset.runSrc || (ctx.srcOf instanceof Map && ctx.srcOf.get(tgtId)) || sftkRunSrcOfTarget(scanOf, tgtId) || '';
   if (!p || !at) { showToast(`The record window could not be opened: ${obj || 'this object'} is not in the deployment any more. Use the record's link to open it in the org.`, 'warning', 7000); return; }
   if (!srcId) { showToast('The source record of this row is not known on this page, so its record window cannot be opened. Use the link to open the record in the org.', 'warning', 7000); return; }
   const prof = at.pathKey === '' ? p : { ...p, tree: at.node, lastScan: (p.lastScan && p.lastScan.children && p.lastScan.children[at.pathKey]) || {}, _full: p };

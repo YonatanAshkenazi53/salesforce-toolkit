@@ -651,6 +651,7 @@
     _bindReplay();
     _renderInitial(payload.raw || '');
     _applyFont();   // restore the user's preferred log text size
+    if (params.get('replay') === '1') _replayToggle();   // opened by the debugger's Replay button: Replay is on from the start
 
     // One-shot: delete the storage key so we don't leak data across sessions.
     try { await chrome.storage.local.remove(storeKey); } catch {}

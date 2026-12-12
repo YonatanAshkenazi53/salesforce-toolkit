@@ -2302,6 +2302,8 @@ const ApexDebugger = (() => {
                 title="Download the ANALYSIS as a Markdown file — the parsed report you see here (SOQL, DML, limits, errors), readable anywhere">Report .md</button>
               <button class="btn btn-secondary btn-sm" id="adbgDlBtn" data-adbg-icon="download"
                 title="Download the ORIGINAL untouched Salesforce log (.log) — exactly what the org returned, for sharing or other log tools">Raw .log</button>
+              <button class="btn btn-secondary btn-sm" id="adbgReplayBtn"
+                title="Step through this log like a debugger, in a new tab: forward, back, over, out, the call stack, the variables and what changed, breakpoints. Variables need a log taken at the FINEST level for Apex code.">Replay</button>
               <span class="adbg-bar-sep" aria-hidden="true"></span>
               <button class="btn btn-secondary btn-sm adbg-btn-icon" id="adbgCollapseAllBtn"
                 data-adbg-icon="expand" aria-label="Collapse all sections"
@@ -2585,6 +2587,9 @@ const ApexDebugger = (() => {
     document.getElementById('adbgCopyReportBtn')?.addEventListener('click', e => _copyReport(p, e.currentTarget));
     document.getElementById('adbgDlReportBtn')?.addEventListener('click', () => _downloadReport(p));
     document.getElementById('adbgNewTabBtn')?.addEventListener('click', e => _openLogInNewTab(p, e.currentTarget));
+    // Owner 2026-12-12, in front of this toolbar with a FINEST log open: "where is the replay?" It was only behind the
+    // icon that opens the log in a new tab. Its own button opens that tab with Replay already on.
+    document.getElementById('adbgReplayBtn')?.addEventListener('click', e => _openLogInNewTab(p, e.currentTarget, true));
 
     // ── Execution: the tree is built and the views mounted the first time the section opens ──
     if (_exec) { try { _exec.destroy(); } catch (_) {} _exec = null; }
@@ -3835,7 +3840,7 @@ const ApexDebugger = (() => {
   // page reads + deletes the key on load, giving the user a real fullscreen
   // log experience (whole viewport, no popup chrome) with the same search /
   // filter / goto controls as the inline panel.
-  async function _openLogInNewTab(p, btn) {
+  async function _openLogInNewTab(p, btn, replay) {
     // Icon-only button: the busy state is disabled + the busy cat prepended
     // to the header below, and the accessible name says what's happening.
     // Writing a text node here would blow out the 28px square.
@@ -3867,7 +3872,7 @@ const ApexDebugger = (() => {
         meta: p.meta || {},
       };
       await chrome.storage.local.set({ [storeKey]: payload });
-      const url = chrome.runtime.getURL(`apex-log-viewer.html?key=${encodeURIComponent(key)}`);
+      const url = chrome.runtime.getURL(`apex-log-viewer.html?key=${encodeURIComponent(key)}${replay ? '&replay=1' : ''}`);
       await chrome.tabs.create({ url });
     } catch (err) {
       const raw = err.message || String(err);
@@ -3880,7 +3885,7 @@ const ApexDebugger = (() => {
       busy?.remove();
       if (btn) {
         btn.disabled = false;
-        btn.setAttribute('aria-label', orig || 'Open this log in a new tab');
+        if (orig || !replay) btn.setAttribute('aria-label', orig || 'Open this log in a new tab'); else btn.removeAttribute('aria-label');
       }
     }
   }

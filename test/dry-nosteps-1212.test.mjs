@@ -20,3 +20,25 @@ describe('a dry run result has no step-by-step card', () => {
     expect(RC).toContain('more: dry-run fewer records at a time to see each');
   });
 });
+
+// Seen live 2026-12-12: the record button of an UPDATED record of a dry run said "the source record of this row is not known".
+import { extractFunctions } from './extract.mjs';
+describe('the record window of an updated record opens from a dry run too', () => {
+  const F = extractFunctions('studio-reconcile.js', ['sftkRunSrcOfTarget']);
+  const scan = { changed: [{ sourceId: 'S1', targetId: '003h9000005Dfc8AAC' }], identical: [{ sourceId: 'S2', targetId: 'T2' }], linkMismatch: [{ sourceId: 'S3', targetId: 'T3' }], missingInTarget: [{ sourceId: 'S4' }] };
+  it('finds the pair in changed, synced and link-differs rows, by 15 or 18 characters', () => {
+    expect(F.sftkRunSrcOfTarget(scan, '003h9000005Dfc8AAC')).toBe('S1');
+    expect(F.sftkRunSrcOfTarget(scan, '003h9000005Dfc8')).toBe('S1');
+    expect(F.sftkRunSrcOfTarget(scan, 'T2')).toBe('S2');
+    expect(F.sftkRunSrcOfTarget(scan, 'T3')).toBe('S3');
+  });
+  it('says nothing for a record the scan does not hold, or no scan', () => {
+    expect(F.sftkRunSrcOfTarget(scan, 'T9')).toBe('');
+    expect(F.sftkRunSrcOfTarget(null, 'T2')).toBe('');
+    expect(F.sftkRunSrcOfTarget(scan, '')).toBe('');
+  });
+  it('the button asks the scan when the run did not pair the record', () => {
+    expect(RC).toContain("sftkRunSrcOfTarget(scanOf, tgtId) || '';");
+    expect(RC).toContain('>▸ record</button>');
+  });
+});
