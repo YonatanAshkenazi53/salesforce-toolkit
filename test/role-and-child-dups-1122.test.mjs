@@ -52,7 +52,7 @@ describe('a child object: its names held more than once by one org are on its ow
     expect(dep).not.toContain('const oneSidedAll = ambRoot ?');
   });
   it('a tab with no question but with copies to merge does not open on "0 need a decision"', () => {
-    expect(dep).toContain("tabDef.k === 'amb' && !all.length && oneSidedAll.length ? `No ${esc(cur.obj)} waits for a decision · ");
+    expect(dep).toContain("tabDef.k === 'amb' && !all.length && (oneSidedAll.length + tgtCopiesAmb.length) ? `No ${esc(cur.obj)} waits for a decision · ");   // 2026-12-11: a copy under In target only is listed here too (sftkDepTargetCopies)
   });
   it('the merge reads and merges the child object, not the first object of the deployment', () => {
     expect(dep).toContain("_depMergeCopies(p, g.side, g.name, g.ids, isRoot ? {} : { obj: cur.obj })");

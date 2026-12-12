@@ -3420,6 +3420,7 @@ async function runReconcile(profile, objType, buckets, opts) {
   const runCat = window.sftkCatSvg ? `<span class="ds-prog-cat">${window.sftkCatSvg('load', 44)}</span>` : '';   // 44 (drawn at about 90 px by the header's own scale), not 26 (owner 2026-11-19: "kitty here is not big enough")
   // …and again here, after the confirmation's wait: from this line to the flag below nothing waits, so two runs cannot both pass
   { const busy = sftkRecRunBusyLine(window._sftkRunActive, PROBE); if (busy) { showToast(busy, 'warning', 7000); return; } }
+  if (typeof _recLkDupShown !== 'undefined') _recLkDupShown.clear();   // a new run lists its lookup values afresh
   if (prog) prog.innerHTML = PROBE ? `<div class="ds-prog-hdr">${runCat}🧪 Dry run — nothing is written</div>` : `<div class="ds-prog-hdr">${runCat}Transfer progress</div>`;
   try { prog?.scrollIntoView({ block: 'start', behavior: 'smooth' }); } catch (_) { /* a view without the log */ }
   _recRunBtnsLock(true);   // both ▶ and 🧪 — the dry run button was left enabled during a run
@@ -3707,6 +3708,7 @@ async function runReconcile(profile, objType, buckets, opts) {
       log((s.failed || pUnc.n) ? '⚠' : '✅', `Pulled ${s.created || 0}${s.failed ? `, ${s.failed} failed` : ''}${pUnc.note} into source`, (s.failed || pUnc.n) ? 'ds-prog-err' : '');
       (res.errors || []).forEach(e => allErrors.push(`pull: ${e}`));
       _recLogEngineLines(log, res.errors);
+      if (typeof _recLogLookupDups === 'function') _recLogLookupDups(log, res.lookupDups);
     } catch (e) { if (!(e && e.sftkBusy)) { allErrors.push(`Pull failed: ${e?.message || e}`); log('❌', `Pull failed: ${e?.message || e}`, 'ds-prog-err'); } }
   }
 
@@ -3758,6 +3760,7 @@ async function runReconcile(profile, objType, buckets, opts) {
       (res.errors || []).forEach(e => allErrors.push(`insert: ${e}`));
       await _recLogRefused(log, res.summary, PROBE, tgtSess);
       _recLogEngineLines(log, res.errors);
+      if (typeof _recLogLookupDups === 'function') _recLogLookupDups(log, res.lookupDups);
     } catch (e) { probeBroke = probeBroke || PROBE; if (!(e && e.sftkBusy)) { allErrors.push(`Bringing along ${st.refObj} failed: ${e?.message || e}`); log('❌', `${PROBE ? 'The dry run stopped' : `Bringing along ${st.refObj} failed`}: ${e?.message || e}`, 'ds-prog-err'); } }
   }
 
@@ -3873,6 +3876,7 @@ async function runReconcile(profile, objType, buckets, opts) {
       (res.errors || []).forEach(e => allErrors.push(`insert: ${e}`));
       await _recLogRefused(log, res.summary, PROBE, tgtSess);
       _recLogEngineLines(log, res.errors);
+      if (typeof _recLogLookupDups === 'function') _recLogLookupDups(log, res.lookupDups);
     } catch (e) { probeBroke = PROBE; if (!(e && e.sftkBusy)) { allErrors.push(`Push failed: ${e?.message || e}`); log('❌', `${PROBE ? 'The dry run stopped' : 'Push failed'}: ${e?.message || e}`, 'ds-prog-err'); } }
   }
 
@@ -3991,6 +3995,7 @@ async function runReconcile(profile, objType, buckets, opts) {
       (res.errors || []).forEach(e => allErrors.push(`insert ${obj}: ${e}`));
       await _recLogRefused(log, res.summary, PROBE, tgtSess);
       _recLogEngineLines(log, res.errors);
+      if (typeof _recLogLookupDups === 'function') _recLogLookupDups(log, res.lookupDups);
     } catch (e) { probeBroke = PROBE; if (!(e && e.sftkBusy)) { allErrors.push(`Insert ${obj} failed: ${e?.message || e}`); log('❌', `${PROBE ? `The dry run of ${obj} stopped` : `Insert ${obj} failed`}: ${e?.message || e}`, 'ds-prog-err'); } }
   }
 
@@ -4234,6 +4239,7 @@ async function runReconcile(profile, objType, buckets, opts) {
         if (r.probe && r.failedRecords.length) await _recLogRefused(log, { [j.obj]: { failedSourceIds: r.failedRecords } }, true, tgtSess, 'Update');
         (r.errors || []).forEach(e2 => allErrors.push(`update ${j.obj}: ${e2}`));
         _recLogEngineLines(log, r.errors);
+        if (typeof _recLogLookupDups === 'function') _recLogLookupDups(log, r.lookupDups);
       } catch (e) {
         probeBroke = true; probeStatuses.push('failed'); u.unchecked += Math.min(j.ids.length, sftkProbeUpdMax());
         allErrors.push(`The dry run of the ${j.obj} updates stopped: ${e?.message || e}`); log('❌', `The dry run of the ${j.obj} updates stopped: ${e?.message || e}`, 'ds-prog-err');
@@ -4260,6 +4266,7 @@ async function runReconcile(profile, objType, buckets, opts) {
       log(result.failed ? '⚠' : '✅', `${obj}: updated ${result.ok || 0}${result.failed ? `, ${result.failed} failed` : ''}`, result.failed ? 'ds-prog-err' : '');
       (result.errors || []).forEach(e2 => allErrors.push(`update ${obj}: ${e2}`));
       _recLogEngineLines(log, result.errors);
+      if (typeof _recLogLookupDups === 'function') _recLogLookupDups(log, result.lookupDups);
     } catch (e) { allErrors.push(`⚠ Update ${obj} failed: ${e?.message || e}`); log('❌', `Update ${obj} failed: ${e?.message || e}`, 'ds-prog-err'); }
   }
 
@@ -4276,6 +4283,7 @@ async function runReconcile(profile, objType, buckets, opts) {
       log(result.failed ? '⚠' : '✅', `Updated ${result.ok}${result.failed ? `, ${result.failed} failed` : ''}`, result.failed ? 'ds-prog-err' : '');
       (result.errors || []).forEach(e => allErrors.push(`update: ${e}`));
       _recLogEngineLines(log, result.errors);
+      if (typeof _recLogLookupDups === 'function') _recLogLookupDups(log, result.lookupDups);
     } catch (e) { allErrors.push(`Overwrite failed: ${e?.message || e}`); log('❌', `Overwrite failed: ${e?.message || e}`, 'ds-prog-err'); }
   }
 
@@ -4316,6 +4324,7 @@ async function runReconcile(profile, objType, buckets, opts) {
       log(result.failed ? '⚠' : '✅', `Updated ${result.ok} in source${result.failed ? `, ${result.failed} failed` : ''}`, result.failed ? 'ds-prog-err' : '');
       (result.errors || []).forEach(e => allErrors.push(`update-source: ${e}`));
       _recLogEngineLines(log, result.errors);
+      if (typeof _recLogLookupDups === 'function') _recLogLookupDups(log, result.lookupDups);
     } catch (e) { allErrors.push(`Source update failed: ${e?.message || e}`); log('❌', `Source update failed: ${e?.message || e}`, 'ds-prog-err'); }
   }
 
@@ -5185,9 +5194,11 @@ if (typeof document !== 'undefined') document.addEventListener('change', e => { 
 // The objects left unticked in the dry run's dialog (sftkProbeObjPickHtml). Chosen per dry run, never kept.
 let _recProbeOff = new Set();
 if (typeof document !== 'undefined') document.addEventListener('change', e => { const t = e && e.target; if (t && t.name === 'sftkProbeObj') { if (t.checked) _recProbeOff.delete(t.value); else _recProbeOff.add(t.value); } });
-async function _recProbeUpdates(objType, payloads, rowMeta, tgtSess, dupFields, warnings) {
+async function _recProbeUpdates(objType, payloads, rowMeta, tgtSess, dupFields, warnings, lookupDups) {
+
   const all = payloads.slice(0, sftkProbeUpdMax());
   const out = { probe: true, total: payloads.length, checked: 0, ok: 0, failed: 0, failedRecords: [], okRecords: [], errors: [...(warnings || [])], broke: false };
+  if (lookupDups && lookupDups.length) out.lookupDups = lookupDups;   // a lookup key more than one target record carries: the dry run's card offers the merge too
   if (!all.length) return out;
   const bypass = !!(dupFields && dupFields.dupBypass && (!Array.isArray(dupFields.dupBypassObjects) || !dupFields.dupBypassObjects.length || dupFields.dupBypassObjects.includes(objType)));
   const labelOf = new Map((rowMeta || []).map(m => [m.id, m.label]));
@@ -5439,6 +5450,7 @@ async function reconcileOverwrite(profile, objType, sourceIds, driftBucket, srcS
     return parts.join('\u001f');
   };
   const lkWords = k => String(k).split('\u001f').join(' + ');
+  const lookupDups = [];   // 2026-12-11: the target records behind such a key, for the merge on the run's card
   for (const rp of refPairs) {
     rp.byKey = new Map();
     rp.by = rp.matchFields.join(' + ');
@@ -5463,7 +5475,13 @@ async function reconcileOverwrite(profile, objType, sourceIds, driftBucket, srcS
         // to either would be a guess, so it is EXCLUDED (fail closed, same
         // rule as the engine bridge since 2026-08-27). Those lookups stay
         // unchanged and the warning names the values.
-        if (rp.byKey.has(k)) { (rp.dupKeys = rp.dupKeys || new Set()).add(k); continue; }
+        if (rp.byKey.has(k)) {
+          (rp.dupKeys = rp.dupKeys || new Set()).add(k);
+          const ids = (rp.dupIds = rp.dupIds || new Map()).get(k) || [rp.byKey.get(k)];
+          if (!ids.includes(rec.Id)) ids.push(rec.Id);
+          rp.dupIds.set(k, ids);
+          continue;
+        }
         rp.byKey.set(k, rec.Id);
       }
     }
@@ -5471,6 +5489,11 @@ async function reconcileOverwrite(profile, objType, sourceIds, driftBucket, srcS
       for (const k of rp.dupKeys) rp.byKey.delete(k);
       const ex = [...rp.dupKeys].slice(0, 3).map(v => `“${lkWords(v)}”`).join(', ');
       warnings.push(`⚠ ${rp.sf}: ${rp.dupKeys.size} ${rp.parentObj}.${rp.by} value(s) match MORE THAN ONE target record (${ex}${rp.dupKeys.size > 3 ? '…' : ''}) — linking to either would be a guess, so those lookups were left unchanged. Deduplicate the target or match on an External ID.`);
+      // only a key a record being updated carries (sftkLookupDupWanted): the read above asks by the first field
+      const wanted = new Set(srcRecs.map(r => String(lkKey(r[rp.relName], rp.matchFields) ?? '')).filter(Boolean));
+      const mine = sftkLookupDupWanted(rp.dupIds, wanted);
+      if (mine.length) lookupDups.push({ org: tgtSess.orgUrl, field: `${objType}.${rp.sf}`, obj: rp.parentObj, by: rp.by, total: mine.length,
+        keys: mine.slice(0, 20).map(([k, ids]) => ({ name: lkWords(k), ids: ids.slice(0, 50) })) });
     }
   }
 
@@ -5709,7 +5732,7 @@ async function reconcileOverwrite(profile, objType, sourceIds, driftBucket, srcS
   if (valOvUsed) warnings.push(`ℹ ✏ ${valOvUsed} value(s) typed on the Deploy page written in place of the source's`);
   if (valOvMasked) warnings.push(`⚠ ✏ ${valOvMasked} typed value(s) NOT written — the PII policy covers those fields and wins — to write a typed value there, take the field out of the PII policy first`);
 
-  if (opts && opts.probe) return _recProbeUpdates(objType, payloads, rowMeta, tgtSess, dupFields, warnings);   // 🧪 a dry run: checked and rolled back, nothing below runs
+  if (opts && opts.probe) return _recProbeUpdates(objType, payloads, rowMeta, tgtSess, dupFields, warnings, lookupDups);   // 🧪 a dry run: checked and rolled back, nothing below runs
 
   // The one write discipline (sftk-write.js): Collections' per-record
   // success used to BE "updated" — one re-read of exactly the accepted Ids,
@@ -5804,7 +5827,7 @@ async function reconcileOverwrite(profile, objType, sourceIds, driftBucket, srcS
   for (let i = arr.length; i < payloads.length; i++) {
     if (rowMeta[i] && failedRecords.length < 200) failedRecords.push({ ...rowMeta[i], error: 'not confirmed — its batch of 200 was refused, or not sent after a refused batch; rescan to see its value' });
   }
-  return { ok, failed: payloads.length - ok, errors, updatedRecords, failedRecords, srcByTgt };
+  return { ok, failed: payloads.length - ok, errors, updatedRecords, failedRecords, srcByTgt, ...(lookupDups.length ? { lookupDups } : {}) };
 }
 
 // ═════════════════════════════════════════════════════════════════════════
@@ -6878,7 +6901,8 @@ function _recRunVerdictTop(prog, status, verdictText, o) {
   o = o || {};
   prog.querySelector('.ds-prog-cat')?.remove();
   const cards = [...prog.querySelectorAll('.ds-prog-refusal')];   // moved up, not copied
-  if (!verdictText && !cards.length && !o.drawersHtml) return;
+  const lkCards = [...prog.querySelectorAll('.ds-prog-lkdup')];   // 2026-12-11: a lookup key more than one target record carries, with its merge
+  if (!verdictText && !cards.length && !lkCards.length && !o.drawersHtml) return;
   const hdr = prog.querySelector('.ds-prog-hdr');
   const top = document.createElement('div');
   top.className = `ds-prog-verdict ds-prog-verdict-${status === 'success' ? 'ok' : status === 'partial' ? 'warn' : 'bad'}`;
@@ -6889,6 +6913,7 @@ function _recRunVerdictTop(prog, status, verdictText, o) {
     + (o.notes || []).map(n => `<div class="ds-prog-verdict-note">${esc(n)}</div>`).join('')
     + (cards.length ? `<div class="ds-prog-verdict-why"><span>${cards.length === 1 ? 'Why:' : `Why — ${cards.length} reasons:`}</span>${sftkRefuseAllHtml(cards.filter(c => c.querySelector('[data-refuse-fix]')).length)}</div>` : '');
   for (const c of cards) top.appendChild(c);
+  if (lkCards.length) { const h = document.createElement('div'); h.className = 'ds-prog-verdict-why'; h.textContent = 'Lookups this run did not set:'; top.appendChild(h); for (const c of lkCards) top.appendChild(c); }
   if (!o.fold) { const more = document.createElement('div'); more.className = 'ds-prog-verdict-more'; more.textContent = 'The full log of this run is below.'; top.appendChild(more); }
   if (hdr && hdr.nextSibling) prog.insertBefore(top, hdr.nextSibling); else prog.appendChild(top);
   // a finished dry run: its headline says "Dry run … Nothing was written", so the header line above it says it
@@ -7003,6 +7028,76 @@ async function _recLogRefused(log, summary, probe, tgtSess, op) {
         if (note) log('     ', note, 'ds-prog-note');
       }
     }
+  }
+}
+// PURE. 2026-12-11 (owner, the two duplicate accounts: a Contact of the run points at an Account, and the target
+// holds two Accounts that both match it). The engine and the update leave such a lookup alone and say so in a note;
+// with the note they hand over the records (lookupDups), so the card of the run offers the merge there is.
+// raw: [{ org, field, obj, by, total, keys: [{ name, ids }] }], from one or more legs of a run.
+// → one group per org and lookup field. A value is listed once, and only with two or more well-formed record ids:
+// with fewer there is nothing to merge.
+function sftkLookupDupGroups(raw) {
+  const idOk = id => /^[a-zA-Z0-9]{15}(?:[a-zA-Z0-9]{3})?$/.test(String(id || ''));
+  const out = new Map();
+  for (const d of (Array.isArray(raw) ? raw : [])) {
+    if (!d || !d.org || !/^[A-Za-z][A-Za-z0-9_]*$/.test(String(d.obj || ''))) continue;
+    const gk = [d.org, d.field, d.obj, d.by].join('\u0001');
+    if (!out.has(gk)) out.set(gk, { org: String(d.org), field: String(d.field || ''), obj: String(d.obj), by: String(d.by || ''), total: 0, keys: [] });
+    const g = out.get(gk);
+    g.total = Math.max(g.total, Number(d.total) || 0);
+    for (const k of (Array.isArray(d.keys) ? d.keys : [])) {
+      const name = String(k && k.name != null ? k.name : '');
+      const ids = [...new Set(((k && Array.isArray(k.ids) && k.ids) || []).map(String).filter(idOk))];
+      if (!name.trim() || ids.length < 2) continue;
+      const have = g.keys.find(x => x.name === name);
+      if (have) { for (const id of ids) if (!have.ids.includes(id)) have.ids.push(id); } else g.keys.push({ name, ids });
+    }
+  }
+  return [...out.values()].filter(g => g.keys.length).map(g => ({ ...g, total: Math.max(g.total, g.keys.length) }));
+}
+// PURE. 2026-12-12. The keys to hand over for the merge: those a record of the run carries. The target is asked by the
+// FIRST field of a lookup key (and Salesforce compares text without case), so what comes back also holds records the
+// run does not point at — "Acme" of London twice while the run points at "Acme" of Paris. Two of those sharing a key
+// are not why a lookup of this run was left alone, and the card must not say so or offer their merge.
+// idsByKey: Map key → [target ids]; wanted: Set of the keys of the run's records. → [[key, ids]]
+function sftkLookupDupWanted(idsByKey, wanted) {
+  if (!(idsByKey instanceof Map) || !wanted || typeof wanted.has !== 'function') return [];
+  return [...idsByKey].filter(([k]) => wanted.has(k));
+}
+// PURE. Which side of the deployment an org of such a group is: 'tgt', 'src', or '' when it is neither (the page
+// shows another deployment by now). keyOf: _orgKey.
+function sftkLookupDupSide(p, org, keyOf) {
+  const k = u => String(typeof keyOf === 'function' ? keyOf(u || '') : (u || '')).toLowerCase();
+  if (!p || !org || !k(org)) return '';
+  if (k(p.targetOrg) === k(org)) return 'tgt';
+  if (k(p.sourceOrg) === k(org)) return 'src';
+  return '';
+}
+// PURE. The card of one group: what was found, what the run did about it, and what to do — the merge on each value.
+function sftkLookupDupCardHtml(g, orgName) {
+  const f = n => Number(n || 0).toLocaleString('en-US');
+  const base = String(g.org || '').replace(/\/+$/, '');
+  const shown = g.keys.slice(0, 8);
+  const row = k => `<div class="ds-lkdup-key"><b>“${esc(k.name)}”</b><span class="ds-refuse-or">${f(k.ids.length)} ${esc(g.obj)} records:</span>`
+    + k.ids.slice(0, 6).map((id, i) => `<a href="${esc(base)}/lightning/r/${esc(g.obj)}/${esc(id)}/view" target="_blank" rel="noopener" title="Open this ${esc(g.obj)} in ${esc(orgName)} (${esc(id)})">record ${i + 1}</a>`).join('')
+    + (k.ids.length > 6 ? `<span class="ds-refuse-or">and ${f(k.ids.length - 6)} more</span>` : '')
+    + `<button type="button" class="ds-btn ds-btn-xs" data-lkdup-merge data-lkdup-org="${esc(g.org)}" data-lkdup-obj="${esc(g.obj)}" data-lkdup-field="${esc(g.field)}" data-lkdup-name="${esc(k.name)}" data-lkdup-ids="${esc(k.ids.join(','))}" title="Opens the merge of these ${esc(g.obj)} records in ${esc(orgName)}: you choose the record that stays and the values it keeps, and the others are merged into it and deleted. Nothing is written before you confirm.">Merge the ${f(k.ids.length)}</button></div>`;
+  return `<div class="ds-refuse ds-lkdup"><div class="ds-refuse-hd"><span class="ds-refuse-n">⚠ ${f(g.total)} ${g.total === 1 ? 'value' : 'values'}</span> ${esc(g.field)}: more than one ${esc(g.obj)} in ${esc(orgName)} carries the same ${esc(g.by)}</div>`
+    + `<div class="ds-refuse-msg">A record of this run points at its ${esc(g.obj)} by ${esc(g.by)}, and ${esc(orgName)} holds more than one ${esc(g.obj)} with that value. Linking to either would be a guess, so this run did not set ${esc(g.field)} for those records.</div>`
+    + shown.map(row).join('')
+    + (g.total > shown.length ? `<div class="ds-refuse-recs">Showing ${f(shown.length)} of ${f(g.total)} values. Merge these and run again: the next ones are listed then.</div>` : '')
+    + `<div class="ds-refuse-recs"><b>The same ${esc(g.obj)} more than once?</b> Merge the copies here. Both orgs are read again after the merge. Then run again: the lookup finds the one ${esc(g.obj)} that stayed, and the records link to it.</div>`
+    + `<div class="ds-refuse-recs"><b>Different records that share the value?</b> Leave them. Match this lookup on a field that tells them apart (Lookup Resolution of the deployment), or pin the right record for each record in its 🔗 Lookup targets panel, and run again.</div></div>`;
+}
+// One card per lookup field of the run; a value a leg of this run already listed is not listed twice.
+let _recLkDupShown = new Set();
+function _recLogLookupDups(log, raw) {
+  if (!log || typeof log.html !== 'function') return;
+  for (const g of sftkLookupDupGroups(raw)) {
+    const keys = g.keys.filter(k => !_recLkDupShown.has([g.org, g.obj, g.by, k.name].join('\u0001')));
+    if (!keys.length) continue;
+    for (const k of keys) _recLkDupShown.add([g.org, g.obj, g.by, k.name].join('\u0001'));
+    log.html(sftkLookupDupCardHtml({ ...g, keys, total: Math.max(keys.length, g.total - (g.keys.length - keys.length)) }, typeof orgLabel === 'function' ? orgLabel(g.org) : g.org), 'ds-prog-lkdup');
   }
 }
 // The engine's own lines. ERRORS FIRST and all of them — four notes used to fill the five lines shown, and the second
@@ -7257,10 +7352,10 @@ async function renderLkpOverridePanel(p, objType, srcId, host, tgtRecId) {
       try {
         const q = await sendBg({ type: 'SF_QUERY', tooling: false, orgUrl: tgtSess.orgUrl, sid: tgtSess.sid,
           _suppressError: true,
-          query: `SELECT Id, Name FROM ${refObj} WHERE Name = '${String(relName).replace(/\\/g, '\\\\').replace(/'/g, "\\'")}' LIMIT 2` });
+          query: `SELECT Id, Name FROM ${refObj} WHERE Name = '${String(relName).replace(/\\/g, '\\\\').replace(/'/g, "\\'")}' LIMIT 12` });
         if (q?.error) return;
         const recs = q?.records || [];
-        suggestions[f.name] = { srcName: relName, count: recs.length, id: recs[0]?.Id || null };
+        suggestions[f.name] = { srcName: relName, count: recs.length, id: recs[0]?.Id || null, ids: recs.map(r => r.Id), obj: refObj };
         if (recs[0]?.Name != null) _lkpNameCache.set(recs[0].Id, recs[0].Name);
       } catch (_) { /* suggestion is advisory — silence is the fallback */ }
     }));
@@ -7301,6 +7396,8 @@ async function renderLkpOverridePanel(p, objType, srcId, host, tgtRecId) {
       ? `<a href="${esc(recHref(orgUrl, v.id))}" target="_blank" rel="noopener" class="ds-lkpo-vallink" title="${esc(title)} — click to open the record in ${esc(orgLabel(orgUrl || ''))}">${esc(label)}</a>`
       : `<span class="ds-lkpo-valempty">${esc(label)}</span>`;
   };
+  // a window over the page (the record window) keeps its own unsaved values: the merge dialog would take its place, so no merge button there
+  const inModal = !!(host && host.closest && host.closest('#dsModalBox'));
   const rowsHtml = refs.map(f => {
     const refObjs = f.referenceTo || [];
     const picked = cur[f.name];
@@ -7310,7 +7407,7 @@ async function renderLkpOverridePanel(p, objType, srcId, host, tgtRecId) {
       : sug.count === 1 && sug.id
         ? `<div class="ds-lkpo-suggest">will connect → <a href="${esc(recHref(p.targetOrg, sug.id))}" target="_blank" rel="noopener" class="ds-lkpo-vallink">${esc(_lkpNameCache.get(sug.id) || sug.srcName)}</a> <span class="ds-psync ds-psync-ok" title="Exactly one ${esc((f.referenceTo || [])[0] || '')} record with this name exists in the target — the engine's name-bridge lands here at run time.">✓ name match</span> <button class="ds-btn ds-btn-xs" data-lkp-pin="${esc(f.name)}|${esc(sug.id)}" title="Pin this exact record — identical to what the engine would do, but explicit and immune to future renames or duplicate names.">📌 pin</button></div>`
       : sug.count >= 2
-        ? `<div class="ds-lkpo-suggest"><span class="ds-psync ds-psync-bad">⚠ ${sug.count}+ records named “${esc(sug.srcName)}” in the target</span> — first match wins at run time; pin the right one from the search below.</div>`
+        ? `<div class="ds-lkpo-suggest"><span class="ds-psync ds-psync-bad">⚠ ${sug.count}${sug.count >= 12 ? '+' : ''} records named “${esc(sug.srcName)}” in the target</span> — a run does not guess between them: it leaves this lookup as it is. Pin the right one from the search below${inModal ? ', or merge the copies from the card of a run that reports them' : ', or merge them if they are the same record: scan again afterwards, and the lookup finds the one that stayed'}.${!inModal && typeof _depLookupDupMerge === 'function' && (sug.ids || []).length >= 2 ? ` <button type="button" class="ds-btn ds-btn-xs" data-lkdup-merge data-lkdup-org="${esc(p.targetOrg || '')}" data-lkdup-obj="${esc(sug.obj || '')}" data-lkdup-field="${esc(objType + '.' + f.name)}" data-lkdup-name="${esc(sug.srcName)}" data-lkdup-ids="${esc(sug.ids.join(','))}" title="Opens the merge of these records in ${esc(orgLabel(p.targetOrg || ''))}: you choose the record that stays and the values it keeps. Nothing is written before you confirm.">Merge the ${sug.count}</button>` : ''}</div>`
         : `<div class="ds-lkpo-suggest"><span class="ds-psync ds-psync-bad">no “${esc(sug.srcName)}” in the target</span> — this lookup would land EMPTY at run time. Deploy the parents first, or pick a record below.</div>`;
     const sv = valOf(srcRec, f), tv = valOf(tgtRec, f);
     const differs = !!tgtRec && String(sv.text ?? '') !== String(tv.text ?? '');

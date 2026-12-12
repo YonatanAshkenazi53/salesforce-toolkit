@@ -2314,6 +2314,9 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
   // lines (the things you actually need to read) would never reach the UI.
   // Prepended to `errors` right before returning.
   const diagnostics  = [];
+  // 2026-12-11: the target records behind a lookup key that more than one of them carries — the note says the
+  // lookups were left empty; with it the run's card offers the merge of those records (_recLogLookupDups).
+  const lookupDups = [];
   // Phase B — the ONE volume threshold that switches this run onto Bulk API
   // 2.0, for READS (sfBulkQuery, B2) and WRITES (sfBulkIngest) alike.
   // profile.bulkThreshold overrides it per deployment; 2000 is the default.
@@ -3024,6 +3027,7 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
           const VAL_CHUNK = 100;
           const tgtAnchorMap = new Map();
           const ambiguousAnchors = new Set();
+          const ambiguousIds = new Map();   // anchor value → every target id that carries it
           for (let ci = 0; ci < anchorValues.length && !bridgeErr; ci += VAL_CHUNK) {
             const valList = anchorValues.slice(ci, ci + VAL_CHUNK)
               .map(v => `'${String(v).replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`)
@@ -3035,6 +3039,7 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
             for (const r of (tgtQ.records || [])) {
               const v = mKeyOf(r);
               if (v == null) continue;
+              if (tgtAnchorMap.has(v)) { const held = ambiguousIds.get(v) || [tgtAnchorMap.get(v)]; if (!held.includes(r.Id)) held.push(r.Id); ambiguousIds.set(v, held); }
               if (tgtAnchorMap.has(v)) { ambiguousAnchors.add(v); continue; }
               tgtAnchorMap.set(v, r.Id);
             }
@@ -3043,6 +3048,13 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
           if (ambiguousAnchors.size) {
             const ex = [...ambiguousAnchors].slice(0, 3).map(v => `“${String(v).split('\u001f').join(' + ')}”`).join(', ');
             diagnostics.push(`${objType}.${fieldName}: ${ambiguousAnchors.size} ${res.matchObject}.${mLabel} value(s) match MORE THAN ONE target record (${ex}${ambiguousAnchors.size > 3 ? '…' : ''}) — linking to either would be a guess, so those lookups were left null. Deduplicate the target (or match on an External ID) and re-run to wire them.`);
+            // only a key a record of THIS run carries: the target is asked by the first field (and Salesforce compares
+            // text without case), so the answer also holds records the run does not point at — two of those sharing a
+            // key are not why a lookup of this run stayed empty, and are not offered for a merge here (2026-12-12)
+            const wantedKeys = new Set(anchorMap.values());
+            const mine = [...ambiguousIds].filter(([v]) => wantedKeys.has(v));
+            if (mine.length) lookupDups.push({ org: tgtOrgUrl, field: `${objType}.${fieldName}`, obj: res.matchObject, by: mLabel, total: mine.length,
+              keys: mine.slice(0, 20).map(([v, ids]) => ({ name: String(v).split('\u001f').join(' + '), ids: ids.slice(0, 50) })) });
           }
 
           if (bridgeErr) {
@@ -4415,7 +4427,8 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
       : (errors.filter(e => !String(e).includes('ℹ')).length === 0 ? 'success' : (Object.values(summary).some(s=>s.created>0) ? 'partial' : 'failed')),
     ...(_runCancelled ? { cancelled: true, stopped: _runStopReason() } : {}),
     ...(PROBE ? { probe: probeResult || { byObj: {}, rounds: 0, sample: PL.sample * PL.maxWindows, persisted: [] } } : {}),
-    summary, errors: finalErrors.slice(0, 50)
+    summary, errors: finalErrors.slice(0, 50),
+    ...(lookupDups.length ? { lookupDups: lookupDups.slice(0, 20) } : {})
   };
 }
 

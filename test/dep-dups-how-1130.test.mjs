@@ -72,7 +72,7 @@ describe('names held more than once whose copies are already paired', () => {
   it('the tab draws them, the merge finds them, and a tab with only them is not "empty"', () => {
     expect(DP).toContain('${_depPairedDupsHtml(p, pairedDups, pairedDupsAll.length)}');
     expect(DP).toContain('const g = [...oneSidedAll, ...pairedDupsAll].find(x => x.side === b.dataset.depDupMerge && x.name === b.dataset.depDupKey);');
-    expect(DP).toContain("(pairedDups.length || dupStale ? '' : (oneSided.length ? '' : `<div class=\"ds-dep-empty\">");
+    expect(DP).toContain("(pairedDups.length || dupStale ? '' : (oneSided.length || tgtCopiesAmb.length ? '' : `<div class=\"ds-dep-empty\">");   // 2026-12-11: a copy under In target only is listed here too (sftkDepTargetCopies)
     expect(DP).toContain('held more than once, below`');
   });
   it('a scan made before the copies were kept says so and what to do, never an empty tab', () => {

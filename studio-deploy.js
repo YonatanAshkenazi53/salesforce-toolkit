@@ -359,6 +359,29 @@ if (typeof document !== 'undefined' && document.addEventListener) document.addEv
     if (allBtn && !box.querySelector('[data-refuse-fix]:not(:disabled)')) { allBtn.disabled = true; allBtn.textContent = 'All will be off for the run'; }
   }
 });
+// 2026-12-11 (owner, the two duplicate accounts): a lookup of the run found more than one record for one key — the
+// card of the run (sftkLookupDupCardHtml) and the 🔗 Lookup targets panel carry "Merge the N". It is the one merge
+// there is (_depMergeCopies): its dialog, its confirmation, its refusals; both orgs are read again after it.
+async function _depLookupDupMerge(b) {
+  const p = (typeof _reconcileProfile !== 'undefined' && _reconcileProfile) || null;
+  const full = (p && p._full) || p;
+  const obj = b.dataset.lkdupObj || '', name = b.dataset.lkdupName || '', field = b.dataset.lkdupField || '';
+  const ids = String(b.dataset.lkdupIds || '').split(',').filter(Boolean);
+  if (window._sftkRunActive) { showToast('A run is in progress, so nothing was merged. Wait for the run to finish, then press Merge again.', 'warning', 7000); return; }
+  const side = full ? sftkLookupDupSide(full, b.dataset.lkdupOrg, _orgKey) : '';
+  if (!side) { showToast('Nothing was merged: these records are in an org that is not the source or the target of the deployment open on this page. Open the deployment the run belongs to and run it again, or merge the records in Salesforce.', 'warning', 10000); return; }
+  b.disabled = true;
+  let done = null;
+  try { done = await _depMergeCopies(full, side, name, ids, { obj }); }
+  finally { if (b.isConnected) b.disabled = !!done; }
+  if (!done) return;
+  if (b.isConnected) b.textContent = 'Merged';
+  showToast(`The ${obj} records of "${name}" are one record now, and both orgs were read again. Run again: ${field || 'the lookup'} finds the record that stayed and links to it.`, 'success', 10000);
+}
+if (typeof document !== 'undefined' && document.addEventListener) document.addEventListener('click', e => {
+  const b = e.target && e.target.closest && e.target.closest('[data-lkdup-merge]');
+  if (b && !b.disabled) { e.preventDefault(); _depLookupDupMerge(b); }
+});
 // PURE. The few words a note above a record list is folded into (owner 2026-12-04, "do all ur suggestions": the
 // warnings above the list as short chips that open their explanation). text: the note's own words.
 function sftkDepNoteLabel(text) {
@@ -2270,8 +2293,83 @@ function sftkDepDupWarnText(w, nAmb) {
 // more than once) — shown beside the tab's own count, which stays the records a run holds back.
 function sftkDepRepeatedNames(scan, keyOf) {
   const one = sftkDepOneSidedDups(scan, keyOf);
-  return one.length + sftkDepPairedDups(scan, keyOf, one).length;
+  const paired = sftkDepPairedDups(scan, keyOf, one);
+  const copies = typeof sftkDepTargetCopies === 'function' ? sftkDepTargetCopies(scan, keyOf, paired) : [];
+  const taken = new Set(copies.map(g => g.name));   // a name listed with its paired record is listed once
+  return one.filter(g => !(g.side === 'tgt' && taken.has(g.name))).length + paired.length + copies.length;
 }
+// PURE. A match key that can say two records are one: it holds a value in at least one part, and it is not one of the
+// scan's stand-ins for a record without a key.
+function sftkDepKeyUsable(k) {
+  const t = String(k == null ? '' : k);
+  if (!t || t === '(no key)' || t === '(by identity)') return false;
+  return t.split(String.fromCharCode(1)).some(part => part.trim() !== '');
+}
+// PURE. 2026-12-11 (backlog: the two duplicate accounts, the known gap). A record under In target only that carries
+// the match key of a target record the scan paired with the source: the target holds two records of one key, and no
+// list offered the merge — a possible orphan (its link field is empty) never joins the key match-up, so it is in no
+// group of scan.dupKeys, and one such record alone is no group of sftkDepOneSidedDups either.
+// The keys are compared whole, as the scan wrote them: a blank part is a value, not a wildcard ("Ann Lee" with no
+// account is not "Ann Lee" of Acme), and a record without a key is never a copy of anything.
+// known = the groups of sftkDepPairedDups: a name the scan already lists with its copies is left to that list.
+// → [{ name, side: 'tgt', ids, keepId, matched, extras, orphans, byIdentity }] — ids: the paired record(s) first, then
+// the unpaired ones; keepId: the paired record, which the merge dialog ticks to stay; byIdentity: paired records
+// found by the identity field or an earlier run, whose own key in the target may differ from the one listed.
+function sftkDepTargetCopies(scan, keyOf, known) {
+  const skip = new Set((known || []).filter(g => g && g.side === 'tgt').map(g => g.name));
+  const matched = new Map();   // raw key → [{ id, byIdentity }]
+  for (const b of ['changed', 'identical', 'linkMismatch']) for (const r of ((scan && scan[b]) || [])) {
+    if (!r || !r.targetId || !sftkDepKeyUsable(r.matchKey)) continue;
+    const k = String(r.matchKey); if (!matched.has(k)) matched.set(k, []);
+    if (!matched.get(k).some(x => x.id === r.targetId)) matched.get(k).push({ id: r.targetId, byIdentity: !!(r.viaMemory || r.viaStamp) });
+  }
+  const groups = new Map();
+  for (const r of ((scan && scan.onlyInTarget) || [])) {
+    if (!r || !r.targetId || !sftkDepKeyUsable(r.matchKey)) continue;
+    const k = String(r.matchKey), m = matched.get(k);
+    if (!m || m.some(x => x.id === r.targetId)) continue;
+    if (!groups.has(k)) groups.set(k, { name: keyOf(r), side: 'tgt', ids: m.map(x => x.id), keepId: m[0].id, matched: m.length, extras: 0, orphans: 0, byIdentity: m.filter(x => x.byIdentity).length });
+    const g = groups.get(k);
+    if (g.ids.includes(r.targetId)) continue;
+    g.ids.push(r.targetId); g.extras++; if (r.orphan) g.orphans++;
+  }
+  return [...groups.values()].filter(g => !skip.has(g.name));
+}
+// The same groups, drawn under ⚠ Needs a decision: the paired record, the unpaired copies, and the merge.
+function _depTargetCopiesHtml(p, groups, total) {
+  if (!groups.length) return '';
+  const srcM = `<span class="ds-role ds-role-src" title="${esc(orgLabel(p.sourceOrg))}">source</span>`, tgtM = `<span class="ds-role ds-role-tgt" title="${esc(orgLabel(p.targetOrg))}">target</span>`;
+  const url = id => `${esc(String(p.targetOrg || '').replace(/\/$/, ''))}/lightning/r/${esc(id)}/view`;
+  const f = n => Number(n || 0).toLocaleString('en-US');
+  const row = g => {
+    const n = g.ids.length, parts = [];
+    parts.push(`<span class="ds-dupt-ok">${f(g.matched)} paired with ${g.matched === 1 ? 'its' : 'their'} own record in ${srcM} — a run updates ${g.matched === 1 ? 'it' : 'them'}</span>`);
+    parts.push(`<span>${f(g.extras)} with no pair — a run leaves ${g.extras === 1 ? 'it as it is' : 'them as they are'}${g.orphans ? ` (${g.orphans === g.extras ? '' : `${f(g.orphans)} of them `}possible orphan${g.orphans === 1 ? '' : 's'}: the link field is empty)` : ''}</span>`);
+    if (g.byIdentity) parts.push('<span class="ds-dep-muted">The pair was found by the identity field or an earlier run, so the paired record may carry another name in the target — the merge dialog shows the values of each record before anything is written</span>');
+    return `<tr>
+        <th scope="row" class="ds-dupt-name" title="${esc(g.name)}">${esc(g.name)}</th>
+        <td class="ds-dupt-where"><b>${f(n)}</b> in ${tgtM}</td>
+        <td class="ds-dupt-what">${parts.join('')}</td>
+        <td class="ds-dupt-open">${g.ids.slice(0, 12).map((id, i) => `<a class="ds-dep-open" href="${url(id)}" target="_blank" rel="noopener" title="Opens ${i < g.matched ? 'the paired record' : 'the copy with no pair'} in Salesforce (${esc(id)})">${i < g.matched ? 'paired' : `copy ${i - g.matched + 1}`} ↗</a>`).join('')}${n > 12 ? `<span class="ds-dep-muted">+${f(n - 12)}</span>` : ''}</td>
+        <td class="ds-dupt-act"><button class="ds-btn ds-btn-xs ds-amb-merge" data-dep-tcopy-merge="${esc(g.name)}" title="${esc(SFTK_DEP_TCOPY_TIP)}">🔀 Merge the ${f(n)}</button></td>
+      </tr>`;
+  };
+  return `<div class="ds-amb-onesided ds-amb-paireddups ds-amb-tgtcopies">
+      <div class="ds-dep-note ds-dep-amb-intro">
+        <div class="ds-amb-intro-head"><b>${f(total)} name${total === 1 ? '' : 's'} with a copy under 🔵 In target only.</b> The target holds a record of the name that is paired with the source, and another record with the same match key that has no pair — often a possible orphan left by a run that stopped halfway. There is nothing to decide for a run: it updates the paired record and leaves the other one.</div>
+        <ul class="ds-amb-intro-ways">
+          <li>🔀 <b>Copies of the same record?</b> Merge them here. The paired record is ticked to stay, so the pair with the source is kept; both orgs are read again afterwards.</li>
+          <li>✏ <b>Different records that share a name?</b> Leave them, or delete the one with no pair under 🔵 In target only. To tell them apart on the next run, add a field to the matching rule.</li>
+        </ul>
+      </div>
+      <table class="ds-dupt">
+        <thead><tr><th scope="col">Name</th><th scope="col">Records</th><th scope="col">What a run does with them</th><th scope="col">Open a record</th><th scope="col"><span class="ds-sr-only">Merge</span></th></tr></thead>
+        <tbody>${groups.map(row).join('')}</tbody>
+      </table>
+      ${total > groups.length ? `<div class="ds-dep-note">Showing ${f(groups.length)} of ${f(total)} names — narrow with the filter above.</div>` : ''}
+    </div>`;
+}
+const SFTK_DEP_TCOPY_TIP = 'Merge these records into one: the record paired with the source is ticked to stay, you choose the values it keeps, and the others are merged into it and deleted. Nothing is written before you confirm.';
 // The same groups, drawn: what the scan did with each copy, the copies as links, and the merge.
 function _depPairedDupsHtml(p, groups, total) {
   if (!groups.length) return '';
@@ -2380,7 +2478,8 @@ function _depWireChrome(p) {
 // that are gone, and both orgs are read again — the name is unique then.
 // Returns null when nothing was written (refused before the dialog, or cancelled), true when the
 // merge went through, false when Salesforce refused it. opts.rescan === false leaves the re-read
-// to the caller (🔀 Merge both sides reads both orgs once, after the second merge).
+// to the caller (🔀 Merge both sides reads both orgs once, after the second merge). opts.keepId: the record ticked
+// to stay when the dialog opens (the copy the scan paired with the source) — the user can still tick another.
 async function _depMergeCopies(p, side, name, ids, opts = {}) {
   const orgUrl = side === 'src' ? p.sourceOrg : p.targetOrg;
   const obj = opts.obj || (p.tree && p.tree.objectType) || '';   // opts.obj: a child object of the deployment
@@ -2410,7 +2509,8 @@ async function _depMergeCopies(p, side, name, ids, opts = {}) {
   const filled = recs.map(r => okFields.filter(f => r[f.name] != null && r[f.name] !== '').length);
   const oldest = recs.reduce((b, r, i) => (String(r.CreatedDate || '') < String(recs[b].CreatedDate || '') ? i : b), 0);
   const newest = recs.reduce((b, r, i) => (String(r.CreatedDate || '') > String(recs[b].CreatedDate || '') ? i : b), 0);
-  const keep0 = sftkMergeSuggestKeep(recs, okFields);
+  const keepAt = opts.keepId ? recs.findIndex(r => String(r.Id || '').slice(0, 15) === String(opts.keepId).slice(0, 15)) : -1;
+  const keep0 = keepAt >= 0 ? keepAt : sftkMergeSuggestKeep(recs, okFields);
   const names = await sftkMergeRefNames({ send: sendBg, orgUrl: sess.orgUrl, sid: sess.sid, plan: sftkMergeRefPlan(diff, desc.fields) });
   const fmt = v => { const t = sftkMergeValueText(v); return names[t] ? `${esc(names[t])} <span class="ds-dep-muted">${esc(t)}</span>` : esc(t); };
   const chip = (t, title) => `<span class="ds-amb-chip" title="${esc(title)}">${esc(t)}</span>`;
@@ -2420,7 +2520,7 @@ async function _depMergeCopies(p, side, name, ids, opts = {}) {
   const tellRow = r => diff.differ.slice(0, 3).map(f => `<span class="ds-merge-tell"><span class="ds-dep-muted">${esc(f.label)}:</span> ${fmt(r[f.name]) || '<span class="ds-dep-muted">empty</span>'}</span>`).join('');
   const copyRow = (r, i) => `<div class="ds-merge-copy${i === keep0 ? ' ds-merge-keep' : ''}" data-merge-copy="${i}">
       <label class="ds-merge-copy-lbl"><input type="radio" name="dsMergeKeep" value="${i}" ${i === keep0 ? 'checked' : ''}> Copy ${i + 1}</label>
-      <span class="ds-merge-meta">${ages && i === oldest ? chip('oldest', 'Created first') : ''}${ages && i === newest ? chip('newest', 'Created last') : ''}${filled[i] === Math.max(...filled) && !tied ? chip('most filled', 'Holds a value in the most fields') : ''}${i === keep0 ? '<span class="ds-amb-chip ds-amb-chip-sug" title="Ticked for you: the copy with the most fields filled — the oldest of them when they tie">💡 suggested</span>' : ''}</span>
+      <span class="ds-merge-meta">${ages && i === oldest ? chip('oldest', 'Created first') : ''}${ages && i === newest ? chip('newest', 'Created last') : ''}${filled[i] === Math.max(...filled) && !tied ? chip('most filled', 'Holds a value in the most fields') : ''}${i === keep0 ? (keepAt >= 0 ? '<span class="ds-amb-chip ds-amb-chip-sug" title="Ticked for you: the record paired with the source. Keeping it keeps the pair; tick another copy if that one should stay instead.">💡 paired with the source</span>' : '<span class="ds-amb-chip ds-amb-chip-sug" title="Ticked for you: the copy with the most fields filled — the oldest of them when they tie">💡 suggested</span>') : ''}</span>
       <span class="ds-dep-muted">created ${esc(when(r.CreatedDate))} · changed ${esc(when(r.LastModifiedDate))} · ${filled[i].toLocaleString('en-US')} field${filled[i] === 1 ? '' : 's'} filled · <a href="${esc(base)}/lightning/r/${esc(r.Id)}/view" target="_blank" rel="noopener" title="${esc(r.Id)}">open ↗</a></span>
       ${diff.differ.length ? `<span class="ds-merge-tells">${tellRow(r)}</span>` : ''}
       ${diff.differ.length ? `<button type="button" class="ds-btn ds-btn-xs ds-merge-useall" data-merge-useall="${i}" title="In every field below, tick this copy's value">⬇ take all its values</button>` : ''}
@@ -2435,7 +2535,7 @@ async function _depMergeCopies(p, side, name, ids, opts = {}) {
       </div></div>`).join('');
   const sameRows = (diff.sameList || []).map(f => `<tr><th scope="row">${esc(f.label)}<div class="ds-dep-muted">${esc(f.name)}</div></th><td>${fmt(f.value)}</td></tr>`).join('');
   const nd = diff.differ.length;
-  const table = `<div class="ds-merge-step"><b>1 · Which record stays?</b> <span class="ds-dep-muted">The other ${recs.length === 2 ? 'copy is' : `${recs.length - 1} copies are`} merged into it. Ticked for you: the copy with the most fields filled${tied ? ' — the oldest of the ones that tie' : ''}.</span></div>
+  const table = `<div class="ds-merge-step"><b>1 · Which record stays?</b> <span class="ds-dep-muted">The other ${recs.length === 2 ? 'copy is' : `${recs.length - 1} copies are`} merged into it. ${keepAt >= 0 ? 'Ticked for you: the record paired with the source, so the pair is kept.' : `Ticked for you: the copy with the most fields filled${tied ? ' — the oldest of the ones that tie' : ''}.`}</span></div>
     <div class="ds-merge-copies">${recs.map(copyRow).join('')}</div>
     <div class="ds-merge-step"><b>2 · What it is written with.</b> <span class="ds-dep-muted">${nd ? `${nd.toLocaleString('en-US')} field${nd === 1 ? '' : 's'} differ${nd === 1 ? 's' : ''} between the copies. The record that stays keeps its own value unless you tick another — or type one.` : 'Every writable field holds the same value in all copies — nothing to choose.'}</span></div>
     ${nd ? `<div class="ds-merge-fields">${rows}</div>` : ''}
@@ -2674,11 +2774,18 @@ function _depPaintList(p, scan, cur, s, tabDef, opts) {
   const ambRoot = tabDef.k === 'amb' && isRoot;
   // 2026-11-22 (owner, on a Contact name held twice: "we dont see it in the needs a decision for the contact object"):
   // a child object's names that one org holds more than once are listed on its own tab too, with the merge
-  const oneSidedAll = tabDef.k === 'amb' ? sftkDepOneSidedDups(s, key).filter(g => !q || g.name.toLowerCase().includes(q)) : [];
+  // 2026-12-11: a record under In target only with the key of a paired target record is a copy too, with the merge —
+  // on ⚠ Needs a decision as a list, on 🔵 In target only on its own row. A one-org group of the same name is left to it.
+  const tgtCopiesAll = ['amb', 'ext'].includes(tabDef.k) && typeof sftkDepTargetCopies === 'function'
+    ? (one0 => sftkDepTargetCopies(s, key, sftkDepPairedDups(s, key, one0)))(sftkDepOneSidedDups(s, key)) : [];
+  const tgtCopyOf = new Map();   // an unpaired copy's id → its group
+  for (const g of tgtCopiesAll) for (const id of g.ids.slice(g.matched)) tgtCopyOf.set(id, g);
+  const tgtCopiesAmb = tabDef.k === 'amb' ? tgtCopiesAll.filter(g => !q || g.name.toLowerCase().includes(q)) : [];
+  const oneSidedAll = tabDef.k === 'amb' ? sftkDepOneSidedDups(s, key).filter(g => !(g.side === 'tgt' && tgtCopiesAll.some(c => c.name === g.name))).filter(g => !q || g.name.toLowerCase().includes(q)) : [];
   if (oneSidedAll.length && ['changed', 'identical'].some(b => sftkScanBucketInfo(s, b).capped)) oneSidedAll.forEach(g => { g.pairsCut = true; });
   const oneSided = oneSidedAll.slice(0, 50);
   // 2026-11-30: the names the card counts whose copies are (nearly) all paired — no bucket shows them as a group
-  const pairedDupsAll = tabDef.k === 'amb' ? sftkDepPairedDups(s, key, oneSidedAll).filter(g => !q || g.name.toLowerCase().includes(q)) : [];
+  const pairedDupsAll = tabDef.k === 'amb' ? sftkDepPairedDups(s, key, [...oneSidedAll, ...tgtCopiesAll]).filter(g => !q || g.name.toLowerCase().includes(q)) : [];
   const pairedDups = pairedDupsAll.slice(0, 50);
   // a scan made before the copies were kept: the card counts names this tab cannot list
   const dupStale = tabDef.k === 'amb' && !all.length && !oneSidedAll.length && !!(s.dupKeys && s.dupKeys.rows) && !Array.isArray(s.dupKeys.groups);
@@ -2750,6 +2857,11 @@ function _depPaintList(p, scan, cur, s, tabDef, opts) {
         <button class="ds-rec-extra-btn ${del ? 'ds-rec-extra-on-del' : ''}" data-dep-ext="del" data-dep-id="${esc(r.targetId)}" title="Delete this record from the target org">🗑</button>
         ${isRoot ? `<button class="ds-rec-extra-btn ${pull ? 'ds-rec-extra-on-pull' : ''}" data-dep-ext="pull" data-dep-id="${esc(r.targetId)}" ${opts.srcLocked ? 'disabled' : ''} title="${opts.srcLocked ? esc(srcLockTip) : 'Pull this record into the source org'}">← Pull</button>` : ''}</span>`;
       extra = r.orphan ? `<span class="ds-rec-pnote ds-rec-pnote-unknown" title="Its link field is empty in the target — possibly left by a partial run. Left out of ‘select all’; ⇄ Relink can re-attach it instead.">⚠ orphan</span>` : '';
+      const cp = tgtCopyOf.get(r.targetId);
+      if (cp) {
+        extra += `<span class="ds-rec-pnote ds-rec-pnote-missing" title="The target holds another record with this match key, and that one is paired with the source. If they are the same record, merge this one into it with 🔀 Merge on this row; if not, leave it or delete it here.">copy of a paired record</span>`;
+        tail = `<button class="ds-btn ds-btn-xs ds-amb-merge" data-dep-tcopy-merge="${esc(cp.name)}" title="${esc(SFTK_DEP_TCOPY_TIP)}">🔀 Merge into the paired record</button>`;
+      }
     } else if (tabDef.k === 'link') {
       const on = !relinkBlocked && sel.relink.has(r.targetId);
       ctl = `<button class="ds-rec-extra-btn ${on ? 'ds-rec-extra-on-push' : ''}" data-dep-relink="${esc(r.targetId)}" ${relinkBlocked ? 'disabled title="Master-detail and not reparentable — Salesforce blocks changing it after insert"' : 'title="Point this target record at the parent the source says it belongs to"'}>⇄ Relink</button>`;
@@ -2784,7 +2896,7 @@ function _depPaintList(p, scan, cur, s, tabDef, opts) {
   host.innerHTML = `
     <div class="ds-dep-tools">
       <input type="search" id="dsDepFilter" class="ds-dep-filter" placeholder="🔍 filter by name${isRoot ? '' : ' or parent'}…" value="${esc(_depFilter)}" aria-label="Filter records">
-      <span>${tabDef.k === 'amb' && !all.length && !oneSidedAll.length && pairedDupsAll.length ? `No ${esc(cur.obj)} waits for a decision · ${pairedDupsAll.length.toLocaleString('en-US')} name${pairedDupsAll.length === 1 ? '' : 's'} held more than once, below` : tabDef.k === 'amb' && !all.length && oneSidedAll.length ? `No ${esc(cur.obj)} waits for a decision · ${oneSidedAll.length.toLocaleString('en-US')} name${oneSidedAll.length === 1 ? '' : 's'} with copies to merge, below` : `${esc(sftkDeployCountLabel(info.shown, info.total, info.capped, info.totalIsFloor))} ${esc(cur.obj)} ${esc(tabDef.noun)}`}${info.capped ? ` — the first ${Number(info.shown || 0).toLocaleString('en-US')} are listed here` : ''}</span>
+      <span>${tabDef.k === 'amb' && !all.length && !oneSidedAll.length && !tgtCopiesAmb.length && pairedDupsAll.length ? `No ${esc(cur.obj)} waits for a decision · ${pairedDupsAll.length.toLocaleString('en-US')} name${pairedDupsAll.length === 1 ? '' : 's'} held more than once, below` : tabDef.k === 'amb' && !all.length && (oneSidedAll.length + tgtCopiesAmb.length) ? `No ${esc(cur.obj)} waits for a decision · ${(oneSidedAll.length + tgtCopiesAmb.length).toLocaleString('en-US')} name${oneSidedAll.length + tgtCopiesAmb.length === 1 ? '' : 's'} with copies to merge, below` : `${esc(sftkDeployCountLabel(info.shown, info.total, info.capped, info.totalIsFloor))} ${esc(cur.obj)} ${esc(tabDef.noun)}`}${info.capped ? ` — the first ${Number(info.shown || 0).toLocaleString('en-US')} are listed here` : ''}</span>
       <span class="ds-dep-sp"></span>${bulk}${blendBulk}${ambRoot && rows.length ? `<button class="ds-btn ds-btn-xs ds-btn-primary" id="dsDepAmbApply" disabled>📌 Apply</button>` : ''}
     </div>
     ${paired && (howN.mem || howN.stamp) ? `<div class="ds-dep-howbar" role="group" aria-label="How the pairs were found">
@@ -2799,8 +2911,9 @@ function _depPaintList(p, scan, cur, s, tabDef, opts) {
     ${!isRoot && s.personContacts ? `<div class="ds-dep-note">${esc(sftkPaContactsLine(s.personContacts, orgLabel(p.sourceOrg), orgLabel(p.targetOrg)))}</div>` : ''}
     ${!isRoot ? (s.warnings || []).map(w => `<div class="ds-dep-note">⚠ ${esc(sftkDepDupWarnText(w, (s.ambiguous || []).length).replace(/^[⚠\s]+/, ''))}</div>`).join('') : ''}
     ${tabDef.k === 'amb' && rows.length ? _depAmbIntro(p, isRoot, s) : ''}
-    <div class="ds-dep-list">${shown.length ? (ambRoot ? _depAmbGroupsHtml(p, shown, s, ambPick, key, ambMem) : shown.map(rowHtml).join('')) : (pairedDups.length || dupStale ? '' : (oneSided.length ? '' : `<div class="ds-dep-empty">${q ? 'No record matches that filter.' : `Nothing ${esc(tabDef.noun)}.`}</div>`))}</div>
+    <div class="ds-dep-list">${shown.length ? (ambRoot ? _depAmbGroupsHtml(p, shown, s, ambPick, key, ambMem) : shown.map(rowHtml).join('')) : (pairedDups.length || dupStale ? '' : (oneSided.length || tgtCopiesAmb.length ? '' : `<div class="ds-dep-empty">${q ? 'No record matches that filter.' : `Nothing ${esc(tabDef.noun)}.`}</div>`))}</div>
     ${_depOneSidedHtml(p, oneSided, oneSidedAll.length)}
+    ${_depTargetCopiesHtml(p, tgtCopiesAmb.slice(0, 50), tgtCopiesAmb.length)}
     ${_depPairedDupsHtml(p, pairedDups, pairedDupsAll.length)}
     ${dupStale ? `<div class="ds-dep-note">⚠ The names used by more than one record are not listed here: this scan was made before their copies were kept with it. <b>🔄 Refresh state</b> reads both orgs again and lists them, each with its merge.</div>` : ''}
     ${rows.length > shown.length ? `<div class="ds-dep-note ds-dep-more">Showing ${shown.length.toLocaleString('en-US')} of ${rows.length.toLocaleString('en-US')}
@@ -2892,6 +3005,11 @@ function _depPaintList(p, scan, cur, s, tabDef, opts) {
   host.querySelectorAll('[data-dep-dup-merge]').forEach(b => b.addEventListener('click', () => {
     const g = [...oneSidedAll, ...pairedDupsAll].find(x => x.side === b.dataset.depDupMerge && x.name === b.dataset.depDupKey);
     if (g) _depMergeCopies(p, g.side, g.name, g.ids, isRoot ? {} : { obj: cur.obj });   // its own picker and confirmation; both orgs are read again after it
+  }));
+  // 🔀 a copy under In target only and the paired record of its name (2026-12-11): the same merge, the paired record ticked to stay
+  host.querySelectorAll('[data-dep-tcopy-merge]').forEach(b => b.addEventListener('click', () => {
+    const g = tgtCopiesAll.find(x => x.name === b.dataset.depTcopyMerge);
+    if (g) _depMergeCopies(p, 'tgt', g.name, g.ids, { ...(isRoot ? {} : { obj: cur.obj }), keepId: g.keepId });
   }));
   host.querySelectorAll('[data-dep-amb-merge]').forEach(b => b.addEventListener('click', async () => {
     const side = b.dataset.depAmbMerge, name = b.dataset.depAmbKey;
