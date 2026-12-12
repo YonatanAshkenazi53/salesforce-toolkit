@@ -76,7 +76,7 @@ const LIST = [
   [BG, 'record(s) that passed were sent again in calls that stand for the real run', null, 'the result of the look for duplicates inside the run'],
   [BG, 'a re-read shows none of them in the org — rolled back as intended', null, 'a confirmation'],
   [BG, 'record(s) in a transaction Salesforce rolled back —', null, 'the counts of the dry run'],
-  [BG, 'they did not fit the ${PL.maxWindows} rolled-back transactions a dry run sends.', 'Tick fewer records and press 🧪 Dry run again to check them.'],
+  [BG, 'they did not fit the ${probeResult.maxWindows || PL.maxWindows} rolled-back transactions a dry run sends.', 'To check them, dry-run fewer records or fewer objects at a time.'],
   [BG, '🧪 Dry run limits: every selected record up to', null, 'the standing limits of a dry run'],
   [BG, '🧪 dry run: nothing to send — no record reached a write.', 'Tick records under Insert or Changed, then press 🧪 Dry run again.'],
   [BG, 're-read after the run found ${found} of ${check.length} written record(s)', 'Press 🔄 Rescan: a record that is gone is listed under Insert again'],
@@ -241,6 +241,22 @@ const LIST = [
   [DP, 'in a Salesforce tab first — the fields of ${step.refObj} are read from there', null, 'the line is the instruction'],
   [DP, '${b.label}: needs ${b.error}', null, 'says what the typed value needs'],
   [DP, 'showToast(res.text, res.ok', null, 'the result of a merge, with the org\'s own error when it failed'],
+  // ── entered at the merge of the 2026-12-11 wave: lines the other changes of that wave brought ──
+  [BG, 'with their real values — they are marked as not blended on the Deploy page', 'To blend them, press 🎭 on their rows there (or 🎭 Blend all) and update them.'],
+  [BG, 'written with their real values (marked as not blended) are not part of the PII audit below', 'To have them blended and audited, press 🎭 on their rows on the Deploy page and update them.'],
+  [BG, 'with their parents they span more than ${PL.maxSubs} object levels', 'deploy the upper levels first (a parent already in the target is not a level), then run the dry run again.'],
+  [BG, 'child-first record(s) were checked without their parent link', 'set ${o} to parent first in the deployment and run the dry run again.'],
+  [SC, 'outside the record filter could not be read', 'Press 🔄 Rescan before deploying; if it stays, pair it by hand in Match Review.'],
+  [SC, 'more remembered record(s) sit outside the record filter in the target than one scan reads', 'Narrow the record filter, or filter by a field the target holds unchanged.'],
+  [SC, 'more source record(s) to ask about than one scan asks for', 'Narrow the record filter, or filter by a field the target holds unchanged.'],
+  [RC, 'with their real values — they are marked as not blended. To blend them', 'press 🎭 on their rows on the Deploy page (or 🎭 Blend all) and update them again.'],
+  [DP, 'so the 🎭 marks were not changed', 'Wait for it to finish, then press 🎭 again.'],
+  [DP, 'The 🎭 marks could not be saved', 'Free browser storage and press 🎭 again to keep them.'],
+  [DP, 'A run is in progress, so nothing was merged', 'Wait for the run to finish, then press Merge again.'],
+  [DP, 'Nothing was merged: these records are in an org that is not the source or the target', 'Open the deployment the run belongs to and run it again, or merge the records in Salesforce.'],
+  [DP, 'cannot be asked for the parent by it', 'Pick a text field as the first field'],
+  [RC, 'the objects left ticked held only the new parents of records of the unticked objects', 'Press Dry run again and leave the child object ticked.'],
+  [RC, 'No object is ticked, so the dry run was not started', 'Press Dry run again and leave at least one object ticked.'],
 ];
 
 // The statements that put a line in front of the user, per file.
