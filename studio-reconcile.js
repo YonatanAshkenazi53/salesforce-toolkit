@@ -6928,7 +6928,7 @@ function _recRunVerdictTop(prog, status, verdictText, o) {
     if (errs.length) {
       const h = document.createElement('div'); h.className = 'ds-prog-verdict-why'; h.textContent = errs.length === 1 ? 'Error:' : `Errors (${errs.length}):`; top.appendChild(h);
       for (const t of errs.slice(0, 6)) { const e = document.createElement('div'); e.className = 'ds-prog-verdict-err'; e.textContent = t; top.appendChild(e); }
-      if (errs.length > 6) { const e = document.createElement('div'); e.className = 'ds-prog-verdict-note'; e.textContent = `and ${errs.length - 6} more, in the step-by-step log below`; top.appendChild(e); }
+      if (errs.length > 6) { const e = document.createElement('div'); e.className = 'ds-prog-verdict-note'; e.textContent = !o.real ? `and ${errs.length - 6} more: dry-run fewer records at a time to see each` : `and ${errs.length - 6} more, in the step-by-step log below`; top.appendChild(e); }
     }
     // a dry run: the bars of its objects sit above the table, not in the fold (owner 2026-12-04, the bars marked:
     // "the marked section ... should be on top of the dry run table")
@@ -6948,11 +6948,15 @@ function _recRunVerdictTop(prog, status, verdictText, o) {
     // (owner 2026-12-04, the notes marked: "i dont think we need all of this")
     const notes = rest.filter(n => n.nodeType === 1 && sftkRunLineIsNote(n.className, n.textContent));
     for (const n of notes) rest.splice(rest.indexOf(n), 1);
-    if (rest.length || notes.length) {
+    // a finished dry run has no step-by-step card (owner 2026-12-12, the card marked: "remove this card."): its table,
+    // drawers and reason cards say all of it, and an error line of it is said again under the table (above).
+    const noSteps = !o.real;
+    if (noSteps) { for (const n of rest.concat(notes)) if (n && n.parentNode) n.parentNode.removeChild(n); }
+    else if (rest.length || notes.length) {
       const d = document.createElement('details'); d.className = 'ds-prog-steps';
       const s = document.createElement('summary');
       const lines = rest.reduce((t, n) => t + (n.nodeType === 1 && n.classList.contains('ds-prog-row') ? 1 : 0), 0);
-      s.textContent = o.real ? 'Step by step: what the run did, and the engine\'s notes' : `Step by step: what the dry run did, and the engine's notes${lines ? ` (${lines} lines${notes.length ? ` + ${notes.length} notes` : ''})` : ''}`;
+      s.textContent = 'Step by step: what the run did, and the engine\'s notes';
       d.appendChild(s); for (const n of rest) d.appendChild(n);
       if (o.openSteps) d.open = true;   // a run that did not finish: where it stopped is in sight
       if (notes.length) {

@@ -60,6 +60,15 @@ function sftkVeOwnerFinal(o) {
   if (x.src && x.matched) return x.matched;
   return x.fallbackName || stays;
 }
+// PURE. Several records of the target carry the name a lookup is matched by: the choice, one button a record, each told
+// apart by the day it was created and the end of its Id. Nothing is chosen for the user; until one is, the run takes the first.
+function sftkVeCopiesHtml(recs, name, refObj, tgtLabel, escFn) {
+  const e = typeof escFn === 'function' ? escFn : (x => String(x));
+  const list = (recs || []).filter(x => x && x.Id);
+  const n = list.length, more = n >= 5 ? '+' : '';
+  return `⚠ ${n}${more} ${e(refObj)} records are named “${e(name)}” in ${e(tgtLabel)}. Choose one:`
+    + `<div class="ds-ve-copies">` + list.map((x, i) => `<button class="ds-lkpo-hit" data-ve-hit="${e(x.Id)}" data-ve-name="${e(x.Name != null ? x.Name : x.Id)}" title="${e(x.Id)}">${e(x.Name != null ? x.Name : x.Id)} <span class="ds-ve-copy-how">created ${e(String(x.CreatedDate || '').slice(0, 10) || '?')} · …${e(String(x.Id).slice(-6))}${i === 0 ? ' · used if you choose none' : ''}</span></button>`).join('') + `</div>`;
+}
 // PURE. Would a run bring a missing parent of this object along? The same list as sftkBringableParent in
 // background.js (a test holds the two equal): users, groups, record types and the like are set up in an org, never copied.
 function sftkVeBringable(refObj) {
@@ -585,14 +594,15 @@ async function sftkOpenValueEditor(p, obj, node, srcIds, tgtId, label, mode, onS
     // a pick, from the search results or from the landing line: saved at once for every record of the dialog
     const wireHits = el => el.querySelectorAll('[data-ve-hit]').forEach(h => h.addEventListener('click', async () => {
       for (const id of ids) sftkLkpOvSet(node, p.targetOrg, id, field, h.dataset.veHit);
-      if (typeof _lkpNameCache !== 'undefined') _lkpNameCache.set(h.dataset.veHit, h.textContent);
+      const hName = h.dataset.veName || h.textContent;
+      if (typeof _lkpNameCache !== 'undefined') _lkpNameCache.set(h.dataset.veHit, hName);
       await saveNode();
-      box.querySelector('.ds-ve-lkp-cur').innerHTML = pickLine(field, h.dataset.veHit, h.textContent);
+      box.querySelector('.ds-ve-lkp-cur').innerHTML = pickLine(field, h.dataset.veHit, hName);
       box.closest('tr').classList.add('ds-ve-row-on');
       wireClear(box);
       const landEl = box.querySelector('[data-ve-land]'); if (landEl) landEl.style.display = 'none';   // a pick beats the name bridge
-      res.style.display = 'none'; inp.value = h.textContent; inp.classList.add('ds-ve-lkp-in-on');
-      showToast(`📌 ${field} → ${h.textContent} for ${many ? `${ids.length.toLocaleString('en-US')} records` : 'this record'} — saved.`, 'success', 4000);
+      res.style.display = 'none'; inp.value = hName; inp.classList.add('ds-ve-lkp-in-on');
+      showToast(`📌 ${field} → ${hName} for ${many ? `${ids.length.toLocaleString('en-US')} records` : 'this record'} — saved.`, 'success', 4000);
       if (typeof onSaved === 'function') onSaved();
     }));
     const run = async () => {
@@ -609,7 +619,8 @@ async function sftkOpenValueEditor(p, obj, node, srcIds, tgtId, label, mode, onS
       wireHits(res);
     };
     inp.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(run, 300); });
-    inp.addEventListener('focus', () => { if (res.style.display === 'none') run(); });
+    inp.addEventListener('focus', () => { if (box.dataset.veAuto && inp.value === box.dataset.veAuto && !inp.classList.contains('ds-ve-lkp-in-on')) inp.select(); else if (res.style.display === 'none') run(); });
+    inp.addEventListener('blur', () => setTimeout(() => { if (box.isConnected && box.dataset.veAuto && !inp.classList.contains('ds-ve-lkp-in-on') && !inp.value.trim()) { inp.value = box.dataset.veAuto; res.style.display = 'none'; } }, 250));
     wireClear(box);
     // where the lookup lands when nothing is picked — the engine's name bridge, previewed (folded in from the
     // 🔗 lookups panel, user 2026-10-31: "values and lookups can become one view"): the target record(s) that
@@ -617,16 +628,22 @@ async function sftkOpenValueEditor(p, obj, node, srcIds, tgtId, label, mode, onS
     const land = box.querySelector('[data-ve-land]');
     if (land && tgtSess && tgtSess.sid && box.dataset.veSrcname) (async () => {
       const nm = box.dataset.veSrcname;
-      const r = await sendBg({ type: 'SF_QUERY', tooling: false, orgUrl: tgtSess.orgUrl, sid: tgtSess.sid, _suppressError: true, query: `SELECT Id, Name FROM ${refObj} WHERE Name = '${nm.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}' LIMIT 5` });
+      const r = await sendBg({ type: 'SF_QUERY', tooling: false, orgUrl: tgtSess.orgUrl, sid: tgtSess.sid, _suppressError: true, query: `SELECT Id, Name, CreatedDate FROM ${refObj} WHERE Name = '${nm.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}' LIMIT 5` });
       if (!land.isConnected) return;
       if (!r || r.error) { land.remove(); return; }
+      // Owner 2026-12-12: "i want the lookups on the screen populated, if something is brought along, state it but make it
+      // simple. if more than one exists, we need to let the user select." The box holds the name the lookup is written as;
+      // one short line under it says where that name comes from; the long explanation is the line's hover text.
+      const fill = v => { box.dataset.veAuto = v; const i0 = box.querySelector('.ds-ve-lkp-in'); if (i0 && !i0.classList.contains('ds-ve-lkp-in-on')) i0.value = v; };
       const recs = r.records || [];
       if (recs.length === 1) {
         if (typeof _lkpNameCache !== 'undefined') _lkpNameCache.set(recs[0].Id, recs[0].Name);
-        land.innerHTML = `✓ lands on <b>${esc(recs[0].Name)}</b> — the one ${esc(refObj)} named so in ${esc(tgtL)}`;
+        fill(recs[0].Name); land.className = 'ds-ve-land ds-ve-land-ok'; land.title = `The one ${refObj} named “${recs[0].Name}” in ${tgtL}. Type in the box to pick another.`;
+        land.innerHTML = `✓ Already in ${esc(tgtL)}`;
       } else if (recs.length) {
         land.className = 'ds-ve-land ds-ve-land-bad';
-        land.innerHTML = `⚠ ${recs.length}${recs.length === 5 ? '+' : ''} ${esc(refObj)} records named “${esc(nm)}” in ${esc(tgtL)} — the first wins; pick one to be sure: ${recs.map(x => `<button class="ds-lkpo-hit" data-ve-hit="${esc(x.Id)}" title="${esc(x.Id)}">${esc(x.Name)}</button>`).join('')}`;
+        const inS = box.querySelector('.ds-ve-lkp-in'); if (inS && !inS.classList.contains('ds-ve-lkp-in-on')) inS.placeholder = `Choose which “${nm}”…`;
+        land.innerHTML = sftkVeCopiesHtml(recs, nm, refObj, tgtL, esc);
         wireHits(land);
       } else {
         // a parent this same run inserts is connected after insert (the engine's late link) — not empty
@@ -641,15 +658,15 @@ async function sftkOpenValueEditor(p, obj, node, srcIds, tgtId, label, mode, onS
           try { const q = await sendBg({ type: 'SF_QUERY', tooling: false, orgUrl: tgtSess.orgUrl, sid: tgtSess.sid, _suppressError: true, query: `SELECT Id, Name FROM ${refObj} WHERE Id = '${String(pr.pairedId).replace(/[^A-Za-z0-9]/g, '')}' LIMIT 1` }); tn = (q && !q.error && q.records && q.records[0] && q.records[0].Name) || ''; } catch (_) { tn = ''; }
           if (!land.isConnected) return;
           land.className = 'ds-ve-land ds-ve-land-ok';
-          land.innerHTML = `✓ lands on <b>${esc(tn || pr.pairedId)}</b> — the ${esc(refObj)} in ${esc(tgtL)} that the scan matched “${esc(nm)}” with`;
+          fill(tn || nm); land.title = `The ${refObj} in ${tgtL} that the scan matched “${nm}” with.`;
+          land.innerHTML = `✓ Already in ${esc(tgtL)}${tn && tn !== nm ? `, named <b>${esc(tn)}</b> there` : ''}`;
           return;
         }
         if (insertedToo) land.className = 'ds-ve-land ds-ve-land-ok';
         // the record's own parent in the tree comes along by itself; another record of the deployment only when it is selected too
-        if (insertedToo) land.innerHTML = (node && field === node.field)
-          ? `✓ lands on <b>${esc(nm)}</b> — not in ${esc(tgtL)} yet: this run inserts it with the record (it comes along), and the lookup is connected to it`
-          : `✓ lands on <b>${esc(nm)}</b> when this run inserts it too — it is not in ${esc(tgtL)} yet; left out of the run, the lookup lands empty`;
-        else if (inTree) { land.className = 'ds-ve-land'; land.innerHTML = `ℹ no ${esc(refObj)} named “${esc(nm)}” in ${esc(tgtL)} yet — ${esc(refObj)} is part of this deployment: inserted in the same run it is connected after insert, otherwise pick one here or the lookup lands empty`; }
+        if (insertedToo) { fill(nm); land.title = (node && field === node.field) ? `Not in ${tgtL} yet: this run inserts it with the record, and the lookup is connected to it.` : `Not in ${tgtL} yet. It lands on “${nm}” when this run inserts it too; left out of the run, the lookup is written empty.`;
+          land.innerHTML = (node && field === node.field) ? '✓ Inserted by this run' : '✓ Inserted by this run, when it is ticked too'; }
+        else if (inTree) { fill(nm); land.className = 'ds-ve-land'; land.title = `No ${refObj} named “${nm}” in ${tgtL} yet. ${refObj} is part of this deployment: inserted in the same run, it is connected after the insert. Left out of the run, the lookup is written empty: tick it, or pick another ${refObj} here.`; land.innerHTML = `ℹ Connected when this ${esc(refObj)} is inserted in the same run`; }
         // outside the deployment and not in the target: a run brings it along (2026-12-07; since 2026-12-08 also for a record it updates).
         // The confirmation is where it is listed - an object a run never creates (a user, a record type) is not, and then a pick is the way.
         // Owner 2026-12-11, on this very line shown as an orange warning under an empty box ("still empty."): the case
@@ -657,10 +674,10 @@ async function sftkOpenValueEditor(p, obj, node, srcIds, tgtId, label, mode, onS
         // Only an object a run never creates on its own (a user, a record type) keeps the warning, with what to do.
         else if (sftkVeBringable(refObj)) {
           land.className = 'ds-ve-land ds-ve-land-ok';
-          land.innerHTML = `✓ written as <b>${esc(nm)}</b>. ${esc(tgtL)} does not have it yet, so a run that writes this record brings it along: the ${esc(refObj)} is inserted first, the lookup is connected to it, and the run’s confirmation lists it under “Brought along first”. Nothing to pick here, unless you want another ${esc(refObj)}`;
-          const inB = box.querySelector('.ds-ve-lkp-in'); if (inB && !inB.value) inB.placeholder = `${nm} (brought along by the run), or pick another ${refObj} in ${tgtL}…`;
+          fill(nm); land.title = `${tgtL} does not have this ${refObj} yet. A run that writes this record inserts it first and connects the lookup; the run’s confirmation lists it under “Brought along first”. Type in the box to pick another ${refObj}.`;
+          land.innerHTML = '✓ Brought along by this run';
         }
-        else { land.className = 'ds-ve-land ds-ve-land-bad'; land.innerHTML = `⚠ no ${esc(refObj)} named “${esc(nm)}” in ${esc(tgtL)} yet, and a run never creates a ${esc(refObj)} on its own. Pick one here, or the lookup is written empty`; }
+        else { land.className = 'ds-ve-land ds-ve-land-bad'; land.innerHTML = `⚠ no ${esc(refObj)} named “${esc(nm)}” in ${esc(tgtL)} yet, and a run never creates a ${esc(refObj)} on its own. Pick one here, or the lookup is written empty`; const inN = box.querySelector('.ds-ve-lkp-in'); if (inN && !inN.classList.contains('ds-ve-lkp-in-on')) inN.placeholder = `“${nm}” is not in ${tgtL}: pick a ${refObj}…`; }
       }
     })();
   });
@@ -670,7 +687,7 @@ async function sftkOpenValueEditor(p, obj, node, srcIds, tgtId, label, mode, onS
       for (const id of ids) if (typeof sftkLkpOvClear === 'function') sftkLkpOvClear(node, p.targetOrg, id, field);
       await saveNode();
       box.querySelector('.ds-ve-lkp-cur').innerHTML = matchLine(field);
-      const inp0 = box.querySelector('.ds-ve-lkp-in'); if (inp0) { inp0.value = ''; inp0.classList.remove('ds-ve-lkp-in-on'); }
+      const inp0 = box.querySelector('.ds-ve-lkp-in'); if (inp0) { inp0.value = box.dataset.veAuto || ''; inp0.classList.remove('ds-ve-lkp-in-on'); }
       const landEl = box.querySelector('[data-ve-land]'); if (landEl) landEl.style.display = '';
       const tr = box.closest('tr'); if (tr) tr.classList.remove('ds-ve-row-on');
       if (typeof onSaved === 'function') onSaved();
