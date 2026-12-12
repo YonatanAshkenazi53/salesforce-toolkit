@@ -2979,7 +2979,9 @@ async function bldOpenPiiFieldModal(objectApi, field, opts) {
   const desc = (d && Array.isArray(d.fields) ? d.fields.find(f => f.name === field) : null) || { name: field, type: 'string' };
   const existing = bldPiiRuleFor(p.piiPolicy, objectApi, field);
   const options = bldPiiTreatmentOptions(desc.type);
-  const current = existing ? bldPiiTreatmentOfRule(existing) : (desc.type === 'email' ? 'email-person' : desc.type === 'phone' ? 'phone-keep' : (options[0] ? options[0].value : 'null'));
+  const natural = desc.type === 'email' ? 'email-person' : desc.type === 'phone' ? 'phone-keep' : (options[0] ? options[0].value : 'null');
+  // a unique or external-ID field does not open on a treatment that repeats when its list holds a pseudonym
+  const current = existing ? bldPiiTreatmentOfRule(existing) : ((bldPiiUniqueWarning(desc, natural, options) && options.some(o => o.value === 'hash')) ? 'hash' : natural);
   // three recent values, with the persona fields when the object has them
   let records = [];
   const sess = _builderSession();

@@ -92,8 +92,8 @@ describe('a unique field is not offered a treatment that repeats', () => {
 
 describe('sftkPiiRepeatWords — which treatments repeat by design', () => {
   const ids = api.sftkPiiPatternListV2().map(p => p.id);
-  it('exactly these eight, each with words; nothing else', () => {
-    expect(ids.filter(id => api.sftkPiiRepeatWords(id)).sort()).toEqual(['city', 'date-shift', 'email-person', 'first-name', 'last-name', 'picklist-pick', 'postal', 'postal-area']);
+  it('exactly these nine, each with words; nothing else', () => {
+    expect(ids.filter(id => api.sftkPiiRepeatWords(id)).sort()).toEqual(['city', 'date-shift', 'email-person', 'first-name', 'last-name', 'phone-keep', 'picklist-pick', 'postal', 'postal-area']);
     for (const id of ['hash', 'null', 'digits', '', undefined, 'toString', 'constructor']) expect(api.sftkPiiRepeatWords(id)).toBe('');
   });
   it('the worker copies in background.js are the same text', () => {
@@ -105,7 +105,29 @@ describe('sftkPiiRepeatWords — which treatments repeat by design', () => {
     }
   });
   it('no treatment is both"a value of its own for every value" and "repeats"', () => {
-    for (const id of ids) expect(!!api.sftkPiiRepeatWords(id) && api.sftkPiiOwnValuePattern(id), id).toBe(false);
+    // but for the phone that keeps its shape: a run spreads its numbers where the range allows, and two of its ranges are small
+    for (const id of ids.filter(x => x !== 'phone-keep')) expect(!!api.sftkPiiRepeatWords(id) && api.sftkPiiOwnValuePattern(id), id).toBe(false);
+  });
+  it('the phone that keeps its shape repeats in a run: 300 numbers of one US area code end on 100, 1,200 UK mobiles on 1,000', async () => {
+    const P = { type: 'string', length: 40 }, rule = { strategy: 'pattern', pattern: 'phone-keep' };
+    let reg = {}, seen = new Set();
+    for (let i = 0; i < 300; i++) seen.add((await api.sftkPiiMaskValue('(415) 867-' + (1000 + i), P, 'k', rule, { reg })).value);
+    expect(seen.size).toBe(100);
+    for (const v of seen) expect(v).toMatch(/^\(415\) 555-01\d\d$/);
+    reg = {}; seen = new Set();
+    for (let i = 0; i < 1200; i++) seen.add((await api.sftkPiiMaskValue('07911 ' + (100000 + i), P, 'k', rule, { reg })).value);
+    expect(seen.size).toBeLessThanOrEqual(1000);
+    expect(api.sftkPiiRepeatWords('phone-keep')).toBe('a US number is written on 555-01xx (100 numbers for each area code) and a UK mobile on 07700 900xxx (1,000 numbers), so different numbers can become the same number');
+  }, 60000);
+  it('a text external ID that holds phone numbers is not offered the phone that keeps its shape', () => {
+    const s = one('Contact', F('Mobile_Key__c', 'string', { externalId: true, unique: true }), ['(415) 867-5309', '(415) 867-5310', '(212) 555-7788']);
+    expect(s.swapped).toBe('phone-keep');
+    expect(s.treatment).toEqual({ strategy: 'hash' });
+    expect(s.reason).toMatch(/must be unique — a US number is written on 555-01xx \(100 numbers for each area code\) and a UK mobile on 07700 900xxx \(1,000 numbers\), so different numbers can become the same number, so a pseudonym is suggested instead/);
+    // written as digits only: digits of the same length, which a run keeps different
+    expect(one('Contact', F('Mobile_Key__c', 'string', { externalId: true }), ['4158675309', '4158675310', '2125557788']).treatment).toEqual({ strategy: 'pattern', pattern: 'digits' });
+    // the same values in a field that is not unique keep the phone shape
+    expect(one('Contact', F('Mobile_Key__c'), ['(415) 867-5309', '(415) 867-5310', '(212) 555-7788']).treatment).toEqual({ strategy: 'pattern', pattern: 'phone-keep' });
   });
   it('the claim is true of the engine: 31 different cities cannot all get a city of their own, 500 codes and digits do in a run', async () => {
     const S = { type: 'string', length: 255 };
@@ -143,7 +165,7 @@ describe('bldPiiUniqueWarning — the note on a row', () => {
     expect(api.bldPiiUniqueWarning({ unique: true }, 'email-person', api.bldPiiTreatmentOptions('email'))).toBe('This field must be unique. With this treatment two people with the same name on the same Account get the same address, so two records can get the same value and the target refuses the second one. Choose "pseudonym" instead: it gives every different value a value of its own.');
   });
   it('every warning ends with what to do', () => {
-    for (const t of ['city', 'postal', 'postal-area', 'date-shift', 'picklist-pick', 'first-name', 'last-name', 'email-person'])
+    for (const t of ['city', 'postal', 'postal-area', 'date-shift', 'picklist-pick', 'first-name', 'last-name', 'email-person', 'phone-keep'])
       for (const d of [{ unique: true }, { externalId: true }])
         for (const opts of [str, [], api.bldPiiTreatmentOptions('date'), api.bldPiiTreatmentOptions('email')])
           expect(api.bldPiiUniqueWarning(d, t, opts)).toMatch(/Choose "[^"]+"( or "[^"]+")? instead/);
@@ -244,6 +266,11 @@ describe('where the screen shows it', () => {
     expect(B).toContain('id="dsPiiFieldUniq"');
     expect(B).toMatch(/bldPiiUniqueWarning\(desc, sel\.value, options\)/);
     expect(B).toContain('${bldPiiGuideHtml(options)}');
+    // a unique field with no treatment yet does not open on one that repeats (an e-mail field opened on the address made from the name)
+    expect(B).toContain("const current = existing ? bldPiiTreatmentOfRule(existing) : ((bldPiiUniqueWarning(desc, natural, options) && options.some(o => o.value === 'hash')) ? 'hash' : natural);");
+    const natural = 'email-person', opts = api.bldPiiTreatmentOptions('email');
+    expect(!!api.bldPiiUniqueWarning({ type: 'email', unique: true }, natural, opts) && opts.some(o => o.value === 'hash')).toBe(true);
+    expect(api.bldPiiUniqueWarning({ type: 'email' }, natural, opts)).toBe('');
   });
   it('the html helpers escape what they print and say that the examples use a sample key', () => {
     const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;');

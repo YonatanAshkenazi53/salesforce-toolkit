@@ -266,7 +266,9 @@ function sftkPiiTreatmentForDetected(detected) {
   return detected;   // il-id, credit-card, iban, us-ssn: the shape itself
 }
 
-// 2026-12-11 — PURE. The treatments whose values REPEAT by design (the other side of sftkPiiOwnValuePattern):
+// 2026-12-11 — PURE. The treatments whose values REPEAT by design (the other side of sftkPiiOwnValuePattern, but
+// for the phone that keeps its shape: a run gives its numbers a value of their own where the range allows, and the
+// US and UK ranges it writes to hold 100 and 1,000 numbers — 300 numbers of one US area code end on 100):
 // what repeats, in words that fit after "because" / a dash, or '' for a treatment that does not. The e-mail made
 // from the blended name is one of them: it follows the record's name parts, so two records of one name share it. A unique field
 // written with one of these gets the same value on two records, and the target refuses the second.
@@ -281,6 +283,7 @@ function sftkPiiRepeatWords(treatment) {
     'last-name': 'different people can get the same last name',
     // the address is made from the record's blended name and its Account's domain, not from the address it replaces
     'email-person': 'two people with the same name on the same Account get the same address',
+    'phone-keep': 'a US number is written on 555-01xx (100 numbers for each area code) and a UK mobile on 07700 900xxx (1,000 numbers), so different numbers can become the same number',
   };
   return Object.prototype.hasOwnProperty.call(words, treatment) ? words[treatment] : '';
 }
