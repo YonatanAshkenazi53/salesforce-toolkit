@@ -109,6 +109,8 @@ function sftkHistoryNote(j, result, describe) {
     describe: String(describe || 'the change'),
     ok: !!result.ok, accepted: !!result.accepted, verified: !!result.verified,
     text: String(result.text || ''),
+    // sent twice and refused the second time, and the org could not say which (sftkWriteRefusalRead): it may be written
+    ...(result.resent === true ? { resent: true } : {}),
   });
   if (!result.accepted && result.text) j.errors.push(String(result.text));
 }
@@ -161,7 +163,7 @@ async function sftkHistoryEnd(j, opts) {
   if (o.undoOf) j.undoOf = String(o.undoOf);
   let undo = _sftkHistNormalizeUndo(o.undo);
   if (j.nothingToDo) undo = { none: 'nothing was written' };
-  else if (!('none' in undo) && !(j.what || []).some(x => x.accepted)) undo = { none: 'nothing was accepted by Salesforce, so there is nothing to undo' };
+  else if (!('none' in undo) && !(j.what || []).some(x => x.accepted || x.resent)) undo = { none: 'nothing was accepted by Salesforce, so there is nothing to undo' };
   if (o.undo === undefined) { try { console.warn('[SFTK] sftkHistoryEnd without an undo statement:', j.tool, j.profileName); } catch (_) {} }
   j.toolUndo = undo;
   await sftkHistoryAppend(j);

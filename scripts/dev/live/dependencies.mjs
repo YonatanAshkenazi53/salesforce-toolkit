@@ -1,50 +1,57 @@
-// Live: Dependencies tab on the fixture tree SFTK_Dep_Test_Account_Trigger → L1 → L2 → L3 → L4
-// (docs/fixtures/dep-test-flows): the tree under the trigger, 🧨 blast radius, 🔗 chains,
-// the "What uses…" search, ⬇ Export — all read-only. With DELETE=1: right-click L4 →
-// "Select this flow for deletion" → Flows tab → 🗑 Delete → the parents modal (L3 calls L4)
+// Live: the dependency tools of the Flows list on the fixture tree SFTK_Dep_Test_Account_Trigger → L1 → L2 → L3 → L4
+// (docs/fixtures/dep-test-flows): the tree card of the trigger, 🧨 blast radius, ⛓ chain, the "What uses…" search,
+// ⬇ Export — all read-only. With DELETE=1: tick L4 on the list → 🗑 Delete → the parents modal (L3 calls L4)
 // → CHOICE=cancel|ignore|parents → the final confirmation → result toast, then CLI-verify.
 //   ROOT=SFTK_Dep_Test_Account_Trigger  LEAF=SFTK_Dep_Test_L4  SEARCH=SFTK_Dep_Test_L4
+// The Dependencies section (its tree, right-click menu and own search) left the Flows page on 2026-11-22; this script
+// was rewritten for the list on 2026-12-11 and has NOT been run since: check its selectors on the first run.
 const dump = async (h, sel, n = 2500) => (await h.eval(`(document.querySelector(${JSON.stringify(sel)})?.innerText || '')`)).slice(0, n).split(String.fromCharCode(10)).map(x => x.trim()).filter(Boolean).join(' | ');
-const ctx = (h, api, itemId) => h.eval(`(() => { const n = document.querySelector('.dep-node[data-api-name=' + JSON.stringify(${JSON.stringify(api)}) + ']'); if (!n) return 'no node'; n.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 300, clientY: 300 })); const it = document.getElementById(${JSON.stringify(itemId)}); if (!it) return 'no menu item'; it.click(); return 'clicked'; })()`);
+// the list's group of a flow, found by API name (a group carries its label); page-side source of a function
+const GROUP = `(api => { const label = Object.keys(flowGroups).find(l => (flowGroups[l][0] || {}).ApiName === api); return label ? [...document.querySelectorAll('.flow-group')].find(g => g.dataset.label === label) : null; })`;
+// the 🧨 / ⛓ button on a flow's row (the two panels the old view opened on a right-click)
+const tool = (h, api, glyph) => h.eval(`(() => { const g = ${GROUP}(${JSON.stringify(api)}); if (!g) return 'no row'; const b = [...g.querySelectorAll('.flow-dep-btn')].find(b => b.textContent.trim() === ${JSON.stringify(glyph)}); if (!b) return 'no button'; b.click(); return 'clicked'; })()`);
 export default async function (h) {
   await h.login('npc');
-  await h.popup('flows'); await h.eval("setFlowView('deps')");   // Dependencies is a view of the Flows tab since the one-page Flows (2026-11)
+  await h.popup('flows');
   await h.watchErrors();
-  await h.waitFor("!!document.querySelector('#depExportBtn') && document.querySelectorAll('.dep-node').length > 0", 300000, 1000);
+  await h.waitFor("document.querySelectorAll('.flow-group').length > 0", 240000, 1000);
+  // above 150 flow versions the scan waits for its button; the list's markers, trees and panels read the scan
+  await h.sleep(2500);
+  await h.eval("(() => { const b = [...document.querySelectorAll('button')].find(b => /Scan dependencies/.test(b.textContent)); if (b) b.click(); return !!b; })()");
+  await h.waitFor("metadataScanState === 'done'", 300000, 1000);
   await h.sleep(1500);
   const ROOT = process.env.ROOT || 'SFTK_Dep_Test_Account_Trigger', LEAF = process.env.LEAF || 'SFTK_Dep_Test_L4';
-  h.log('nodes:', await h.eval(`document.querySelectorAll('.dep-node').length`), 'banner:', await dump(h, '#depNoDataBanner', 200));
-  // the fixture tree: expand everything under the root and list the chain
-  const chain = await h.eval(`(() => { const root = document.querySelector('.dep-node[data-api-name=' + JSON.stringify(${JSON.stringify(ROOT)}) + ']'); if (!root) return 'ROOT NOT FOUND'; const out = [ (root.innerText || '').replace(/\\s+/g, ' ').slice(0, 160) ]; let c = root.nextElementSibling; const walk = (el, d) => { if (!el || d > 8) return; el.querySelectorAll(':scope > .dep-node, :scope > .dep-children > .dep-node').forEach(n => out.push('  '.repeat(d) + (n.dataset.apiName || '?') + ' :: ' + (n.innerText || '').replace(/\\s+/g, ' ').slice(0, 120))); }; if (c && c.classList.contains('dep-children')) { c.querySelectorAll('.dep-node').forEach(n => { let d = 0, p = n.parentElement; while (p && p !== c) { if (p.classList.contains('dep-children')) d++; p = p.parentElement; } out.push('  '.repeat(d + 1) + (n.dataset.apiName || '?') + ' :: ' + (n.innerText || '').replace(/\\s+/g, ' ').slice(0, 120)); }); const warn = c.querySelector('.dep-deep-warning'); if (warn) out.push('WARN: ' + warn.textContent); } return out; })()`);
+  h.log('flows on the list:', await h.eval(`document.querySelectorAll('.flow-group').length`), 'section gone:', await h.eval("!document.getElementById('flowDepsFold') && !document.getElementById('depTreeContainer')"));
+  // the fixture tree: the card that holds the trigger lists the whole chain
+  const chain = await h.eval(`(() => { const g = ${GROUP}(${JSON.stringify(ROOT)}); if (!g) return 'ROOT NOT FOUND'; const box = g.closest('.flow-treebox'); return box ? [...box.querySelectorAll('.flow-group')].map(x => x.dataset.label) : 'the trigger is not in a tree card'; })()`);
   h.log('TREE:', JSON.stringify(chain));
+  await h.eval(`(() => { ${GROUP}(${JSON.stringify(ROOT)})?.scrollIntoView({ block: 'center' }); return true; })()`); await h.sleep(300);
   await h.shot(h.shots + '/dep-tree.png');
   // 🧨 blast radius of the trigger
-  h.log('blast:', await ctx(h, ROOT, 'depCtxBlast'));
+  h.log('blast:', await tool(h, ROOT, '🧨'));
   await h.waitFor("!!document.querySelector('.dep-blast-panel')", 30000, 300); await h.sleep(800);
   h.log('BLAST:', await dump(h, '.dep-blast-panel', 1800));
   await h.shot(h.shots + '/dep-blast.png');
-  // 🔗 chain of L2 (up and down)
-  h.log('chain:', await ctx(h, 'SFTK_Dep_Test_L2', 'depCtxChain'));
+  await h.eval(`document.querySelector('.dep-blast-close')?.click()`);
+  // ⛓ chain of L2 (up and down)
+  h.log('chain:', await tool(h, 'SFTK_Dep_Test_L2', '⛓'));
   await h.waitFor("!!document.querySelector('.dep-chain-panel')", 30000, 300); await h.sleep(800);
   h.log('CHAIN L2:', await dump(h, '.dep-chain-panel', 1800));
   await h.shot(h.shots + '/dep-chain.png');
   await h.eval(`document.querySelector('.dep-blast-close')?.click()`);
-  // 🔎 What uses…
-  const term = process.env.SEARCH || LEAF;
-  await h.eval(`(() => { const i = document.querySelector('#depRefSearch'); i.value = ${JSON.stringify(term)}; document.querySelector('#depRefGo').click(); return true; })()`);
-  await h.waitFor("!!document.querySelector('#depRefResults')?.innerText", 30000, 300); await h.sleep(500);
-  h.log('SEARCH', JSON.stringify(term) + ':', await dump(h, '#depRefResults', 800));
-  await h.eval(`(() => { const i = document.querySelector('#depRefSearch'); i.value = 'Account'; document.querySelector('#depRefGo').click(); return true; })()`);
-  await h.sleep(1200);
-  h.log('SEARCH "Account":', await dump(h, '#depRefResults', 400));
+  // 🔎 What uses… narrows the list
+  const uses = async term => { await h.eval(`(() => { const i = document.querySelector('#flowUsesInput'); i.value = ${JSON.stringify(term)}; document.querySelector('#flowUsesGo').click(); return true; })()`); await h.waitFor("!!document.querySelector('#flowUsesNote')?.innerText", 30000, 300); await h.sleep(500);
+    h.log('SEARCH', JSON.stringify(term) + ':', await dump(h, '#flowUsesNote', 600), '| rows:', await h.eval("[...document.querySelectorAll('.flow-group')].filter(g => g.querySelector('.flow-uses-count')).map(g => g.dataset.label + ' ' + g.querySelector('.flow-uses-count').textContent).join(' | ')")); };
+  await uses(process.env.SEARCH || LEAF);
+  await uses('Account');
+  await h.eval("document.querySelector('#flowUsesClear')?.click()"); await h.sleep(500);
   // ⬇ Export — headless has no download sink; the status text is what we can read
-  await h.eval(`document.querySelector('#depExportBtn')?.click()`); await h.sleep(2500);
-  h.log('EXPORT row:', await dump(h, '.dep-tools-row', 400));
+  await h.eval(`document.querySelector('#flowExportBtn')?.click()`); await h.sleep(2500);
+  h.log('EXPORT status:', await dump(h, '#flowExportStatus', 400));
   if (process.env.DELETE !== '1') return;
 
-  // ── delete L4 through the Flows tab ──
-  h.log('select for deletion:', await ctx(h, LEAF, 'depCtxSelect'));
-  await h.waitFor("document.querySelector('.tab-btn[data-tab=\"flows\"]')?.classList.contains('active') || !!document.querySelector('#deleteBtn')", 60000, 500);
+  // ── delete L4: every version of it ticked on the list ──
+  h.log('select for deletion:', await h.eval(`(() => { const g = ${GROUP}(${JSON.stringify(LEAF)}); const cb = g && g.querySelector('.flow-group-checkbox'); if (!cb) return 'no row'; if (!cb.checked) cb.click(); return 'ticked'; })()`));
   await h.sleep(1500);
   h.log('selection summary:', await dump(h, '#selectionSummary, .selection-summary, #actionBar', 300));
   h.log('delete button:', await h.eval(`(() => { const b = document.querySelector('#deleteBtn'); return b ? b.textContent.trim() + (b.disabled ? ' (off)' : '') : null; })()`));

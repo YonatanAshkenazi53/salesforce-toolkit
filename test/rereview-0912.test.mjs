@@ -266,13 +266,13 @@ describe('C1 · a managed-package subflow target exists — it is not "Not found
     expect(r.counts.managed).toBe(1);
     // without the managed map the old verdict still applies — the callers pass it
     expect(depDeadSubflows(map, flows).missing.map(x => x.apiName)).toEqual(['PgmApps__EvalApplicantPgmEligibility']);
-    expect((DEP.match(/depDeadSubflows\(dependencyMap, flowsByApiName, depManagedMap\(\)\)/g) || []).length).toBe(3);   // +1 on 2026-09-18: treeStaleForManaged() asks the same question before a repaint
+    expect((DEP.match(/depDeadSubflows\(dependencyMap, flowsByApiName, depManagedMap\(\)\)/g) || []).length).toBe(2);   // 2026-12-11: back to two — treeStaleForManaged() left with the tree
   });
 
-  it('the tree paints a 🔒 node with the package namespace and active state', () => {
-    expect(DEP).toContain("const mrow = versions.length ? null : depManagedRow(childApiName);");
-    expect(DEP).toContain("missingNode.className = mrow ? 'dep-node dep-managed-node' : 'dep-node dep-missing';");
-    expect(DEP).toContain('managed package flow — exists here; its contents and what it calls are hidden by Salesforce');
+  // 2026-12-11: the tree of the removed Dependencies view is gone; the chain panel still asks the managed list
+  it('the chain panel marks a managed target as existing, with its contents hidden', () => {
+    expect(DEP).toContain('const mrow = rep ? null : depManagedRow(node.apiName);');
+    expect(DEP).toContain('Managed package flow — exists here; its contents and w');
   });
 
   it('the chain panel says managed, not "Not found in this org"', () => {
@@ -296,10 +296,10 @@ describe('C2 · ↻ Rescan and per-row version facts in the Dependencies tab', (
   const DEP = read('dependency-map.js');
   const PU  = read('popup.js');
 
-  it('the tools row has a Rescan button wired to the popup entry point', () => {
-    expect(DEP).toContain('id="depRescanBtn"');
-    expect(DEP).toContain("toolsRow.querySelector('#depRescanBtn').addEventListener('click'");
-    expect(DEP).toContain('window.sftkRescanDependencies()');
+  it('the Rescan button of the Flows list calls the popup entry point (the tree and its tools row are gone, 2026-12-11)', () => {
+    expect(DEP).not.toContain('depRescanBtn');
+    expect(read('popup.html')).toContain('id="flowRescanBtn"');
+    expect(PU).toContain('await window.sftkRescanDependencies();');
   });
 
   it('rescan drops the cache, re-reads the list, and scans even a large org (the click is the consent)', () => {
@@ -309,21 +309,15 @@ describe('C2 · ↻ Rescan and per-row version facts in the Dependencies tab', (
     expect(fn).toContain('await runDependencyScan(orgUrl, sid)');
   });
 
-  it('every tree row carries version, API, status and dates', () => {
-    const node = DEP.slice(DEP.indexOf('node.innerHTML = `\n        <span class="dep-node-toggle">'), DEP.indexOf("node.addEventListener('contextmenu'"));
-    expect(node).toContain('v${escHtml(String(flow.VersionNumber))}');
-    expect(node).toContain('API ${flow.ApiVersion}');
-    expect(node).toContain('depDatesHtml(flow.CreatedDate, flow.LastModifiedDate, flow.CreatedBy && flow.CreatedBy.Name, flow.LastModifiedBy && flow.LastModifiedBy.Name)');
-    // …and the popup's flow list actually fetches those fields
+  it('the flow list fetches version, API, status and dates', () => {
     expect(PU).toMatch(/const FLOW_FIELDS = '[^']*ApiVersion,CreatedDate,CreatedBy\.Name,LastModifiedBy\.Name'/);   // 2026-10-07: who created / modified
     expect(PU).toMatch(/SELECT \$\{FLOW_FIELDS\},LastModifiedDate FROM Flow/);
   });
 
-  it('managed rows show their last-modified date, read from FlowVersionView', () => {
+  it('managed rows carry their last-modified date, read from FlowVersionView', () => {
     expect(DEP).toContain("VersionNumber, Status, ProcessType, LastModifiedDate,");
     expect(DEP).toContain('LastModifiedDate: v.LastModifiedDate || null,');
     expect(read('sftk-apiver.js')).toContain("lastModified: r.LastModifiedDate == null ? null : String(r.LastModifiedDate)");
-    expect(DEP).toContain('modified ${escHtml(depShortDate(gov.lastModified))}');
   });
 
   it('the stored cache schema was bumped so every org is read fresh once', () => {

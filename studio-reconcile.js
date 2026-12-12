@@ -1998,6 +1998,10 @@ async function renderReconcile() {
   eid('dsRecDeleteMode')?.addEventListener('change', e => { _recDeleteMode = e.target.value; });
   eid('dsRecRunBtn')?.addEventListener('click', () => runReconcile(p, objType, { missing, drift, extras }));
   sftkRecWireDupFix(document, p, scan);
+  // 🔀 Show them with their merge: the merge lives on the Deploy page — the button opens its ⚠ Needs a decision tab
+  if (typeof window.sftkOpenDeployTab === 'function' && typeof sftkDepTabAsk === 'function') {
+    document.querySelectorAll('[data-dep-tab-go]').forEach(b => b.addEventListener('click', e => { e.preventDefault(); window.sftkOpenDeployTab(sftkDepTabAsk(b.dataset)); }));
+  }
   eid('dsMatchReviewBtn')?.addEventListener('click', () => openMatchReview(p));
   eid('dsInSyncTableBtn')?.addEventListener('click', () => sftkShowInSyncRecords(p, scan));
   eid('dsStampPairsBtn')?.addEventListener('click', () => reconcileStampPairs(p, scan));

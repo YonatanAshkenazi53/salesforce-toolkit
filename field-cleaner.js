@@ -3669,7 +3669,7 @@ const FieldCleaner = (() => {
           const patch = await bg({ type: 'SF_PATCH', orgUrl: _orgUrl, sid: _sid,
             path: `services/data/v62.0/analytics/reports/${reportId}`,
             body: { reportMetadata: res.meta } });
-          return patch?.error ? { error: patch.error } : patch;
+          return patch?.error ? { error: patch.error, ...(patch.resent === true ? { resent: true } : {}) } : patch;
         },
         verify: async () => {
           // VERIFY \u2014 re-read and state what remains, never assume clean.
@@ -7783,7 +7783,7 @@ const FieldCleaner = (() => {
         describe: `"${componentName}" ${spec.what}`,
         journal: j,
         write: async () => {
-          if (plan.patch) { const r = await bg({ type: 'SF_PATCH', orgUrl: _orgUrl, sid: _sid, _suppressError: true, ...plan.patch }); return (r && !r.error) ? { success: true } : { error: (r && r.error) || 'the update was not accepted' }; }
+          if (plan.patch) { const r = await bg({ type: 'SF_PATCH', orgUrl: _orgUrl, sid: _sid, _suppressError: true, ...plan.patch }); return (r && !r.error) ? { success: true } : { error: (r && r.error) || 'the update was not accepted', ...(r && r.resent === true ? { resent: true } : {}) }; }
           if (plan.pb) {
             if (plan.pb.active) { const off = await bg({ type: 'SF_PATCH', orgUrl: _orgUrl, sid: _sid, _suppressError: true, path: `services/data/v62.0/tooling/sobjects/FlowDefinition/${plan.pb.defId}`, body: { Metadata: { activeVersionNumber: 0 } } }); if (off && off.error) return { error: `switching it off: ${off.error}` }; }
             for (const v of plan.pb.versions) { const d = await bg({ type: 'SF_TOOLING_DELETE', orgUrl: _orgUrl, sid: _sid, sobject: 'Flow', id: v.id, _suppressError: true }); if (d && d.error) return { error: `v${v.num}: ${d.error}` }; }
@@ -10125,7 +10125,7 @@ const FieldCleaner = (() => {
         journal: j,
         write: async () => {
           const r = await bg({ type: 'SF_PATCH', orgUrl: _orgUrl, sid: _sid, _suppressError: true, path, body: after });
-          return (r && !r.error) ? { success: true } : { error: (r && r.error) || 'the update was not accepted' };
+          return (r && !r.error) ? { success: true } : { error: (r && r.error) || 'the update was not accepted', ...(r && r.resent === true ? { resent: true } : {}) };
         },
         verify: async () => {
           for (let i = 0; i < 3; i++) {
@@ -10930,7 +10930,7 @@ const FieldCleaner = (() => {
             describe: `${md.what || 'component'} restore`,
             journal: j,
             write: async () => {
-              if (md.patch) { const r = await bg({ type: 'SF_PATCH', orgUrl: _orgUrl, sid: _sid, _suppressError: true, ...md.patch }); return (r && !r.error) ? { success: true } : { error: (r && r.error) || 'the update was not accepted' }; }
+              if (md.patch) { const r = await bg({ type: 'SF_PATCH', orgUrl: _orgUrl, sid: _sid, _suppressError: true, ...md.patch }); return (r && !r.error) ? { success: true } : { error: (r && r.error) || 'the update was not accepted', ...(r && r.resent === true ? { resent: true } : {}) }; }
               const r = await bg({ type: 'SF_METADATA_DEPLOY', orgUrl: _orgUrl, sid: _sid, _suppressError: true, zipBase64: _zipOf(md.files) });
               return (r && r.success) ? r : { error: (r && r.error) || 'the deploy was not accepted', ...(r && r.submitted ? { submitted: true, jobId: r.jobId || null } : {}) };
             },

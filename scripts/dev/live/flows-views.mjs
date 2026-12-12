@@ -1,5 +1,5 @@
-// Read only: the Flows page, its Versions list and its Dependencies fold, as they are drawn on a real org.
-// VIEW=versions|deps (default both), DARK=1.
+// Read only: the Flows page and its list, as they are drawn on a real org. DARK=1.
+// (VIEW=deps opened the Dependencies fold, which left the page on 2026-11-22: its tools are on the list — dependencies.mjs.)
 export default async function (h) {
   await h.login(process.env.ORG || 'npc2'); await h.popup('flows');
   await h.eval("(() => { const st = document.createElement('style'); st.textContent = '* { transition: none !important; }'; document.head.appendChild(st); return true; })()");
@@ -13,12 +13,5 @@ export default async function (h) {
   if (process.env.STEPS) {
     for (const step of process.env.STEPS.split(';')) { h.log('step', step, '→', String(await h.eval(step)).slice(0, 600)); await h.sleep(1500); }
     await h.shot(h.shots + '/flows-after-steps.png');
-  }
-  if (process.env.VIEW !== 'versions') {
-    // the dependency map is a fold of the Flows page since 2026-11-21 (the Dependencies view button is gone): opening it draws the map
-    await h.eval("(() => { const d = document.getElementById('flowDepsFold'); if (d && !d.open) d.querySelector('summary').click(); return !!d; })()"); await h.sleep(6000);
-    await h.eval("(() => { document.getElementById('flowDepsFold')?.scrollIntoView({ block: 'start' }); return true; })()"); await h.sleep(300);
-    h.log('deps html head:', await h.eval("(document.getElementById('depTreeContainer')?.innerText || '').replace(/\\s+/g, ' ').slice(0, 900)"));
-    await h.shot(h.shots + '/flows-deps.png');
   }
 }

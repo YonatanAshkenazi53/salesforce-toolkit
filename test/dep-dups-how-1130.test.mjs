@@ -141,9 +141,9 @@ describe('Package flows stand under their package', () => {
 import { readFileSync as rf1201 } from 'node:fs';
 describe('a button that leads to the records panel opens the section that holds it', () => {
   const SD = rf1201(new URL('../studio-deploy.js', import.meta.url), 'utf8');
-  it('the jump and the tree both open the fold before they paint', () => {
+  it('the jump, the tree and the door from the classic page all open the fold before they paint', () => {
     expect(SD).toContain("_depTab = b.dataset.depTabGo; _depFilter = '';\n    _depOpenRecordsFold();");
-    expect(SD.split('_depOpenRecordsFold();').length - 1).toBe(2);
+    expect(SD.split('_depOpenRecordsFold();').length - 1).toBe(3);   // +1 on 2026-12-11: sftkOpenDeployTab, the classic page's button
     expect(SD).toContain('function sftkDepFoldsShowingRecords(folds) { return { ...(folds || {}), plan: true }; }');
   });
 });

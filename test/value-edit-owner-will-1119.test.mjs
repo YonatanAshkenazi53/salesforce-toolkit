@@ -40,7 +40,7 @@ describe('the deployment’s Record owners setting', () => {
     expect(BL.indexOf('<option value="match"')).toBeLessThan(BL.indexOf('<option value="skip"'));
   });
   it('a new deployment keeps the same owner; a saved one is opened as it was saved', () => {
-    expect(BL).toContain("ownerMapping: { mode: 'match', fallbackUserId: null, fallbackUserName: null, matching: bldOwnerMatchingFromControls(['Email', 'Name'], { emailLower: true, trim: true }) },");
+    expect(BL).toContain("ownerMapping: { mode: 'match', fallbackUserId: null, fallbackUserName: null },");   // 2026-12-11: no `matching` is saved — no engine reads it
     expect(BL).toContain('? JSON.parse(JSON.stringify(existingProfile))');
   });
 });

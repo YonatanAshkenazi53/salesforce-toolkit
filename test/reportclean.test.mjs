@@ -198,23 +198,17 @@ describe('managed flows are visible and protected', () => {
     expect(DEP).toContain('managed-package flows may be missing');
   });
 
-  it('the MAIN Dependencies list shows managed flows in a 🔒 section and says their contents are hidden (user 2026-09-03: "where are the managed flows?")', () => {
+  // 2026-12-11: the 🔒 section of the removed Dependencies tree is gone; the Flows list draws the managed rows (flows-no-deps-section-1122)
+  it('managed flows are read, never carried to another org, and the search says it could not read them (user 2026-09-03: "where are the managed flows?")', () => {
     expect(DEP).toContain('async function loadManagedFlows(orgUrl, sid)');
-    expect(DEP).toContain("id = 'depManagedSection'");
-    expect(DEP).toContain('contents hidden by Salesforce; dependencies unknown, not empty');
-    // read even while loading — absence is never mistaken for "none"
-    expect(DEP).toContain('🔒 Managed package flows — reading…');
     // the org switch must not carry them over
     expect(DEP).toMatch(/function reset\(\) \{[\s\S]{0,300}_managedFlows = null;/);
     // and the "what uses" search says it could not read them
-    expect(DEP).toContain('No flow that could be read mentions');
+    expect(readFileSync(new URL('../popup.js', import.meta.url), 'utf8')).toContain('No flow that could be read mentions');   // 2026-12-11: the list's own search line (sftkFlowUsesNote)
     // 2026-10-05: "no hit" is an answer only for the versions whose text was searched —
     // with the map reused from the stored cache the search said "no flow mentions it"
     // about a field two flows use, and claimed full coverage with no text read.
     expect(DEP).toContain('const total = sftkDepSearchTotal(_scanTotal, _scannedIds.size, have);');
-    expect(DEP).toContain('were NOT searched');
-    expect(DEP).toContain('so this is not a “no”.');
-    expect(DEP).toContain("refResults.querySelector('#depRefRescan')?.addEventListener('click', () => document.getElementById('depRescanBtn')?.click());");
     const fn = new Function(DEP.slice(DEP.indexOf('function sftkDepSearchTotal('), DEP.indexOf('function searchCoverage()')) + '; return sftkDepSearchTotal;')();
     expect(fn(0, 119, 0)).toBe(119);      // cache-primed: nothing read this session
     expect(fn(119, 119, 119)).toBe(119);  // a full scan
@@ -248,9 +242,7 @@ describe('unscanned is UNKNOWN, never "standalone" or "calls no subflows" (user 
     expect(G.depCallsOfVersion(map, 'v7')).toEqual([]);
   });
 
-  it('the list, the Standalone header and the chain panel all say "unknown" for an unscanned flow', () => {
-    expect(DEP).toContain('⏳ not scanned — calls unknown');
-    expect(DEP).toContain('of them not scanned: their calls are unknown, not none');
+  it('the chain panel says "unknown" for an unscanned flow (the tree and its Standalone header are gone, 2026-12-11)', () => {
     expect(DEP).toMatch(/const downEmptyText = sc\.state === 'scanned'/);
     expect(DEP).toContain('this flow\\\'s metadata has not been read');
     expect(DEP).toContain('No SCANNED flow calls this one');

@@ -29,12 +29,7 @@ export default async function (h) {
   await h.eval("document.querySelector('[data-tab=\"flows\"]')?.click()"); await h.sleep(800);
   await h.eval("(() => { const g = [...document.querySelectorAll('.flow-group')].find(g => /SFTK Dep Test/.test(g.dataset.label)); if (g) g.querySelector('.flow-group-header').click(); return true; })()");
   await shot('toolkit-flows');
-  // the dependency map is a fold of the Flows page since 2026-11-21 (the Dependencies view button is gone): opening it draws the map
-  await h.eval("(() => { const d = document.getElementById('flowDepsFold'); if (d && !d.open) d.querySelector('summary').click(); return !!d; })()");
-  // above 150 flow versions the page waits for "Scan dependencies (N calls)" (the extra fixture flows, 2026-10-10)
-  await h.sleep(2500);
-  await h.eval("(() => { const b = [...document.querySelectorAll('button')].find(b => /Scan dependencies/.test(b.textContent)); if (b) b.click(); return !!b; })()");
-  await h.waitFor("!!document.querySelector('#depExportBtn')", 240000, 1000); await h.sleep(1500); await shot('toolkit-dependencies');
+  // (the toolkit-dependencies shot went with the Dependencies section of the page, 2026-11-22)
   await h.eval("document.querySelector('#flowViews [data-view=\"switches\"]').click()"); await h.waitFor("document.querySelectorAll('.dep-fb-cb').length > 0", 300000, 1000); await h.sleep(800); await shot('toolkit-flow-switches');
   await h.eval("document.querySelector('#flowViews [data-view=\"versions\"]').click()"); await h.sleep(500);
   await h.eval("document.querySelector('[data-tab=\"pages\"]')?.click()");

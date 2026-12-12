@@ -5,7 +5,8 @@ import { readFileSync, readdirSync } from 'node:fs';
 const read = f => readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
 const HTML = read('popup.html'), POPUP = read('popup.js'), CSS = read('styles.css');
 const SCRIPTS = ['scripts/dev/video/sections.mjs', 'scripts/dev/live/screenshots.mjs', 'scripts/dev/live/flows-page-look.mjs', 'scripts/dev/live/flows-views.mjs'];
-const OPEN_FOLD = "const d = document.getElementById('flowDepsFold'); if (d && !d.open) d.querySelector('summary').click();";
+// 2026-12-11: the fold left the page on 2026-11-22 too — the scripts that opened it were rewritten for the list or lost that step.
+const GONE = ["d.querySelector('summary').click()", '#flowDepsFold > summary', '#depExportBtn', '#depRefSearch', '#depRescanBtn', '.dep-node'];
 
 describe('the page the scripts drive', () => {
   it('has no Dependencies view button and no Dependencies section (owner 2026-11-22)', () => {
@@ -22,7 +23,7 @@ describe('the page the scripts drive', () => {
   });
 });
 
-describe('finding #24: the dev scripts open the fold', () => {
+describe('finding #24: the dev scripts and the Dependencies view', () => {
   it('no dev script clicks the removed Dependencies view button', () => {
     const all = [];
     for (const dir of ['scripts/dev', 'scripts/dev/video', 'scripts/dev/live'])
@@ -45,17 +46,20 @@ describe('finding #24: the dev scripts open the fold', () => {
     expect(POPUP).toContain("const wantDeps = view === 'deps';");
     expect(POPUP).toContain('if (fold) { fold.open = true; renderDependenciesTab();');
   });
-  it('the three live scripts click the summary of the fold, once, when it is closed', () => {
-    for (const f of SCRIPTS.slice(1)) expect(read(f), f).toContain(OPEN_FOLD);
+  it('no dev script opens the removed fold or reads the removed map', () => {
+    const all = [];
+    for (const dir of ['scripts/dev', 'scripts/dev/video', 'scripts/dev/live'])
+      for (const f of readdirSync(new URL(`../${dir}/`, import.meta.url))) if (f.endsWith('.mjs')) all.push(`${dir}/${f}`);
+    const stale = [];
+    for (const f of all) { const s = read(f); for (const g of GONE) if (s.includes(g)) stale.push(`${f}: ${g}`); }
+    expect(stale).toEqual([]);
   });
-  it('the video chapter clicks the summary on camera, before it waits for the map', () => {
+  it('the video chapter waits for the scan and searches on the list', () => {
     const s = read(SCRIPTS[0]);
-    const at = s.indexOf("id: 'dependencies'"), end = s.indexOf("id: 'flow-switches'");
-    const ch = s.slice(at, end);
-    expect(at).toBeGreaterThan(-1); expect(end).toBeGreaterThan(at);
-    const click = ch.indexOf("await rec.click('#flowDepsFold > summary', 700);");
-    expect(click).toBeGreaterThan(-1);
-    expect(ch.indexOf("document.querySelector('#depExportBtn')")).toBeGreaterThan(click);
+    const ch = s.slice(s.indexOf("id: 'dependencies'"), s.indexOf("id: 'flow-switches'"));
+    expect(ch).toContain(`h.waitFor("metadataScanState === 'done'"`);
+    expect(ch).toContain("await rec.type('#flowUsesInput', OLD_FIELD, 22);");
+    expect(ch).toContain("await rec.click('#flowRescanBtn', 800);");
   });
   it('the video chapter filters by kind with the tabs of the list, not the hidden buttons of the map', () => {
     const s = read(SCRIPTS[0]);

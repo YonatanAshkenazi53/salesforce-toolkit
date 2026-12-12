@@ -109,9 +109,6 @@ function depSubflowClosure(dependencyMap, rootApiNames, cap) {
 // expanded, so A→B→A terminates instead of hanging the popup.
 // Depth-capped: a node sitting at the cap that still has children is flagged
 // `truncated` — the UI must say so rather than pretend the chain ends there.
-// How deep the Dependencies TREE is drawn. Loops cannot happen (each branch
-// carries its own visited set); this only bounds a pathological tree.
-const DEP_TREE_MAX_DEPTH = 25;
 
 function depChain(dependencyMap, apiName, dir, maxDepth) {
   const map = (dependencyMap && typeof dependencyMap === 'object') ? dependencyMap : {};
@@ -1152,10 +1149,6 @@ const DependencyMap = (() => {
   // — so they are LISTED from FlowDefinitionView/FlowVersionView and their
   // dependencies are shown as UNKNOWN, never as "none". null = not read yet.
   let _managedFlows = null;
-  // true when the tree was painted while the managed-flow list was still
-  // loading — a managed subflow target then read "Not found" (user
-  // 2026-09-18: the cached map paints instantly, the list lands later).
-  let _treePaintedBeforeManaged = false;
   let _managedNote = '';
   let triggerTypeMap = {};   // flowId -> triggerType string from Metadata.start.triggerType
   let triggerObjectMap = {}; // flowId -> SObject API name from Metadata.start.object
@@ -1196,7 +1189,6 @@ const DependencyMap = (() => {
   // Org list for the ⚙ / ⏻ cross-org pickers, cached per popup session.
   let _lastOrgUrl = '';    // org the tab was last rendered for (context menu has no orgUrl)
   let _lastSid = '';       // …and its session — the ⚙/⏻ panels need one even when no scan ran (audit 2026-09-12)
-  let _depActiveFilter = 'all';   // process-type filter, shared with the async-painted 🔒 section
   let _scanOrgUrl = '';    // org context the current map was scanned with…
   let _scanSid = '';       // …and its session
 
@@ -1608,8 +1600,8 @@ const DependencyMap = (() => {
     return `${_managedFlows.length} managed-package flow(s) are listed but their contents are hidden by Salesforce, so they were not searched`;
   }
 
-  // Read the org's managed flows (REST, two steps — see depFlowVersions) and
-  // paint the 🔒 section if the Dependencies tab is showing. Never throws.
+  // Read the org's managed flows (REST, two steps — see depFlowVersions).
+  // Never throws.
   async function loadManagedFlows(orgUrl, sid) {
     const myToken = _runToken;
     let rows = [], note = '';
@@ -1624,21 +1616,12 @@ const DependencyMap = (() => {
     if (myToken !== _runToken) return 0;   // the org changed under us
     _managedFlows = rows;
     _managedNote = note;
-    const host = document.getElementById('depManagedSection');
-    if (host) paintManagedSection(host);
     return rows.length;
   }
 
   function getManagedFlows() { return _managedFlows ? _managedFlows.slice() : null; }
-  // Does the tree on screen call something "Not found" that the managed list
-  // now knows? Only then is a repaint worth it.
-  function treeStaleForManaged() {
-    if (!_treePaintedBeforeManaged || !_managedFlows) return false;
-    try { return depDeadSubflows(dependencyMap, flowsByApiName, depManagedMap()).managedTargets.length > 0; }
-    catch (_) { return false; }
-  }
   // apiName → managed row, for every place that decides whether a subflow
-  // target EXISTS (tree, chains, dead-subflow report).
+  // target EXISTS (chains, dead-subflow report).
   function depManagedRow(apiName) {
     return (_managedFlows || []).find(f => f && f.apiName === apiName) || null;
   }
@@ -1646,66 +1629,6 @@ const DependencyMap = (() => {
     const out = {};
     for (const f of (_managedFlows || [])) if (f && f.apiName) out[f.apiName] = f;
     return out;
-  }
-
-  // One row per managed flow: label, namespace, type, status, API version —
-  // and no link, because the platform gives its versions no record id.
-  // YYYY-MM-DD in the user's own time zone; '' for anything unreadable.
-  function depShortDate(iso) {
-    if (!iso) return '';
-    const d = new Date(iso);
-    if (isNaN(d.getTime())) return '';
-    const p = n => String(n).padStart(2, '0');
-    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
-  }
-  // Two short lines, right of the badges: who made this version and when, who
-  // last changed it and when (user 2026-10-07: "created on date by, modified at
-  // date by … and make it more readable").
-  function depDatesHtml(createdIso, modifiedIso, createdBy, modifiedBy) {
-    const c = depShortDate(createdIso), m = depShortDate(modifiedIso);
-    if (!c && !m) return '';
-    const who = n => n ? ` by ${escHtml(String(n))}` : '';
-    const title = `This version: created ${c || '?'}${createdBy ? ` by ${createdBy}` : ''} · last modified ${m || '?'}${modifiedBy ? ` by ${modifiedBy}` : ''}`;
-    return `<span class="dep-node-dates" title="${escHtml(title)}">` +
-      (c ? `<span class="dep-node-date"><span class="dep-node-date-k">created</span> ${c}${who(createdBy)}</span>` : '') +
-      (m ? `<span class="dep-node-date"><span class="dep-node-date-k">modified</span> ${m}${who(modifiedBy)}</span>` : '') +
-      `</span>`;
-  }
-
-  function paintManagedSection(host) {
-    const rows = _managedFlows;
-    if (rows === null) {
-      host.innerHTML = `<div class="dep-section-header dep-standalone-header">🔒 Managed package flows — reading…</div>`;
-      return;
-    }
-    if (!rows.length) {
-      host.innerHTML = `<div class="dep-section-header dep-standalone-header" title="${escHtml(_managedNote || 'FlowDefinitionView lists no installed-package flows in this org.')}">🔒 Managed package flows (0)${_managedNote ? ' — could not be listed' : ''}</div>`;
-      return;
-    }
-    host.innerHTML = `<div class="dep-section-header dep-standalone-header" title="Flows installed by managed packages. Salesforce hides their contents from every API, so this tool cannot read what they call or which fields they use — their dependencies are UNKNOWN here, not empty.">🔒 Managed package flows (${rows.length}) <span style="font-weight:400;font-size:11px;opacity:.8">— contents hidden by Salesforce; dependencies unknown, not empty</span></div>`;
-    const list = document.createElement('div');
-    list.className = 'dep-children';
-    list.style.display = 'none';
-    for (const f of rows) {
-      const gov = sftkFlowGoverningVer(f);
-      const ns = String(f.apiName).split('__')[0];
-      const el = document.createElement('div');
-      el.className = 'dep-node dep-managed-node'
-        + (_depActiveFilter !== 'all' && (f.processType || '') !== _depActiveFilter ? ' dep-dimmed' : '');
-      el.dataset.processType = f.processType || '';
-      el.innerHTML = `<span class="dep-node-icon">🔒</span> <span class="dep-node-name">${escHtml(f.label || f.apiName)}</span>`
-        + ` <span class="badge dep-type-badge" title="Namespace of the installed package">${escHtml(ns)}</span>`
-        + ` <span class="badge dep-type-badge">${escHtml(humanProcessType(f.processType))}</span>`
-        + ` <span class="badge ${f.active ? 'badge-active' : 'badge-draft'}">${f.active ? 'Active' : (gov && gov.status) || 'Inactive'}</span>`
-        + (gov && gov.apiVersion ? ` <span class="badge dep-type-badge" title="Pinned to Salesforce API ${escHtml(gov.apiVersion)} — the package's to change, not yours.">API ${escHtml(gov.apiVersion)}</span>` : '')
-        + ` <span style="font-size:10.5px;color:var(--subtext,#706E6B)">v${escHtml(String((gov && gov.versionNumber) || '?'))}${gov && gov.lastModified && depShortDate(gov.lastModified) ? ` · modified ${escHtml(depShortDate(gov.lastModified))}` : ''} · contents hidden by Salesforce</span>`;
-      list.appendChild(el);
-    }
-    host.appendChild(list);
-    host.querySelector('.dep-section-header').addEventListener('click', () => {
-      const isOpen = list.style.display !== 'none';
-      list.style.display = isOpen ? 'none' : '';
-    });
   }
 
   // ══ Persistent incremental cache ═══════════════════════════════════════════
@@ -2122,453 +2045,6 @@ const DependencyMap = (() => {
   }
 
   function getFlowsByApiName() { return flowsByApiName; }
-
-  // Render the dependency tree tab content
-  function renderDependencyTreeTab(allFlows, container, orgUrl, sid) {
-    container.innerHTML = '';
-    _treePaintedBeforeManaged = (_managedFlows === null);
-    _lastOrgUrl = orgUrl || _lastOrgUrl;
-    _lastSid = sid || _lastSid;
-    _depActiveFilter = 'all';
-    // A floating blast/chain panel from a previous render (possibly a previous
-    // ORG) would otherwise survive the repaint and show stale data.
-    document.querySelector('.dep-blast-panel')?.remove();
-
-    const filterBar = document.createElement('div');
-    filterBar.className = 'dep-filter-bar';
-    filterBar.innerHTML = `
-      <div class="dep-filter-buttons">
-        <button class="dep-filter-btn active" data-type="all">All</button>
-        <button class="dep-filter-btn" data-type="RecordTriggeredFlow">⚡ Record-Triggered</button>
-        <button class="dep-filter-btn" data-type="Flow">🖥 Screen</button>
-        <button class="dep-filter-btn" data-type="AutoLaunchedFlow">🔄 Auto-launched</button>
-        <button class="dep-filter-btn" data-type="ScheduledFlow">📅 Scheduled</button>
-      </div>
-      <div class="dep-expand-btns">
-        <button class="btn-small" id="expandAll">Expand All</button>
-        <button class="btn-small" id="collapseAll">Collapse All</button>
-      </div>
-    `;
-    container.appendChild(filterBar);
-
-    // N4b — reverse lookup: field / object / label / any literal (e.g. a
-    // picklist value) → every flow whose metadata mentions it.
-    const refSearchRow = document.createElement('div');
-    refSearchRow.className = 'dep-ref-search-row';
-    refSearchRow.innerHTML = `
-      <input type="text" id="depRefSearch" class="dep-ref-search"
-        placeholder="🔎 What uses… a field API name, object, or value (e.g. SLA__c, Account, Gold)" autocomplete="off">
-      <button class="btn-small" id="depRefGo">Search</button>`;
-    container.appendChild(refSearchRow);
-    const refResults = document.createElement('div');
-    refResults.id = 'depRefResults';
-    container.appendChild(refResults);
-
-    const runRefSearch = () => {
-      const term = (document.getElementById('depRefSearch')?.value || '').trim();
-      if (!term) { refResults.innerHTML = ''; return; }
-      const hits = searchReferences(term);
-      const byId = {};
-      for (const f of allFlows) byId[f.Id] = f;
-      // The literal index is the raw metadata TEXT, which is far too large to
-      // cache — so after a cache-primed load it covers only the versions read in
-      // THIS session. Saying "no flow mentions X" from a 40-of-1600 index would
-      // be a false negative dressed as an answer.
-      const cov = searchCoverage();
-      const covWarn = (cov.full ? ''
-        : `<b style="color:var(--warning,#DD7A01)"> — this search read the metadata text of ${cov.have} of ${cov.total} flow versions${isMetadataFetched() ? ' (the rest came from the stored dependency cache, which does not keep their text)' : `, and ${scanCaveat()}`}, so there may be more.</b>`)
-        + (managedCaveat() ? `<b style="color:var(--warning,#DD7A01)"> 🔒 ${escHtml(managedCaveat())}.</b>` : '');
-      refResults.innerHTML = hits.length
-        ? `<div class="dep-ref-hdr">${hits.length} flow(s) mention “${escHtml(term)}” <span class="dep-ref-note">(literal, case-insensitive match in the flow's metadata)</span>${covWarn}</div>`
-          + hits.map(h => {
-            const f = byId[h.flowId];
-            if (!f) return '';
-            return `<div class="dep-ref-hit" data-id="${escHtml(f.Id)}" title="Open in Flow Builder">
-              <span class="dep-node-name">${escHtml(f.MasterLabel)}</span>
-              <span class="badge dep-type-badge">${escHtml(humanProcessType(f.ProcessType))}</span>
-              <span class="badge ${f.Status === 'Active' ? 'badge-active' : 'badge-draft'}">${escHtml(f.Status || '')}</span>
-              ${f.ApiVersion ? `<span class="badge dep-type-badge" title="Pinned to Salesforce API ${f.ApiVersion} \u2014 the flow keeps this version's behaviour regardless of the org's release. Compare and change it in \u2699 API versions.">API ${f.ApiVersion}</span>` : ''}
-              <span class="dep-ref-count">×${h.count}</span>
-            </div>`;
-          }).join('')
-        // No hit is an answer only for the versions whose text was searched.
-        : `<div class="dep-ref-hdr">${cov.full
-            ? `No flow that could be read mentions “${escHtml(term)}”.`
-            : `No match for “${escHtml(term)}” in the ${cov.have} of ${cov.total} flow versions whose text was read in this session. <b style="color:var(--warning,#DD7A01)">The other ${cov.total - cov.have} were NOT searched${isMetadataFetched() ? ' — they came from the stored dependency cache, which does not keep their text' : ` — ${scanCaveat()}`}, so this is not a “no”.</b> <button class="btn-small" id="depRefRescan" title="Reads every flow version again (the same as ↻ Rescan), then search again">↻ Read them all</button>`}${managedCaveat() ? ` <b style="color:var(--warning,#DD7A01)">🔒 ${escHtml(managedCaveat())}.</b>` : ''}</div>`;
-      refResults.querySelector('#depRefRescan')?.addEventListener('click', () => document.getElementById('depRescanBtn')?.click());
-      refResults.querySelectorAll('.dep-ref-hit').forEach(row =>
-        row.addEventListener('click', () =>
-          chrome.tabs.create({ url: `${orgUrl}/builder_platform_interaction/flowBuilder.app?flowId=${row.dataset.id}` })));
-    };
-    document.getElementById('depRefGo')?.addEventListener('click', runRefSearch);
-    document.getElementById('depRefSearch')?.addEventListener('keydown', e => {
-      if (e.key === 'Enter') runRefSearch();
-      if (e.key === 'Escape') { e.target.value = ''; refResults.innerHTML = ''; }
-    });
-
-    // Lazy tools. Nothing here runs until the user asks for it: the ⚙ and ⏻
-    // panels read other orgs only once opened.
-    const toolsRow = document.createElement('div');
-    toolsRow.className = 'dep-tools-row';
-    toolsRow.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 8px 2px';
-    toolsRow.innerHTML = `
-      <button class="btn-small" id="depExportBtn" title="Download this dependency report as Markdown + CSV">⬇ Export report</button>
-      <button class="btn-small" id="depRescanBtn" title="Drop this org's stored dependency data and read the flow list and every flow version again — use after editing flows in Flow Builder while this tab stayed open. Costs one read per flow version.">↻ Rescan</button>
-      <span style="font-size:11px;color:var(--subtext,#706E6B)">Right-click a flow for 🧨 blast radius or 🔗 chains.</span>`;
-    container.appendChild(toolsRow);
-
-    const toolPanel = document.createElement('div');
-    toolPanel.id = 'depToolPanel';
-    container.appendChild(toolPanel);
-    const exportStatus = document.createElement('div');
-    exportStatus.id = 'depExportStatus';
-    exportStatus.style.cssText = 'padding:2px 10px;font-size:11.5px';
-    container.appendChild(exportStatus);
-
-    let openTool = null;
-    const toggleTool = (name, render) => {
-      if (openTool === name) { openTool = null; toolPanel.innerHTML = ''; return; }
-      openTool = name;
-      toolPanel.innerHTML = '';
-      render(toolPanel);
-    };
-    // ⏻ Flow switches and ⚙ API versions are views of the Flows page since 2026-10-18 (user: "take out flow
-    // switches and api versions since they got their own tab") — DependencyMap.renderSwitchesPanel /
-    // renderApiVersionsPanel draw them there.
-    void toggleTool;
-    toolsRow.querySelector('#depExportBtn').addEventListener('click', () =>
-      exportReport(orgUrl, exportStatus));
-    toolsRow.querySelector('#depRescanBtn').addEventListener('click', (e) => {
-      if (typeof window.sftkRescanDependencies !== 'function') return;
-      e.currentTarget.disabled = true;
-      e.currentTarget.textContent = '⏳ rescanning…';
-      window.sftkRescanDependencies();
-    });
-
-    // Build parent->children map using dependency map
-    const childrenMap = {}; // parentApiName -> [child apiNames]
-    const parentSet = new Set(); // apiNames that are parents
-    const childSet = new Set(); // apiNames that are children (called as subflows)
-
-    for (const [calledApiName, parents] of Object.entries(dependencyMap)) {
-      childSet.add(calledApiName);
-      for (const parent of parents) {
-        parentSet.add(parent.apiName);
-        if (!childrenMap[parent.apiName]) childrenMap[parent.apiName] = new Set();
-        childrenMap[parent.apiName].add(calledApiName);
-      }
-    }
-
-    // Group flows by MasterLabel for latest version display
-    const flowsByLabel = {};
-    for (const f of allFlows) {
-      if (!flowsByLabel[f.MasterLabel]) flowsByLabel[f.MasterLabel] = [];
-      flowsByLabel[f.MasterLabel].push(f);
-    }
-
-    // Get latest active version or highest version per label
-    const representativeFlows = {};
-    for (const [label, versions] of Object.entries(flowsByLabel)) {
-      const active = versions.find(v => v.Status === 'Active');
-      representativeFlows[label] = active || versions[versions.length - 1];
-    }
-
-    // Top-level flows = have children but are not children themselves (or are standalone)
-    const rootFlows = Object.values(representativeFlows).filter(f => {
-      const isParent = parentSet.has(f.ApiName);
-      const isChild = childSet.has(f.ApiName);
-      return isParent && !isChild;
-    });
-
-    const standaloneFlows = Object.values(representativeFlows).filter(f => {
-      const isParent = parentSet.has(f.ApiName);
-      const isChild = childSet.has(f.ApiName);
-      return !isParent && !isChild;
-    });
-
-    const treeContainer = document.createElement('div');
-    treeContainer.className = 'dep-tree-container';
-    container.appendChild(treeContainer);
-
-    let activeFilter = 'all';
-    const allNodes = [];
-
-    function getFlowIcon(processType) {
-      switch (processType) {
-        case 'RecordTriggeredFlow': return '⚡';
-        case 'Flow': return '🖥';
-        case 'AutoLaunchedFlow': return '🔄';
-        case 'ScheduledFlow': return '📅';
-        case 'PlatformEventFlow': return '🔁';
-        default: return '🔄';
-      }
-    }
-
-    function getStatusBadgeClass(status) {
-      switch (status) {
-        case 'Active': return 'badge-active';
-        case 'Draft': return 'badge-draft';
-        case 'Obsolete': return 'badge-obsolete';
-        default: return 'badge-obsolete';
-      }
-    }
-
-    function renderFlowNode(flow, depth, visited) {
-      const node = document.createElement('div');
-      node.className = 'dep-node';
-      node.dataset.processType = flow.ProcessType || '';
-      node.dataset.apiName = flow.ApiName;
-      node.style.paddingLeft = `${depth * 20 + 8}px`;
-
-      const icon = getFlowIcon(flow.ProcessType);
-      const statusClass = getStatusBadgeClass(flow.Status);
-      const hasChildren = childrenMap[flow.ApiName] && childrenMap[flow.ApiName].size > 0;
-      // A flow whose metadata was never read has UNKNOWN calls — the badge
-      // says so, so its place in "Standalone" is never read as "calls nothing".
-      const sc = depFlowScanState(flowsByApiName[flow.ApiName] || [], _scannedIds);
-      const scanBadge = sc.state === 'scanned' ? ''
-        : sc.state === 'partial'
-          ? `<span class="badge badge-obsolete" title="${sc.scanned} of ${sc.total} version(s) of this flow were read by the dependency scan. The other version(s) may call subflows this map does not know about.">⏳ ${sc.scanned}/${sc.total} versions scanned</span>`
-          : '<span class="badge badge-obsolete" title="The dependency scan has not read this flow\'s metadata, so what it calls — and what calls it — is UNKNOWN here, not none. Run or resume the scan from the Flows tab (🔗 Scan dependencies).">⏳ not scanned — calls unknown</span>';
-
-      // Every row says which version it shows, its API version, status and
-      // dates (user 2026-09-13) — the same facts the 🔒 rows already carry.
-      node.innerHTML = `
-        <span class="dep-node-toggle">${hasChildren ? '▼' : '&nbsp;&nbsp;'}</span>
-        <span class="dep-node-icon">${icon}</span>
-        <span class="dep-node-name" title="Open in Salesforce">${escHtml(flow.MasterLabel)}</span>
-        <span class="badge dep-type-badge">${escHtml(humanProcessType(flow.ProcessType))}</span>
-        ${flow.VersionNumber ? `<span class="badge dep-type-badge" title="The version this row shows — the Active one, or the newest when none is active. Other versions are listed in 🔗 chains.">v${escHtml(String(flow.VersionNumber))}</span>` : ''}
-        ${flow.ApiVersion ? `<span class="badge dep-type-badge" title="Pinned to Salesforce API ${flow.ApiVersion} \u2014 the flow keeps this version's behaviour regardless of the org's release. Compare and change it in \u2699 API versions.">API ${flow.ApiVersion}</span>` : ''}
-        <span class="badge ${statusClass}">${flow.Status}</span>
-        ${depDatesHtml(flow.CreatedDate, flow.LastModifiedDate, flow.CreatedBy && flow.CreatedBy.Name, flow.LastModifiedBy && flow.LastModifiedBy.Name)}
-        ${scanBadge}
-      `;
-
-      node.addEventListener('contextmenu', (e) => {
-        e.preventDefault();
-        showDepContextMenu(e, flow);
-      });
-
-      node.querySelector('.dep-node-name').addEventListener('click', (e) => {
-        e.stopPropagation();
-        chrome.tabs.create({ url: `${orgUrl}/builder_platform_interaction/flowBuilder.app?flowId=${flow.Id}` });
-      });
-
-      allNodes.push(node);
-
-      const childContainer = document.createElement('div');
-      childContainer.className = 'dep-children';
-
-      if (hasChildren && visited.has(flow.ApiName)) {
-        // A loop: this flow is already an ancestor in THIS chain. Say it —
-        // an expand arrow with nothing under it reads as "calls nothing".
-        const loop = document.createElement('div');
-        loop.className = 'dep-deep-warning';
-        loop.style.paddingLeft = `${(depth + 1) * 20 + 8}px`;
-        loop.textContent = '↻ calls back into a flow already shown higher in this chain — a loop; not expanded again.';
-        childContainer.appendChild(loop);
-      } else if (hasChildren) {
-        visited.add(flow.ApiName);
-
-        // The per-branch `visited` set already makes a loop impossible, so
-        // depth is drawn as deep as the org goes (the old cap of 3 hid real
-        // subflows — user fixture 2026-09-21: trigger → L1 → L2 → L3 → L4).
-        // The bound only protects the page from a pathological tree.
-        if (depth >= DEP_TREE_MAX_DEPTH) {
-          const warn = document.createElement('div');
-          warn.className = 'dep-deep-warning';
-          warn.style.paddingLeft = `${(depth + 1) * 20 + 8}px`;
-          warn.textContent = `⚠️ This chain goes deeper than ${DEP_TREE_MAX_DEPTH} levels — the rest is not drawn here. Right-click the flow above → 🔗 chains to follow it.`;
-          childContainer.appendChild(warn);
-        } else {
-          for (const childApiName of childrenMap[flow.ApiName]) {
-            const childFlow = Object.values(representativeFlows).find(f => f.ApiName === childApiName);
-            if (childFlow) {
-              const childResult = renderFlowNode(childFlow, depth + 1, new Set(visited));
-              // N4d — "Not found" was the only broken-target marker. A subflow
-              // call at a flow that EXISTS but has no Active version fails at
-              // runtime just as hard, so say so on the node itself.
-              if (childFlow.Status !== 'Active') {
-                const warn = document.createElement('span');
-                warn.className = 'dep-inactive-target';
-                warn.style.cssText = 'margin-left:6px;font-size:10.5px;color:var(--warning,#DD7A01)';
-                warn.textContent = '⚠ called as a subflow but not Active';
-                warn.title = 'A subflow call resolves to the Active version. With no Active version this call fails at runtime.';
-                childResult.node.appendChild(warn);
-              }
-              childContainer.appendChild(childResult.node);
-              if (childResult.children.children.length > 0 || childResult.children.childElementCount > 0) {
-                childContainer.appendChild(childResult.children);
-              }
-            } else {
-              // Not in representativeFlows — either the flow genuinely does not
-              // exist, or it exists with no Active version (and lost the
-              // MasterLabel key to a namesake). flowsByApiName tells them apart.
-              const versions = flowsByApiName[childApiName] || [];
-              const worst = versions[versions.length - 1];
-              const mrow = versions.length ? null : depManagedRow(childApiName);
-              const missingNode = document.createElement('div');
-              missingNode.className = mrow ? 'dep-node dep-managed-node' : 'dep-node dep-missing';
-              missingNode.style.paddingLeft = `${(depth + 1) * 20 + 8}px`;
-              if (mrow) missingNode.dataset.processType = mrow.processType || '';
-              missingNode.innerHTML = mrow
-                ? `<span class="dep-node-icon">🔒</span> <span class="dep-node-name">${escHtml(mrow.label || childApiName)}</span> <span class="badge dep-type-badge" title="Namespace of the installed package">${escHtml(String(childApiName).split('__')[0])}</span> <span class="badge ${mrow.active ? 'badge-active' : 'badge-obsolete'}">${mrow.active ? 'Active' : 'Inactive'}</span> <span style="font-size:10.5px;color:var(--subtext,#706E6B)">managed package flow — exists here; its contents and what it calls are hidden by Salesforce${mrow.active ? '' : ' · called as a subflow but not Active'}</span>`
-                : versions.length
-                ? `<span class="dep-node-icon">⚠️</span> <span class="dep-node-name">${escHtml(childApiName)}</span> <span class="badge badge-obsolete">${escHtml((worst && worst.Status) || 'Inactive')}</span> <span style="font-size:10.5px;color:var(--warning,#DD7A01)">exists but has no Active version — this subflow call fails at runtime</span>`
-                : `<span class="dep-node-icon">❓</span> <span class="dep-node-name">${escHtml(childApiName)}</span> <span class="badge badge-obsolete">Not found</span> <span style="font-size:10.5px;color:var(--subtext,#706E6B)">no flow with this API name in this org</span>`;
-              childContainer.appendChild(missingNode);
-            }
-          }
-        }
-
-        const toggle = node.querySelector('.dep-node-toggle');
-        toggle.style.cursor = 'pointer';
-        toggle.addEventListener('click', (e) => {
-          e.stopPropagation();
-          const isOpen = childContainer.style.display !== 'none';
-          childContainer.style.display = isOpen ? 'none' : '';
-          toggle.textContent = isOpen ? '▶' : '▼';
-        });
-        node.addEventListener('click', () => {
-          const isOpen = childContainer.style.display !== 'none';
-          childContainer.style.display = isOpen ? 'none' : '';
-          toggle.textContent = isOpen ? '▶' : '▼';
-          highlightBranch(node, childContainer, !isOpen);
-        });
-      }
-
-      return { node, children: childContainer };
-    }
-
-    function highlightBranch(node, children, on) {
-      node.classList.toggle('dep-highlighted', on);
-      children.querySelectorAll('.dep-node').forEach(n => n.classList.toggle('dep-highlighted', on));
-    }
-
-    // Render root flows
-    if (rootFlows.length > 0) {
-      const section = document.createElement('div');
-      section.className = 'dep-section';
-      section.innerHTML = '<div class="dep-section-header">Flow Hierarchies</div>';
-      treeContainer.appendChild(section);
-
-      for (const flow of rootFlows) {
-        const { node, children } = renderFlowNode(flow, 0, new Set());
-        section.appendChild(node);
-        section.appendChild(children);
-      }
-    }
-
-    // Standalone flows
-    if (standaloneFlows.length > 0) {
-      const standalone = document.createElement('div');
-      standalone.className = 'dep-section dep-standalone';
-      const unscannedHere = standaloneFlows.filter(f => depFlowScanState(flowsByApiName[f.ApiName] || [], _scannedIds).state !== 'scanned').length;
-      standalone.innerHTML = `<div class="dep-section-header dep-standalone-header" title="Flows for which the scan found no subflow calls in either direction. A flow that was NOT scanned lands here too — its calls are unknown, not absent.">🏝 Standalone Flows (${standaloneFlows.length})${unscannedHere
-        ? ` <span style="font-weight:400;font-size:11px;color:var(--warning,#DD7A01)">— ${unscannedHere} of them not scanned: their calls are unknown, not none</span>` : ''}</div>`;
-      const standaloneList = document.createElement('div');
-      standaloneList.className = 'dep-children';
-      standaloneList.style.display = 'none';
-      standalone.appendChild(standaloneList);
-
-      standalone.querySelector('.dep-standalone-header').addEventListener('click', () => {
-        const isOpen = standaloneList.style.display !== 'none';
-        standaloneList.style.display = isOpen ? 'none' : '';
-      });
-
-      for (const flow of standaloneFlows) {
-        const { node } = renderFlowNode(flow, 0, new Set());
-        standaloneList.appendChild(node);
-      }
-
-      treeContainer.appendChild(standalone);
-    }
-
-    if (rootFlows.length === 0 && standaloneFlows.length === 0) {
-      treeContainer.innerHTML = '<div class="empty-state">No subflow relationships found — all flows appear to be standalone.</div>';
-    }
-
-    // 🔒 Managed package flows — always present (even while reading) so their
-    // absence from the list above is never mistaken for "this org has none".
-    const managedHost = document.createElement('div');
-    managedHost.className = 'dep-section dep-standalone';
-    managedHost.id = 'depManagedSection';
-    paintManagedSection(managedHost);
-    treeContainer.appendChild(managedHost);
-
-    // Filter functionality
-    filterBar.querySelectorAll('.dep-filter-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        filterBar.querySelectorAll('.dep-filter-btn').forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
-        activeFilter = btn.dataset.type;
-        allNodes.forEach(node => {
-          const pt = node.dataset.processType;
-          const match = activeFilter === 'all' || pt === activeFilter;
-          node.classList.toggle('dep-dimmed', !match);
-        });
-        // 🔒 managed nodes live outside allNodes (painted later, async) —
-        // dim them by query, and remember the filter for a later repaint.
-        _depActiveFilter = activeFilter;
-        treeContainer.querySelectorAll('.dep-managed-node').forEach(node => {
-          const pt = node.dataset.processType;
-          node.classList.toggle('dep-dimmed', !(activeFilter === 'all' || pt === activeFilter));
-        });
-      });
-    });
-
-    document.getElementById('expandAll').addEventListener('click', () => {
-      treeContainer.querySelectorAll('.dep-children').forEach(c => c.style.display = '');
-      treeContainer.querySelectorAll('.dep-node-toggle').forEach(t => {
-        if (t.textContent.trim() === '▶') t.textContent = '▼';
-      });
-    });
-
-    document.getElementById('collapseAll').addEventListener('click', () => {
-      treeContainer.querySelectorAll('.dep-children').forEach(c => c.style.display = 'none');
-      treeContainer.querySelectorAll('.dep-node-toggle').forEach(t => {
-        if (t.textContent.trim() === '▼') t.textContent = '▶';
-      });
-    });
-  }
-
-  let contextMenu = null;
-  function showDepContextMenu(e, flow) {
-    if (contextMenu) contextMenu.remove();
-    contextMenu = document.createElement('div');
-    contextMenu.className = 'dep-context-menu';
-    contextMenu.style.left = e.clientX + 'px';
-    contextMenu.style.top = e.clientY + 'px';
-    contextMenu.innerHTML = `
-      <div class="dep-context-item" id="depCtxBlast">🧨 Blast radius — what this flow touches</div>
-      <div class="dep-context-item" id="depCtxChain">🔗 Subflow chain — full up &amp; down tree</div>
-      <div class="dep-context-item" id="depCtxSelect">Select this flow for deletion</div>`;
-    document.body.appendChild(contextMenu);
-
-    document.getElementById('depCtxBlast').addEventListener('click', () => {
-      contextMenu.remove();
-      contextMenu = null;
-      showBlastRadius(flow);
-    });
-    document.getElementById('depCtxChain').addEventListener('click', () => {
-      contextMenu.remove();
-      contextMenu = null;
-      showChainPanel(flow, _lastOrgUrl);
-    });
-    document.getElementById('depCtxSelect').addEventListener('click', () => {
-      contextMenu.remove();
-      contextMenu = null;
-      // Switch to main tab and check this flow
-      const event = new CustomEvent('selectFlowForDeletion', { detail: { flow } });
-      document.dispatchEvent(event);
-      document.querySelector('.tab-btn[data-tab="flows"]')?.click();
-    });
-
-    document.addEventListener('click', () => {
-      if (contextMenu) { contextMenu.remove(); contextMenu = null; }
-    }, { once: true });
-  }
 
   function escHtml(str) {
     return String(str || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
@@ -4220,7 +3696,9 @@ const DependencyMap = (() => {
 
   // 🧨 Blast radius panel — everything one flow touches + who calls IT,
   // ending in a plain-language delete/deactivate risk verdict.
-  function showBlastRadius(flow) {
+  function showBlastRadius(flow, orgUrl) {
+    // the org of the page that opened the panel: its ⛓ button opens flows in that org (the removed tree used to set it)
+    if (orgUrl) _lastOrgUrl = orgUrl;
     document.querySelector('.dep-blast-panel')?.remove();
     const refs = refsByFlowId[flow.Id];
     const callers = getParentsForApiName(flow.ApiName);
@@ -4260,7 +3738,7 @@ const DependencyMap = (() => {
     panel.querySelector('.dep-blast-close').addEventListener('click', () => panel.remove());
     panel.querySelector('.dep-blast-chain').addEventListener('click', () => {
       panel.remove();
-      showChainPanel(flow, _lastOrgUrl);
+      showChainPanel(flow, _lastOrgUrl || _scanOrgUrl);
     });
   }
 
@@ -4273,7 +3751,6 @@ const DependencyMap = (() => {
     isMetadataFetched,
     getParentsForApiName,
     getFlowsByApiName,
-    renderDependencyTreeTab,
     getRefsFor,
     searchReferences,
     // P1 — scan sizing / lifecycle. popup.js goes through these instead of
@@ -4285,7 +3762,6 @@ const DependencyMap = (() => {
     scanCaveat,
     managedCaveat,
     loadManagedFlows,
-    treeStaleForManaged,
     getManagedFlows,
     // Flows tab — dependencies per flow and the whole-tree backup (2026-09-14)
     flowScanState: (apiName) => depFlowScanState(flowsByApiName[apiName] || [], _scannedIds),

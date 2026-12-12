@@ -4712,6 +4712,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (err.sfBody) resp.sfBody = err.sfBody;  // include raw SF 401 body for diagnostics
     // a deploy Salesforce accepted whose end was not seen: the caller must not read this as a refusal
     if (err.sftkSubmitted === true) { resp.submitted = true; if (err.jobId) resp.jobId = err.jobId; }
+    // a call that went out more than once (sftkResentError): this refusal is the answer to the LAST send only
+    if (err.sftkResent === true) resp.resent = true;
     sendResponse(resp);
   });
   return true;
@@ -5511,12 +5513,14 @@ async function sfPost(orgUrl, sid, path, payload) {
 async function sfPatch(orgUrl, sid, path, payload) {
   const url = `${orgUrl}/${normalizePath(path)}`;
   const bodyStr = JSON.stringify(payload);
-  const { ok, status, body } = await sfFetchWithProxy(orgUrl, sid, url, {
+  const { ok, status, body, resent } = await sfFetchWithProxy(orgUrl, sid, url, {
     method: 'PATCH',
     body: bodyStr
   });
   if (ok) return { success: true };
-  throw new Error(sfErrorMsg(status, body, url));
+  // a PATCH re-sent after a 5xx whose second answer is a 4xx: the first send may have saved (the switch-off of a
+  // validation rule) — the mark travels to the page, which says "may have gone through" (sftkWriteRefusalRead)
+  throw sftkResentError(new Error(sfErrorMsg(status, body, url)), resent);
 }
 
 // ═══════════════════════════════════════════════════════════════════════

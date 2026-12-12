@@ -183,6 +183,7 @@ function sftkVrPauseMaybeOff(rules, results) {
     const x = (results || [])[k];
     if (!x || x.ok) return false;
     if (x.accepted) return !(x.verified && x.detail && x.detail.isOn === true);
+    if (x.resent === true) return true;   // sent twice, refused the second time: the first send may have switched it off
     const t = String(x.text || '');
     if (r.pkg && /was submitted|may still finish/i.test(t)) return true;
     if (/HTTP 4[0-9][0-9]/.test(t)) return false;
@@ -232,7 +233,9 @@ async function _sftkVpSwitch(sess, rules, wantOn, journal, send) {
     if (x.ok) return;
     if (x.accepted || !maybe.includes(rules[k])) { failed.push(x.text); return; }
     const isOn = seen ? seen.get(String(rules[k].id).slice(0, 15)) : undefined;
-    failed.push(`${x.text} — it may still have gone through, so it is treated as possibly OFF (${isOn === undefined ? 'the org could not be re-read for it' : `the org reads it ${isOn ? 'ON' : 'OFF'} now`})`);
+    // a re-sent switch-off (sftkWriteRefusalRead) says its own "check / run this again", which is not what happens here
+    const said = x.resent === true ? `${rules[k].name} (${rules[k].object}): sent twice — the first send got a server error with no clear answer, and Salesforce refused the second` : x.text;
+    failed.push(`${said} — it may still have gone through, so it is treated as possibly OFF (${isOn === undefined ? 'the org could not be re-read for it' : `the org reads it ${isOn ? 'ON' : 'OFF'} now`})`);
   });
   return { done: rules.filter((r, k) => batch.results[k] && batch.results[k].ok), failed, maybe };
 }

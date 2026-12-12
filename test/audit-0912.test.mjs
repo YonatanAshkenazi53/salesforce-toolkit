@@ -216,9 +216,10 @@ describe('7 · ⏻ Flow switches sit behind a typed confirmation', () => {
 
 // ════════════════════════════════════════════════════════════════════════
 describe('8 · “This org” has a session even when no dependency scan ran', () => {
-  it('the tab render carries the sid and remembers it', () => {
-    expect(DEP).toContain('function renderDependencyTreeTab(allFlows, container, orgUrl, sid)');
-    expect(DEP).toContain('_lastSid = sid || _lastSid;');
+  // 2026-12-11: the tree of the removed Dependencies view is gone (renderDependencyTreeTab); the two panels carry the sid
+  it('the panels carry the sid and remember it', () => {
+    expect(DEP).not.toContain('renderDependencyTreeTab');
+    expect(DEP.split('_lastSid = sid || _lastSid;').length - 1).toBe(2);
   });
 
   it('both panels fall back to it', () => {
@@ -228,26 +229,8 @@ describe('8 · “This org” has a session even when no dependency scan ran', (
     expect(av).toContain("sid: _scanSid || _lastSid, label: `This org (${depHost(orgUrl)})`");
   });
 
-  it('popup passes it at both call sites', () => {
-    const hits = PU.match(/DependencyMap\.renderDependencyTreeTab\(allFlows, container, orgUrl, sid\)/g) || [];
-    expect(hits.length).toBe(2);
-    expect(PU).not.toMatch(/renderDependencyTreeTab\(allFlows, container, orgUrl\)/);
-  });
-});
-
-// ════════════════════════════════════════════════════════════════════════
-describe('9 · 🔒 managed nodes follow the process-type filter', () => {
-  it('the filter click dims managed nodes too', () => {
-    expect(DEP).toMatch(/treeContainer\.querySelectorAll\('\.dep-managed-node'\)\.forEach\(node => \{\s*const pt = node\.dataset\.processType;\s*node\.classList\.toggle\('dep-dimmed'/);
-  });
-
-  it('a later async paint applies the stored filter', () => {
-    const fn = slice(DEP, 'function paintManagedSection(host)', '  ');
-    expect(fn).toMatch(/_depActiveFilter !== 'all' && \(f\.processType \|\| ''\) !== _depActiveFilter \? ' dep-dimmed' : ''/);
-    expect(DEP).toContain("_depActiveFilter = activeFilter;");
-    // reset on every render, so a stale filter never dims a fresh tree
-    const render = slice(DEP, 'function renderDependencyTreeTab(allFlows, container, orgUrl, sid)', '  ');
-    expect(render).toContain("_depActiveFilter = 'all';");
+  it('the popup no longer asks for the removed tree', () => {
+    expect(PU).not.toContain('renderDependencyTreeTab');
   });
 });
 
