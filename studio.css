@@ -6219,6 +6219,16 @@ button.ds-badge-masked:hover { filter: brightness(1.1); }
 @media (max-width: 640px) { .ds-pii-sug-row { grid-template-columns: 20px minmax(0, 1fr); } .ds-pii-sug-row .ds-pii-sug-treat, .ds-pii-sug-row .ds-pii-sug-prev { grid-column: 2; } }
 .ds-pii-field-treat { display: flex; align-items: center; gap: 10px; font-size: 12.5px; margin: 8px 0 4px; }
 .ds-pii-field-caveat { font-size: 11.5px; color: var(--subtext); margin-bottom: 10px; }
+/* 2026-12-11 — what each treatment does: how the value is made, an example, its note; the unique note of a row */
+.ds-pii-field-caveat b, .ds-pii-guide-row b { color: var(--text); }
+.ds-pii-guide-ex, .ds-pii-guide-note { display: block; margin-top: 2px; overflow-wrap: anywhere; }
+.ds-pii-guide-ex { color: var(--text); font-variant-numeric: tabular-nums; }
+.ds-pii-guide-ex b { font-size: 10.5px; font-weight: 400; text-transform: uppercase; letter-spacing: .05em; color: var(--subtext); margin-right: 4px; }
+.ds-pii-guide-row { font-size: 11.5px; color: var(--subtext); padding: 5px 0; border-top: 1px solid var(--border); }
+.ds-pii-guide { margin-bottom: 10px; }
+.ds-pii-sug-row .ds-pii-sug-uniq { grid-column: 2 / 4; margin: 2px 0 0; }
+.ds-pii-sug-uniq[hidden], #dsPiiFieldUniq[hidden] { display: none; }
+@media (max-width: 640px) { .ds-pii-sug-row .ds-pii-sug-uniq { grid-column: 2; } }
 .ds-pii-field-prev-hd { font-size: 11px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--subtext); margin-bottom: 4px; }
 .ds-pii-field-prev { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
 

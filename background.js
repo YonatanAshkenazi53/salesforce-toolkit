@@ -394,9 +394,25 @@ function sftkPiiSuggest(objectApi, fields, complianceByField, samplesByField) {
       : ((f.type === 'date' || f.type === 'datetime') && /birth|dob/i.test(f.name + ' ' + (f.label || ''))) ? 'date-shift'
       : freeText ? 'scrub'
       : null;
-    const pattern = fromValues || fromRole;
+    let pattern = fromValues || fromRole;
+    // 2026-12-11 (owner 2026-12-02: "do we recommend this by default?") — a field that must be unique, or an
+    // external ID, is not offered a treatment that repeats by design (two cities become one city, and the target
+    // refuses the second record): digits of the same length where every value read is digits, else a pseudonym —
+    // both give every different value a value of its own. The reason says so. Duplicate rules are not read here.
+    let swapped = null;
+    const repeats = ((f.unique || f.externalId) && pattern && typeof sftkPiiRepeatWords === 'function') ? sftkPiiRepeatWords(pattern) : '';
+    if (repeats) {
+      const read = ((samplesByField && samplesByField[f.name]) || []).map(v => String(v == null ? '' : v).trim()).filter(Boolean);
+      const to = (f.type === 'string' && read.length && read.every(v => /^\d+$/.test(v))) ? 'digits' : (sftkPiiMaskable(f) ? 'hash' : null);
+      if (to) {
+        reasons.push(`${f.unique ? 'must be unique' : 'external ID'} — ${repeats}, so ${to === 'digits' ? 'digits of the same length are' : 'a pseudonym is'} suggested instead`);
+        swapped = pattern;
+        pattern = to === 'digits' ? 'digits' : null;
+      }
+    }
     out.push({ field: f.name, reason: reasons.join('; '), sure,
       ...(freeText ? { freeText: true } : {}),
+      ...(swapped ? { swapped } : {}),
       ...(pattern ? { pattern } : {}),
       treatment: pattern ? { strategy: 'pattern', pattern } : { strategy: 'hash' } });
   }
@@ -410,6 +426,28 @@ function sftkPiiTreatmentForDetected(detected) {
   if (detected === 'email') return 'email-person';
   if (detected === 'text-pii') return 'scrub';
   return detected;   // il-id, credit-card, iban, us-ssn: the shape itself
+}
+
+// 2026-12-11 — PURE. The treatments whose values REPEAT by design (the other side of sftkPiiOwnValuePattern, but
+// for the phone that keeps its shape: a run gives its numbers a value of their own where the range allows, and the
+// US and UK ranges it writes to hold 100 and 1,000 numbers — 300 numbers of one US area code end on 100):
+// what repeats, in words that fit after "because" / a dash, or '' for a treatment that does not. The e-mail made
+// from the blended name is one of them: it follows the record's name parts, so two records of one name share it. A unique field
+// written with one of these gets the same value on two records, and the target refuses the second.
+function sftkPiiRepeatWords(treatment) {
+  const words = {
+    'city': 'different cities can become the same city (the list holds 30 names, 10 in Hebrew)',
+    'postal': 'different postal codes can become the same code',
+    'postal-area': 'the area part is kept, so different postal codes can become the same code',
+    'date-shift': 'different dates can land on the same day',
+    'picklist-pick': 'the list holds only a few values, so different values become the same one',
+    'first-name': 'different people can get the same first name',
+    'last-name': 'different people can get the same last name',
+    // the address is made from the record's blended name and its Account's domain, not from the address it replaces
+    'email-person': 'two people with the same name on the same Account get the same address',
+    'phone-keep': 'a US number is written on 555-01xx (100 numbers for each area code) and a UK mobile on 07700 900xxx (1,000 numbers), so different numbers can become the same number',
+  };
+  return Object.prototype.hasOwnProperty.call(words, treatment) ? words[treatment] : '';
 }
 
 function sftkPiiPatternList() {
