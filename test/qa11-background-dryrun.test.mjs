@@ -145,16 +145,16 @@ describe('finding 49: one transaction takes 5 sObject Collections subrequests', 
     expect(r.status).toBe('success');
   });
 
-  it('6 object levels are refused before anything is sent, with the number and what to do', async () => {
+  // 2026-12-11 (owner: "we need to dry run all the child objects as well"): 6 object levels used to be refused whole
+  // ("nothing was checked"). They are dealt into two rolled-back transactions, none over the limit of 5.
+  it('6 object levels go in two requests, none with more than 5 Collections subrequests, and every record is checked', async () => {
     installWorld();
     const r = await eng.executeProfileTransfer(wide(OBJS.slice(1)), SRC, 'S', TGT, 'T');
-    expect(composites).toHaveLength(0);
-    const line = r.errors.find(e => /object levels/.test(e));
-    expect(line).toContain('writes 6 object levels');
-    expect(line).toContain('Salesforce takes 5 in one rolled-back transaction');
-    expect(line).toContain('nothing was checked');
-    expect(line).toContain('Dry-run a smaller selection');
-    expect(r.status).not.toBe('success');
+    expect(composites).toHaveLength(2);
+    for (const c of composites) expect(c.compositeRequest.filter(x => /\/composite\/sobjects/.test(x.url)).length).toBeLessThanOrEqual(5);
+    expect(r.errors.some(e => /nothing was checked/.test(e))).toBe(false);
+    for (const o of OBJS) expect(r.summary[o].probe).toMatchObject({ probed: 1, wouldWrite: 1 });
+    expect(r.status).toBe('success');
   });
 });
 

@@ -7208,6 +7208,10 @@ a.ds-dep-open:hover { text-decoration: underline; }
 .ds-run-rec-view { margin-left: auto; flex: 0 0 auto; background: transparent; border: 1px solid var(--border); color: var(--brand); font-weight: 600; }
 .ds-run-rec-view:hover { background: var(--surface2); }
 .ds-run-rec-err { color: var(--danger); font-size: 12px; margin-top: 2px; }
+/* a dry run's record that was not sent, or was checked without its parent link: its own reason, not an error */
+.ds-run-rec-note { color: var(--subtext); font-size: 12px; margin-top: 2px; }
+.ds-run-grp-unsent .ds-run-grp-hd { color: var(--warning); }
+.ds-run-grp-unsent .ds-run-rec-err { color: var(--subtext); }
 /* the duplicate board's head: the count sits next to the title, not at the far right where a narrow page cut it */
 .ds-dupb > summary .ds-dupb-sum { margin-left: 10px; margin-right: auto; text-align: left; }
 .ds-dep-fold.ds-dupb:not([open]) > summary .ds-rec-card-hint.ds-dupb-sum { display: inline; }

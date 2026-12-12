@@ -2249,7 +2249,7 @@ function sftkDryVsReal(dry, real) {
     const d = (P.byObj || {})[o], u = (P.updates || {})[o], r = S[o] || {};
     if (d && n(d.probed)) {
       // not every selected record got a verdict: the numbers cannot be expected to agree
-      const partial = n(d.unreached) + n(d.earlier) + n(d.unbuilt) > 0 || n(d.sampledOf) > n(d.probed);
+      const partial = n(d.unreached) + n(d.earlier) + n(d.unbuilt) + n(d.deep) > 0 || n(d.sampledOf) > n(d.probed);
       const dl = ids(DS[o] && DS[o].failedSourceIds), rl = ids(r.failedSourceIds);
       const dset = new Set(dl.map(x => x.id)), rset = new Set(rl.map(x => x.id));
       const onlyReal = rl.filter(x => !dset.has(x.id)), onlyDry = dl.filter(x => !rset.has(x.id));
@@ -2311,7 +2311,7 @@ function sftkProbeLine(obj, a, expected) {
       // selected, and Salesforce checked none of them: not a clean "0 of 0"
       : { icon: '⚠', cls: 'ds-prog-warn', text: `${obj}: no record was checked` };
   }
-  const text = `${obj}: ${f(n('wouldWrite'))} of ${f(n('probed'))} would be written${n('refused') ? `, ${f(n('refused'))} refused` : ''}${n('cascade') ? `, ${f(n('cascade'))} not checked (their parent would be refused)` : ''}${n('earlier') ? `, ${f(n('earlier'))} not checked (they point at a record an earlier step creates)` : ''}${n('unreached') ? `, ${f(n('unreached'))} not reached` : ''}${n('sampledOf') ? ` — a sample: the first ${f(n('probed'))} of ${f(n('sampledOf'))}` : ''}`;
+  const text = `${obj}: ${f(n('wouldWrite'))} of ${f(n('probed'))} would be written${n('refused') ? `, ${f(n('refused'))} refused` : ''}${n('cascade') ? `, ${f(n('cascade'))} not checked (their parent would be refused)` : ''}${n('earlier') ? `, ${f(n('earlier'))} not checked (they point at a record an earlier step creates)` : ''}${n('unreached') ? `, ${f(n('unreached'))} not reached` : ''}${n('deep') ? `, ${f(n('deep'))} not checked (more than 5 object levels deep)` : ''}${n('noLink') ? `, ${f(n('noLink'))} checked without their parent link (child-first)` : ''}${n('sampledOf') ? ` — a sample: the first ${f(n('probed'))} of ${f(n('sampledOf'))}` : ''}`;
   if (n('refused')) return { icon: '⚠', cls: 'ds-prog-err', text };
   // green only when every record in the transaction would be written
   if (n('unreached') || n('cascade') || n('earlier') || n('wouldWrite') < n('probed')) return { icon: '⚠', cls: 'ds-prog-warn', text };
@@ -2343,8 +2343,11 @@ function sftkProbeTable(byObj, expected, updates) {
       if (n('earlier')) why.push(`${f(n('earlier'))}: they point at a record an earlier step creates`);
       if (n('unreached')) why.push(`${f(n('unreached'))}: not reached`);
       if (n('unbuilt')) why.push(`${f(n('unbuilt'))}: the dry run stopped before them`);
+      // 2026-12-11: more object levels than one transaction takes, and child-first records (checked, without their link)
+      if (n('deep')) why.push(`${f(n('deep'))}: more than 5 object levels deep — deploy the upper levels first, then run the dry run again`);
+      if (n('noLink')) why.push(`${f(n('noLink'))} checked without their parent link (child-first) — set the object to parent first to have the link checked`);
       add({ obj, op: 'Insert', inRun: n('probed') + n('unbuilt'), would: n('wouldWrite'), refused: n('refused'),
-        notChecked: n('cascade') + n('earlier') + n('unreached') + n('unbuilt'), why,
+        notChecked: n('cascade') + n('earlier') + n('unreached') + n('unbuilt') + n('deep'), why,
         leftOut: exp == null ? 0 : Math.max(0, exp - n('probed') - n('unbuilt')) });
     }
     const u = updates && updates[obj], m = k => Math.max(0, Number(u && u[k]) || 0);
@@ -2399,6 +2402,60 @@ function sftkProbeUpdateParse(payloads, resp) {
 function sftkProbeSkippedLine(parts) {
   const p = (parts || []).filter(Boolean);
   return p.length ? `Not checked by a dry run, and still selected for the real run: ${p.join(' · ')}.` : '';
+}
+// ── Which objects a dry run takes (owner 2026-11-29: "and allow the selection of objects for dry run") ──────
+// The dialog has a tick per object, all on. An object left unticked is not sent; a NEW parent the ticked records
+// hang under still travels with them (the run's own plan pulls it in), because a child cannot be checked alone.
+// PURE. The run's selection without the unticked objects. off: Set of object names (null or empty = none) ·
+// objOfPath(pathKey) → the object of a tree path. Only inserts and updates are a dry run's: the other kinds stay.
+// → { root, child, left: [{ obj, ins, upd }] } — the very same root and child when nothing is left out.
+function sftkProbePickSel(recSel, recChildSel, off, rootObj, objOfPath) {
+  if (!off || !off.size) return { root: recSel, child: recChildSel, left: [] };
+  const size = s => (s && s.size) || 0, left = new Map();
+  const drop = (obj, s) => {
+    if (size(s.push) + size(s.overwrite)) { const l = left.get(obj) || { obj, ins: 0, upd: 0 }; l.ins += size(s.push); l.upd += size(s.overwrite); left.set(obj, l); }
+    return { ...s, push: new Set(), overwrite: new Set() };
+  };
+  const root = off.has(rootObj) ? drop(rootObj, recSel || {}) : recSel;
+  const child = {};
+  for (const [k, s] of Object.entries(recChildSel || {})) { const o = objOfPath(k); child[k] = (s && o && off.has(o)) ? drop(o, s) : s; }
+  return { root, child, left: [...left.values()] };
+}
+// PURE. The ticks, as the dialog shows them. objs: [{ obj, ins, upd }] in the run's order, the root first.
+// '' with fewer than two objects: there is nothing to choose between.
+function sftkProbeObjPickHtml(objs, rootObj) {
+  const e = v => String(v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const f = v => Number(v).toLocaleString('en-US');
+  const list = (objs || []).filter(o => o && o.obj && (o.ins || o.upd));
+  if (list.length < 2) return '';
+  const kid = list.find(o => o.obj !== rootObj), top = list.some(o => o.obj === rootObj) ? rootObj : '';
+  const eg = (top && kid) ? ` Example: with ${e(top)} unticked and ${e(kid.obj)} ticked, the new ${e(top)} records the ticked ${e(kid.obj)} records hang under are sent, and no other ${e(top)} record.` : '';
+  return `<div class="ds-rec-plan ds-dryrun-scope ds-dryrun-objs">
+        <div class="ds-rec-plan-hdr">Objects in this dry run</div>
+        <div class="ds-dryrun-lead">Untick an object to leave its records out of this dry run; they stay selected for the real run. A new parent is still sent with its ticked children, because Salesforce cannot check a child without the parent it points at.${eg}</div>
+        ${list.map(o => `<label class="ds-dryrun-scope-opt"><input type="checkbox" name="sftkProbeObj" value="${e(o.obj)}" checked> <span><strong>${e(o.obj)}</strong> — ${[o.ins ? `${f(o.ins)} insert(s)` : '', o.upd ? `${f(o.upd)} update(s)` : ''].filter(Boolean).join(', ')}</span></label>`).join('')}
+      </div>`;
+}
+// PURE. One sentence under the result: what the ticks left out, and how to include it.
+// left: [{ obj, ins, upd, sent }] — sent = records of that object the dry run sent all the same (new parents).
+function sftkProbeLeftOutLine(left) {
+  const f = v => Number(v).toLocaleString('en-US');
+  const all = (left || []).filter(x => x && x.obj);
+  const l = all.filter(x => x.ins || x.upd);
+  const sent = all.filter(x => Number(x.sent) > 0).map(x => `${f(x.sent)} ${x.obj}`);
+  // unticked, and nothing of it was left out: every record of it in this run is a new parent of a ticked record
+  if (!l.length) return sent.length ? `${sent.join(' and ')} record(s) were sent although their object was unticked in the dry run's dialog: they are new parents of ticked records, which cannot be checked without them. To leave them out, untick the child object too.` : '';
+  const part = x => `${x.obj} (${[x.ins ? `${f(x.ins)} insert(s)` : '', x.upd ? `${f(x.upd)} update(s)` : ''].filter(Boolean).join(', ')})`;
+  return `Left out of this dry run, and still selected for the real run: ${l.map(part).join(' · ')}. Their object was unticked in the dry run's dialog.${sent.length ? ` ${sent.join(' and ')} record(s) were sent all the same: they are new parents of ticked records, which cannot be checked without them.` : ''} To check what was left out, press Dry run again and leave the object ticked.`;
+}
+// PURE. The updates of the SOURCE a dry run does not send, per object, and what to do about them (owner 2026-11-28:
+// "i did a dry run with validation rule working and it didn't fail" — the record the rule refuses was selected
+// target wins, an update of the source). byObj: { obj: n }
+function sftkProbeSrcUpdLine(byObj) {
+  const f = v => Number(v).toLocaleString('en-US');
+  const parts = Object.entries(byObj || {}).filter(([, n]) => Number(n) > 0).map(([o, n]) => `${f(n)} ${o}`);
+  if (!parts.length) return '';
+  return `${parts.join(', ')} update(s) of the source (target wins) — a dry run sends nothing to the source org, so its validation rules, triggers and flows were not checked for them. To check a change, select it source wins and run the dry run again: it is then an update of the target, which a dry run does check. Left as target wins, the real run is the first check`;
 }
 // PURE. The sentences under the table: what was selected and is not in it.
 function sftkProbeTableNotes(t, sample, skipped) {
@@ -2459,10 +2516,10 @@ function sftkProbeVerdict(pt, o) {
     ? `${f(n('would'))} of ${f(sel)} selected record(s) would be written — ${[n('refused') ? `${f(n('refused'))} refused` : '', casc ? `${f(casc)} not checked (their parent would be refused)` : '', earTxt, `${f(never)} never checked`].filter(Boolean).join(', ')}`
     : !n('probed')
     ? ((incomplete || Number(o.selected) > 0) ? 'no record was checked' : 'nothing was checked — no insert is selected')
-    : (n('refused') || n('cascade') || n('unreached'))
+    : (n('refused') || n('cascade') || n('unreached') || n('deep'))
       // 2026-12-03 (owner, live npc -> npc2: "dry run said one record will fail" and the real run left two out): a
       // child of a refused parent is not written by a real run either, so the headline counts it with the refused.
-      ? `${f(n('would'))} of ${f(n('probed'))} would be written — ${casc ? `${f(n('refused') + casc)} would not: ` : ''}${[n('refused') ? `${f(n('refused'))} refused` : '', casc ? `${f(casc)} not checked (their parent would be refused, so a real run leaves them out too)` : '', earTxt, n('unreached') ? `${f(n('unreached'))} not reached` : ''].filter(Boolean).join(', ')}`
+      ? `${f(n('would'))} of ${f(n('probed'))} would be written — ${casc ? `${f(n('refused') + casc)} would not: ` : ''}${[n('refused') ? `${f(n('refused'))} refused` : '', casc ? `${f(casc)} not checked (their parent would be refused, so a real run leaves them out too)` : '', earTxt, n('unreached') ? `${f(n('unreached'))} not reached` : '', n('deep') ? `${f(n('deep'))} not checked (more than 5 object levels deep: deploy the upper levels first, then run the dry run again)` : ''].filter(Boolean).join(', ')}`
       : incomplete ? `${f(n('would'))} of the ${f(n('probed'))} record(s) checked would be written — the rest was not checked`
       : `every one of the ${f(n('probed'))} record(s) would be written`;
   const why = o.net ? ' The connection to Salesforce dropped — check your network, then run the dry run again.'
@@ -2802,6 +2859,7 @@ async function runReconcile(profile, objType, buckets, opts) {
     const a = (sum && sum.probe) || {};
     const t = probeAgg[obj] = probeAgg[obj] || { probed: 0, wouldWrite: 0, refused: 0, cascade: 0, unreached: 0, earlier: 0, sampledOf: 0 };
     for (const k of Object.keys(t)) t[k] += Number(a[k]) || 0;
+    for (const k of ['deep', 'noLink']) if (Number(a[k])) t[k] = (t[k] || 0) + Number(a[k]);   // only where the engine counted one (2026-12-11)
     return sftkProbeLine(obj, a, expected);
   };
   let probeBroke = false;     // an engine call of the dry run threw or stopped before its verdicts
@@ -2819,8 +2877,14 @@ async function runReconcile(profile, objType, buckets, opts) {
   // nothing" over 94,766 records that were in the target (live, 100,000 records, 2026-11-30)
   let rootUnconfirmed = 0, rootWriteError = '';
   const probeStatuses = [];   // one engine verdict per call
-  const pushIds   = [..._recSel.push];
-  const ovwIds    = [..._recSel.overwrite];
+  // 🧪 the objects left unticked in the dry run's dialog are not sent (2026-12-11): the run reads the selection
+  // through this view. opts.probeOff is set by the dialog below, which starts the run again with it.
+  const _pOff = (PROBE && opts && Array.isArray(opts.probeOff) && opts.probeOff.length) ? new Set(opts.probeOff) : null;
+  const _pSel = (_pOff && typeof sftkProbePickSel === 'function')
+    ? sftkProbePickSel(_recSel, _recChildSel, _pOff, objType, k => { const n = getNodeByPath(profile.tree, k); return n ? (n.objectType || n.childSObject || '') : ''; })
+    : { root: _recSel, child: _recChildSel, left: [] };
+  const pushIds   = [..._pSel.root.push];
+  const ovwIds    = [..._pSel.root.overwrite];
   const updSrcIds = [..._recSel.updSrc];
   const delIds    = [..._recSel.del];
   const pullIds   = [..._recSel.pull];
@@ -2851,7 +2915,7 @@ async function runReconcile(profile, objType, buckets, opts) {
   const rootMissingSrc   = new Set((rootScan.missingInTarget || []).map(r => r.sourceId));
   const rootExistsSrcSet = new Set([...(rootScan.changed || []).map(r => r.sourceId),
                                     ...(rootScan.identical || []).map(r => r.sourceId)]);
-  const childActs = Object.entries(_recChildSel)
+  const childActs = Object.entries(_pSel.child)
     .map(([k, sel]) => ({ pathKey: k, node: getNodeByPath(profile.tree, k), sel,
                           cs: rootScan.children?.[k] }))
     .filter(a => a.node && a.cs && (a.sel.push.size || a.sel.relink.size || a.sel.overwrite?.size || a.sel.del?.size));
@@ -2871,7 +2935,7 @@ async function runReconcile(profile, objType, buckets, opts) {
     };
   }
   const onePass = sftkRecOnePassPlan({ rootSel: pushIds, rootMissing: rootMissingSrc, nodes: _opNodes,
-    sel: Object.fromEntries(Object.entries(_recChildSel).map(([k, v]) => [k, (v && v.push) || new Set()])) });
+    sel: Object.fromEntries(Object.entries(_pSel.child).map(([k, v]) => [k, (v && v.push) || new Set()])) });
   // A level nobody ticked can still receive ancestors pulled in by a deeper pick.
   for (const k of Object.keys(onePass.ins)) {
     if (!k || !onePass.ins[k].size || childActs.some(a => a.pathKey === k)) continue;
@@ -2922,7 +2986,12 @@ async function runReconcile(profile, objType, buckets, opts) {
   const childDelTotal = childActs.reduce((s, a) => s + a.delIds.length, 0);
   const anyChildAct = childActs.some(a => a.groupA.length || a.groupB.length || a.groupC.length || a.sel.relink.size || a.ovwIds.length || a.delIds.length);
 
-  if (!pushIds.length && !ovwIds.length && !updSrcIds.length && !delIds.length && !pullIds.length && !anyChildAct) return;
+  if (!pushIds.length && !ovwIds.length && !updSrcIds.length && !delIds.length && !pullIds.length && !anyChildAct) {
+    // review 2026-12-12: the ticked objects held only the new parents of the unticked objects' records, so nothing is
+    // left to send. It ended here without a word after the dialog was confirmed.
+    if (_pOff) showToast('The dry run was not started: the objects left ticked held only the new parents of records of the unticked objects, so nothing was left to check. Nothing was switched off and nothing was sent. Press Dry run again and leave the child object ticked.', 'warning', 10000);
+    return;
+  }
 
   // ⛓ THE PARENTS THIS RUN BRINGS ALONG (2026-12-07) — asked before the confirmation, which lists them. Reads only.
   let bring = { steps: [], notes: [] };
@@ -2960,7 +3029,8 @@ async function runReconcile(profile, objType, buckets, opts) {
     ? _recParentGapState : null;
   const _pushN = _recSel.push.size;
   const _doomed = ((_gap && _gap.doomed) || []).filter(o => !bringObjs.has(o)), _empties = ((_gap && _gap.empties) || []).filter(o => !bringObjs.has(o));
-  if (_pushN && _doomed.length) {
+  if (_pOff) { /* asked before the dry run's dialog, which started this run again without the unticked objects */ }
+  else if (_pushN && _doomed.length) {
     if (!confirm(`⛔ STOP — all ${_pushN} selected insert(s) are GUARANTEED to fail.\n\n${_doomed.join(' and ')} has NO records in ${orgLabel(profile.targetOrg)} and the lookup pointing there is REQUIRED.\n\nUse the numbered plan at the top: deploy the parent object first (one click), then run this.\n\nRun anyway? (every insert will fail)`)) return;
   } else if (_pushN && _empties.length) {
     if (!confirm(`⚠ ${_empties.join(' and ')} has NO records in ${orgLabel(profile.targetOrg)} — the lookups pointing there will land EMPTY on all ${_pushN} inserted record(s).\n\nDeploy the parents first (numbered plan up top) to get connected records.\n\nContinue anyway?`)) return;
@@ -3118,10 +3188,16 @@ async function runReconcile(profile, objType, buckets, opts) {
     (delIds.length + childDelTotal) ? `${delIds.length + childDelTotal} delete(s) — a delete has no field or rule to probe` : '',
     childActs.reduce((t, a) => t + a.sel.relink.size, 0) ? `${childActs.reduce((t, a) => t + a.sel.relink.size, 0)} relink(s)` : '',
     pullIds.length ? `${pullIds.length} pull(s) into the source` : '',
-    updSrcIds.length ? `${updSrcIds.length} update(s) of the source` : '',
+    updSrcIds.length ? (typeof sftkProbeSrcUpdLine === 'function' ? sftkProbeSrcUpdLine({ [objType]: updSrcIds.length }) : `${updSrcIds.length} update(s) of the source`) : '',
   ].filter(Boolean) : [];
+  // 🧪 what the dialog's object ticks left out; sent = the records of that object that travelled all the same (new parents)
+  // review 2026-12-12: an unticked object with no tick of its own (only new parents of ticked records) is named too
+  const probeLeftOut = [..._pSel.left, ...(_pOff ? [..._pOff].filter(o => !_pSel.left.some(l => l.obj === o)).map(o => ({ obj: o, ins: 0, upd: 0 })) : [])].map(l => ({ ...l, sent: (l.obj === objType ? onePass.ins[''].size : 0) + childActs.filter(a => (a.node.objectType || a.node.childSObject) === l.obj).reduce((t, a) => t + a.groupA.length + a.groupB.length + a.groupC.length, 0) }));
+  const probeLeftLine = (probeLeftOut.length && typeof sftkProbeLeftOutLine === 'function') ? sftkProbeLeftOutLine(probeLeftOut) : '';
   const probeInserts = PROBE ? (onePass.ins[''].size + childActs.reduce((t, a) => t + a.groupA.length + a.groupB.length + a.groupC.length, 0) + ovwIds.length + childActs.reduce((t, a) => t + a.ovwIds.length, 0) + bringN) : 0;   // everything the dry run sends: inserts and (2026-11-26) updates
-  if (PROBE) {
+  if (PROBE && _pOff) {
+    // confirmed already: this is the same dry run, started again without the objects left unticked
+  } else if (PROBE) {
     const insLines = [];
     // the outside parents this run brings along are checked first, like every other insert of it (2026-12-07)
     for (const st of bring.steps) insLines.push(`${st.ids.length} ${st.refObj} — brought along from outside this deployment: ${bringNeed(st)} point${st.neededBy.length === 1 ? 's' : ''} at ${st.ids.length === 1 ? 'it' : 'them'} and ${orgLabel(profile.targetOrg)} does not have ${st.ids.length === 1 ? 'it' : 'them'}`);
@@ -3139,6 +3215,14 @@ async function runReconcile(profile, objType, buckets, opts) {
     const probePauseHtml = sftkProbePauseHtml(_vp, _fp, orgLabel(profile.targetOrg));
     const probePauseN = ((_vp && _vp.rules.length) || 0) + ((_fp && _fp.flows.length) || 0);
     _recProbeAll = false;   // each dry run starts from the fast choice
+    // a tick per object, all on (owner 2026-11-29: "and allow the selection of objects for dry run")
+    _recProbeOff = new Set();
+    const pickObjs = [];
+    {
+      const add = (obj, ins, upd) => { if (!obj || (!ins && !upd)) return; const p = pickObjs.find(x => x.obj === obj); if (p) { p.ins += ins; p.upd += upd; } else pickObjs.push({ obj, ins, upd }); };
+      add(objType, onePass.ins[''].size, ovwIds.length);
+      for (const a of childActs) add(a.node.objectType || a.node.childSObject, a.groupA.length + a.groupB.length + a.groupC.length, a.ovwIds.length);
+    }
     const bodyHtml = `
       <div class="ds-rec-plan">
         <div class="ds-rec-plan-hdr">What is checked</div>
@@ -3146,6 +3230,7 @@ async function runReconcile(profile, objType, buckets, opts) {
         ${(insLines.length || updLines.length) ? insLines.map(l => `<div class="ds-rec-plan-line">Insert ${esc(l)}</div>`).join('') + updLines.map(l => `<div class="ds-rec-plan-line">Update ${esc(l)}</div>`).join('') : '<div class="ds-rec-plan-line">nothing — no insert or update is selected</div>'}
       </div>
       ${plainBlock}
+      ${typeof sftkProbeObjPickHtml === 'function' ? sftkProbeObjPickHtml(pickObjs, objType) : ''}
       ${bring.notes.length ? sftkBringBlockHtml({ steps: [], notes: bring.notes }, orgLabel(profile.targetOrg), esc) : ''}
       ${sftkProbeScopeHtml(Math.max(onePass.ins[''].size, ovwIds.length, ...bring.steps.map(x => x.ids.length), ...childActs.map(a => Math.max(a.groupA.length + a.groupB.length + a.groupC.length, a.ovwIds.length))))}
       ${probeSkipped.length ? `<div class="ds-rec-plan"><div class="ds-rec-plan-hdr">Not part of a dry run — they stay selected for the real run:</div>${probeSkipped.map(l => `<div class="ds-rec-plan-line">${esc(l)}</div>`).join('')}</div>` : ''}
@@ -3164,6 +3249,11 @@ async function runReconcile(profile, objType, buckets, opts) {
       production: tgtGate ? { label: tgtGate.label || orgLabel(profile.targetOrg) } : null,
     });
     if (!ok) return;
+    // objects left unticked: the same run again, reading the selection without them (the new parents of what stays
+    // ticked come back in through the run's own plan)
+    const offNow = pickObjs.filter(p => _recProbeOff.has(p.obj)).map(p => p.obj);
+    if (offNow.length && offNow.length === pickObjs.length) { showToast('No object is ticked, so the dry run was not started: nothing was switched off and nothing was sent. Press Dry run again and leave at least one object ticked.', 'warning', 9000); return; }
+    if (offNow.length) return runReconcile(profile, objType, buckets, { ...opts, probeOff: offNow });
   } else if (delIds.length || pullIds.length || updSrcIds.length || anyChildAct || capWarnLines.length || _fp || _vp || _dp || bring.steps.length || bring.notes.length || plainRun.total) {
     const delBlock = delIds.length ? (isHard
       ? `<div style="margin-top:10px;padding:10px 12px;background:#fef2f2;border-left:3px solid #dc2626;border-radius:4px;font-size:12px;color:#991b1b">
@@ -3427,7 +3517,7 @@ async function runReconcile(profile, objType, buckets, opts) {
   // and the records it would write (owner 2026-12-06, on a dry run's drawer: "in the show records, we show only failed")
   const noteRecs = (o, kind, list, opt) => { sftkRunRecsAdd(runRecs, o, kind, list, opt); };
   // a dry run's inserts were rolled back, so they are known by their SOURCE record
-  const noteWould = (o, s) => { if (PROBE && s) sftkRunRecsAdd(runRecs, o, 'written', s.wouldSourceIds, { side: 'src' }); };
+  const noteWould = (o, s) => { if (PROBE && s) { sftkRunRecsAdd(runRecs, o, 'written', s.wouldSourceIds, { side: 'src' }); sftkRunRecsAdd(runRecs, o, 'unsent', s.unsentSourceIds, { side: 'src' }); const more = Array.isArray(s.unsentSourceIds) ? (Number(s.unsentTotal) || 0) - s.unsentSourceIds.length : 0; if (more > 0 && runRecs[o] && runRecs[o].more) runRecs[o].more.unsent = (runRecs[o].more.unsent || 0) + more; } };   // 2026-12-11: + the records not sent, each with its own reason
   const runSrcOf = new Map();   // target id -> source id of every insert of this run (the engine's idPairs, read before they are folded away)
   // Failure refs: failed INSERTS link to the SOURCE record (nothing exists in
   // target); failed UPDATES link to the TARGET record (PATCH refused).
@@ -4299,6 +4389,7 @@ async function runReconcile(profile, objType, buckets, opts) {
   // every record would be written; a call that could not run is 'failed'.
   const probeTotals = Object.values(probeAgg).reduce((t, a) => ({ probed: t.probed + a.probed, would: t.would + a.wouldWrite, refused: t.refused + a.refused, cascade: t.cascade + a.cascade + (a.earlier || 0), earlier: t.earlier + (a.earlier || 0), unreached: t.unreached + a.unreached }), { probed: 0, would: 0, refused: 0, cascade: 0, earlier: 0, unreached: 0 });
   const status   = (totalFail === 0 && hardErrs === 0) ? 'success' : (totalOk > 0 ? 'partial' : 'failed');
+  { const deepN = Object.values(probeAgg).reduce((t, a) => t + (Number(a.deep) || 0), 0); if (deepN) probeTotals.deep = deepN; }   // more than 5 object levels below the top: not checked, and said so
   // 2026-11-15: did the connection drop? A hard error line the friendly classifier reads as a network failure.
   const netStop = allErrors.some(e => sftkRunLineIsError(e) && typeof sftkIsNetworkError === 'function' && sftkIsNetworkError(e));
   // …and a dry run that stopped or broke before every selected record got its answer is never 'success'
@@ -4340,7 +4431,7 @@ async function runReconcile(profile, objType, buckets, opts) {
   _history.push({
     id:           runId,
     kind:         PROBE ? 'dryrun' : 'reconcile',
-    ...(PROBE ? { dryRun: true, probe: { byObj: probeAgg, updates: probeUpd, ...probeTotals, skipped: probeSkipped } } : {}),
+    ...(PROBE ? { dryRun: true, probe: { byObj: probeAgg, updates: probeUpd, ...probeTotals, skipped: probeSkipped, ...(probeLeftOut.length ? { leftOut: probeLeftOut } : {}) } } : {}),
     profileId:    profile.id,
     profileName:  profile.name,
     sourceOrg:    profile.sourceOrg,
@@ -4434,13 +4525,13 @@ async function runReconcile(profile, objType, buckets, opts) {
     closeRunView();
     log(runStatus === 'success' ? '✅' : runStatus === 'partial' ? '⚠' : '❌', `🧪 ${pv.head}: ${verdict}. Nothing was written${stoppedWhy ? ' — stopped before every object was checked' : ''}.${pv.why}`, runStatus === 'success' ? '' : 'ds-prog-err');
     _recRunVerdictTop(prog, runStatus, `🧪 ${pv.incomplete ? pv.head : 'Dry run'}: ${verdict}. Nothing was written.${pv.why}`,
-      { table: ptab, notes: sftkProbeTableNotes(ptab, sftkProbeUpdMax(), probeSkipped), fold: true, drawersHtml: _recRunDrawersHtml(sftkProbeDrawers(runRecs, ptab), profile.targetOrg, profile.sourceOrg) });
+      { table: ptab, notes: [...(probeLeftLine ? [probeLeftLine] : []), ...sftkProbeTableNotes(ptab, sftkProbeUpdMax(), probeSkipped)], fold: true, drawersHtml: _recRunDrawersHtml(sftkProbeDrawers(runRecs, ptab), profile.targetOrg, profile.sourceOrg) });
     window._sftkRunRecs = { map: runRecs, profile, srcOf: runSrcOf };
     window._sftkRunActive = false;
     eid('dsRunPauseBar')?.remove();
     showToast(`🧪 ${pv.incomplete ? pv.head : 'Dry run'}: ${verdict}`, runStatus === 'success' ? 'success' : runStatus === 'partial' ? 'warning' : 'error', 7000);
     // the action bar says it next to ▶ Deploy, for as long as the selection is the one checked
-    window._sftkProbeLast = { id: runId, key: sftkProbeSelKey(profile.id, _recSel, _recChildSel), status: runStatus, totals: pt, at: Date.now(), ...(pv.incomplete ? { incomplete: true } : {}), ...(netStop ? { net: true } : {}) };
+    window._sftkProbeLast = { id: runId, key: sftkProbeSelKey(profile.id, _recSel, _recChildSel) + (_pOff ? `|without:${[..._pOff].sort().join(',')}` : ''), status: runStatus, totals: pt, at: Date.now(), ...(pv.incomplete ? { incomplete: true } : {}), ...(netStop ? { net: true } : {}) };
     try { recPort?.disconnect(); } catch (_) {}
     // the selections stay — the point of a dry run is the ▶ Deploy that follows
     // the result comes into view by itself when it is not on the screen (owner 2026-12-04: "when dry run is finished,
@@ -5091,6 +5182,9 @@ function sftkProbeScopeHtml(maxSelected) {
       </div>`;
 }
 if (typeof document !== 'undefined') document.addEventListener('change', e => { const t = e && e.target; if (t && t.name === 'sftkProbeScope' && t.checked) _recProbeAll = t.value === 'all'; });
+// The objects left unticked in the dry run's dialog (sftkProbeObjPickHtml). Chosen per dry run, never kept.
+let _recProbeOff = new Set();
+if (typeof document !== 'undefined') document.addEventListener('change', e => { const t = e && e.target; if (t && t.name === 'sftkProbeObj') { if (t.checked) _recProbeOff.delete(t.value); else _recProbeOff.add(t.value); } });
 async function _recProbeUpdates(objType, payloads, rowMeta, tgtSess, dupFields, warnings) {
   const all = payloads.slice(0, sftkProbeUpdMax());
   const out = { probe: true, total: payloads.length, checked: 0, ok: 0, failed: 0, failedRecords: [], okRecords: [], errors: [...(warnings || [])], broke: false };
@@ -6382,6 +6476,7 @@ function sftkProbeHowHtml() {
     + `<div class="ds-dryrun-kind">Limits</div>`
     + ul(['<strong>How many:</strong> up to 5,000 records of each object, or up to 100,000 when you choose every selected record.',
       '<strong>Transactions of 200:</strong> a large selection takes several, and a record of one transaction is not seen by the rules of another.',
+      '<strong>Five objects a transaction:</strong> a deployment of more objects takes several, each child with its own parents. A record more than five object levels below the top is not checked, and its line says what to do.',
       '<strong>Updates</strong> are checked in a transaction of their own, after the inserts.',
       '<strong>Not checked:</strong> lookups connected after insert (🔗) and 📎 files.',
       '<strong>Can differ in a real run:</strong> row locks and limits at full volume.',
@@ -6464,13 +6559,14 @@ function sftkRunRecsAdd(map, obj, kind, list, o) {
   if (!map || !obj || !Array.isArray(list) || !list.length) return map;
   o = o || {};
   const m = map[obj] || (map[obj] = { created: [], updated: [], written: [], failed: [], more: { created: 0, updated: 0, written: 0, failed: 0 } });
+  if (kind === 'unsent' && !m.unsent) { m.unsent = []; m.more.unsent = 0; }   // a dry run's records that were not sent (only where there is one)
   if (!m[kind]) return map;
   const side = o.side === 'src' ? 'src' : 'tgt';
   const srcOf = o.srcOf instanceof Map ? o.srcOf : new Map((Array.isArray(o.srcOf) ? o.srcOf : []).filter(p => Array.isArray(p) && p[0] && p[1]).map(p => [p[1], p[0]]));
   for (const x of list) {
     if (!x || typeof x !== 'object' || !x.id) continue;
     if (m[kind].length >= 200) { m.more[kind]++; continue; }
-    m[kind].push({ id: x.id, label: x.label || x.id, ...(x.error ? { error: String(x.error) } : {}), side, srcId: side === 'src' ? x.id : (srcOf.get(x.id) || '') });
+    m[kind].push({ id: x.id, label: x.label || x.id, ...(x.error ? { error: String(x.error) } : {}), ...(x.note ? { note: String(x.note) } : {}), side, srcId: side === 'src' ? x.id : (srcOf.get(x.id) || '') });
   }
   return map;
 }
@@ -6512,13 +6608,13 @@ function sftkProbeDrawers(map, table) {
     const m = (map && map[obj]) || {}, out_ = a.refused + a.notChecked;
     // every record of the dry run, the refused first. A record the dry run "created" was rolled back, so its row
     // opens the SOURCE record; an update is of a record the target holds, so its row opens that one.
-    const TITLE = { failed: 'Would be refused', created: 'Would be created', written: 'Would be written', updated: 'Would be updated' };
+    const TITLE = { failed: 'Would be refused', unsent: 'Not sent or not checked', created: 'Would be created', written: 'Would be written', updated: 'Would be updated' };
     const toSrc = r => (r.side !== 'src' && r.srcId) ? { ...r, id: r.srcId, side: 'src', probe: true } : { ...r, probe: true };
     // the lists hold the first 200 a kind; the table has the true numbers
     const ins = ((table && table.rows) || []).filter(r => r && r.obj === obj && r.op !== 'Update').reduce((t, r) => t + (Number(r.would) || 0), 0);
     const upd = ((table && table.rows) || []).filter(r => r && r.obj === obj && r.op === 'Update').reduce((t, r) => t + (Number(r.would) || 0), 0);
     const moreOf = k => Math.max((m.more && m.more[k]) || 0, k === 'written' && !(m.created || []).length ? ins - m[k].length : 0, k === 'updated' ? upd - m[k].length : 0);
-    const groups = ['failed', 'created', 'written', 'updated'].filter(k => m[k] && m[k].length).map(k => ({ kind: k, title: TITLE[k], probe: true, recs: k === 'created' || k === 'written' ? m[k].map(toSrc) : m[k], more: moreOf(k) }));
+    const groups = ['failed', 'unsent', 'created', 'written', 'updated'].filter(k => m[k] && m[k].length).map(k => ({ kind: k, title: TITLE[k], probe: true, recs: k === 'created' || k === 'written' ? m[k].map(toSrc) : m[k], more: moreOf(k) }));
     out.push({ obj, created: 0, updated: 0, written: a.would, failed: out_, failPct: Math.round(out_ * 100 / a.inRun),
       state: out_ ? f(a.would) + ' would be written, ' + [a.refused ? f(a.refused) + ' refused' : '', a.notChecked ? f(a.notChecked) + ' not checked' : ''].filter(Boolean).join(', ') : 'all ' + f(a.would) + ' would be written',
       nums: a.ops.join(' · '),
@@ -6748,7 +6844,7 @@ function _recRunDrawersHtml(drawers, tgtUrl, srcUrl) {
   const base = side => String((side === 'src' ? srcUrl : tgtUrl) || '').replace(/\/+$/, '');
   const rec = (obj, kind, r) => `<div class="ds-run-rec">
       <div class="ds-run-rec-line"><a href="${esc(base(r.side))}/lightning/r/${esc(obj)}/${esc(r.id)}/view" target="_blank" rel="noopener" title="Open the record in ${esc(orgLabel(base(r.side)))}">${esc(r.label || r.id)} ↗</a>${r.side === 'src' ? `<span class="ds-run-rec-org">in ${esc(orgLabel(base('src')))}: ${r.probe ? 'the dry run wrote nothing, so this opens the source record' : 'nothing was created in the target'}</span>` : ''}<button type="button" class="ds-btn ds-btn-xs ds-run-rec-view" data-run-obj="${esc(obj)}" data-run-src="${esc(r.srcId || '')}" data-run-tgt="${r.side === 'src' ? '' : esc(r.id)}" data-run-label="${esc(r.label || r.id)}" title="${r.side === 'src' ? 'The record window: its fields and the values it is written with. Fix what refused it there, then deploy it again.' : 'The record window: every field, with the value in the source and in the target'}">View</button></div>
-      ${r.error ? `<div class="ds-run-rec-err">${esc(r.error)}</div>` : ''}
+      ${r.error ? `<div class="ds-run-rec-err">${esc(r.error)}</div>` : ''}${r.note ? `<div class="ds-run-rec-note">${esc(r.note)}</div>` : ''}
     </div>`;
   return '<div class="ds-run-drawers">' + drawers.map(d => `<details class="ds-run-drawer${d.failed ? ' ds-run-drawer-bad' : ''}">
       <summary><span class="ds-run-drawer-hd"><b>${esc(d.obj)}</b><span class="ds-run-drawer-state">${esc(d.state)}</span><span class="ds-run-drawer-hint">records</span></span>
