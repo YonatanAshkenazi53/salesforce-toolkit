@@ -2683,7 +2683,7 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
           const users = await ownerUsers(tgtOrgUrl, tgtSid, 'IsActive = true LIMIT 4000');
           ownerAutoIdx = sftkOwnerAutoIndex(users);
           if (users.length === 4000) {
-            diagnostics.push(`owner matching: the target org returned exactly 4000 active users — the list may be cut and some owners could be reported as not found.`);
+            diagnostics.push(`owner matching: the target org returned exactly 4000 active users — the list may be cut and some owners could be reported as not found. Set a fallback user in the deployment's owner settings, so a record whose owner is not found still gets an owner you chose.`);
           }
         }
         // this node's source owners (users), read once each — active or not
@@ -2714,7 +2714,7 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
             // chose is kept (entered as taking the object) instead of being dropped without a word: if it does not
             // take the object, the target refuses the record with its own error (QA 1.1 regression #14).
             qMap = sftkQueueOwnerMap([], fbIsQueue ? [{ QueueId: ownerFallback }] : []);
-            diagnostics.push(`${objType}: the queues could not be read (${(e && e.message) || e}) — queue-owned records go to the fallback${fbIsQueue ? `, and the fallback queue is used without a check that it takes ${objType} records (the target refuses a record if it does not)` : ''}.`);
+            diagnostics.push(`${objType}: the queues could not be read (${(e && e.message) || e}) — queue-owned records go to the fallback${fbIsQueue ? `, and the fallback queue is used without a check that it takes ${objType} records (the target refuses a record if it does not)` : ''}. Run again; if it stays, check that this user may read queues (Group and QueueSobject) in both orgs.`);
           }
         }
       }
@@ -2833,7 +2833,7 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
             }
           }
           if (bridgeErr) {
-            diagnostics.push(`${objType}.${fieldName}: could not read ${res.matchObject}.${mLabel} ${bridgeErr} — those lookups are left empty${res.defaulted ? '' : '. Pick another match field in Lookup Resolution'}.`);
+            diagnostics.push(`${objType}.${fieldName}: could not read ${res.matchObject}.${mLabel} ${bridgeErr} — those lookups are left empty${res.defaulted ? '. Run again; if it stays, choose a match field for it in Lookup Resolution' : '. Pick another match field in Lookup Resolution'}.`);
             if (res.defaulted) delete effLkp[fieldName];
             continue;
           }
@@ -2847,7 +2847,7 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
             mFields.some(f => k.toLowerCase() === (res.matchObject + '.' + f).toLowerCase()));
           let anchorMap = srcAnchorMap;
           if (anchorKey && mFields.length > 1) {
-            diagnostics.push(`${objType}.${fieldName}: lookup matching anchors on ${res.matchObject} by ${mLabel}, and the PII policy covers ${anchorKey.slice(anchorKey.indexOf('.') + 1)} — a key of several fields cannot be compared disguised; the bridge was skipped (those lookups stay null) instead of comparing raw values.`);
+            diagnostics.push(`${objType}.${fieldName}: lookup matching anchors on ${res.matchObject} by ${mLabel}, and the PII policy covers ${anchorKey.slice(anchorKey.indexOf('.') + 1)} — a key of several fields cannot be compared disguised; the bridge was skipped (those lookups stay null) instead of comparing raw values. In Lookup Resolution, match ${res.matchObject} by a field the PII policy leaves alone, then run again.`);
             continue;
           }
           if (anchorKey) {
@@ -2863,7 +2863,7 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
               ? await sftkPiiMaskAnchorMap(srcAnchorMap, piiPolicy[anchorKey], aFieldDesc, piiSalt)
               : { map: null, degraded: `the ${res.matchObject} describe could not be read` };
             if (!bridged.map) {
-              diagnostics.push(`${objType}.${fieldName}: lookup matching anchors on ${res.matchObject}.${mLabel}, which the PII policy covers — ${bridged.degraded}; the bridge was skipped (those lookups stay null) instead of comparing raw values.`);
+              diagnostics.push(`${objType}.${fieldName}: lookup matching anchors on ${res.matchObject}.${mLabel}, which the PII policy covers — ${bridged.degraded}; the bridge was skipped (those lookups stay null) instead of comparing raw values. In Lookup Resolution, match ${res.matchObject} by a field the PII policy leaves alone, then run again.`);
               continue;
             }
             anchorMap = bridged.map;
@@ -2906,7 +2906,7 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
           }
 
           if (bridgeErr) {
-            diagnostics.push(`${objType}.${fieldName}: could not read ${res.matchObject}.${mLabel} ${bridgeErr} — those lookups are left empty${res.defaulted ? '' : '. Pick another match field in Lookup Resolution'}.`);
+            diagnostics.push(`${objType}.${fieldName}: could not read ${res.matchObject}.${mLabel} ${bridgeErr} — those lookups are left empty${res.defaulted ? '. Run again; if it stays, choose a match field for it in Lookup Resolution' : '. Pick another match field in Lookup Resolution'}.`);
             if (res.defaulted) delete effLkp[fieldName];
             continue;
           }
@@ -3580,7 +3580,7 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
         diagnostics.push(`${objType}: ${lkpOverridesUsed} lookup value(s) set from per-record hand-picks (Transfer → lookup overrides).`);
       }
       if (valOverridesUsed) diagnostics.push(`${objType}: ✏ ${valOverridesUsed} value(s) typed on the Deploy page were written in place of the source's.`);
-      if (valOverridesMasked) diagnostics.push(`${objType}: ✏ ${valOverridesMasked} typed value(s) were NOT written — the PII policy covers those fields and wins.`);
+      if (valOverridesMasked) diagnostics.push(`${objType}: ✏ ${valOverridesMasked} typed value(s) were NOT written — the PII policy covers those fields and wins. To write a typed value there, take the field out of the PII policy first.`);
       if (personRows) {
         diagnostics.push(`${objType}: ${personRows} Person Account(s) — Name is derived from FirstName/LastName on those, so only the name parts were sent.`);
       for (const [fld, n] of vanillaDropped) diagnostics.push(`${objType}: ${fld} left out of ${n} record(s) — Salesforce takes UnitPrice or TotalPrice on a line item, never both; the target computes TotalPrice from UnitPrice × Quantity.`);
@@ -3615,12 +3615,12 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
             summary[objType] = summary[objType] || {};
             const line = o => Object.entries(o).map(([k, h]) => `${h.n} × ${k} in ${h.fields.join(', ')}`);
             const hitLines = line(audit.hits), expLines = line(audit.expected);
-            const expNote = expLines.length ? ` Fabricated by the policy, as expected: ${expLines.join('; ')}.` : '';
+            const expNote = expLines.length ? ` Blended by the policy, as expected: ${expLines.join('; ')}.` : '';
             if (hitLines.length) errors.push(`🔎 ${objType}: PII audit after the write — ${ids.length} record(s)${ofAll} read back, ${audit.sampled} value(s) in ${cols.length} field(s): ${hitLines.join('; ')} in field(s) the policy does not cover. Something readable landed — roll the run back from History and widen the policy.${expNote}`);
-            else diagnostics.push(`🔎 ${objType}: PII audit after the write — ${ids.length} record(s)${ofAll} read back, ${audit.sampled} value(s) in ${cols.length} text field(s): nothing that looks like an e-mail, a phone, a card, an IBAN, an SSN or an Israeli ID outside the fields the policy fabricates.${expNote}`);
+            else diagnostics.push(`🔎 ${objType}: PII audit after the write — ${ids.length} record(s)${ofAll} read back, ${audit.sampled} value(s) in ${cols.length} text field(s): nothing that looks like an e-mail, a phone, a card, an IBAN, an SSN or an Israeli ID outside the fields the policy blends.${expNote}`);
             summary[objType].piiAudit = { records: ids.length, sampled: audit.sampled, fields: cols.length, hits: audit.hits, expected: audit.expected };
           }
-        } catch (e) { diagnostics.push(`🔎 ${objType}: the PII audit could not read the written records back (${(e && e.message) || e}) — the masking counts above are the engine's own.`); }
+        } catch (e) { diagnostics.push(`🔎 ${objType}: the PII audit could not read the written records back (${(e && e.message) || e}) — the masking counts above are the engine's own. To check by eye, open a few of the written records in the target.`); }
       }
       summary[objType] = { ...(summary[objType] || {}), created: ok, failed: fail,
         ...(personContactsSkipped ? { personContactsSkipped } : {}),
@@ -3706,13 +3706,13 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
           // is NOT "already in the target" (release QA 2026-11-14).
           const leftover = recs.filter(r => r?.Id && !nodeIdMap[r.Id]).filter(r => !notInSync.has(r.Id));
           const notPaired = recs.filter(r => r?.Id && !nodeIdMap[r.Id] && notInSync.has(r.Id)).length;
-          if (notPaired) diagnostics.push(`ℹ ${objType}: 📎 ${notPaired} record(s) not written by this run were left out of the files pass — their write was refused for a reason other than a duplicate, was not confirmed, or was never sent, so nothing proves they are already in the target.`);
+          if (notPaired) diagnostics.push(`ℹ ${objType}: 📎 ${notPaired} record(s) not written by this run were left out of the files pass — their write was refused for a reason other than a duplicate, was not confirmed, or was never sent, so nothing proves they are already in the target. Press 🔄 Rescan to see which of them the target holds now, fix what refused the rest (the errors of this run), and run again to bring their files.`);
           if (leftover.length) {
             const strat = node.matching && node.matching.strategy;
             if ((piiPolicyKeys || []).length > 0) {
-              diagnostics.push(`ℹ ${objType}: 📎 ${leftover.length} already-in-target record(s) skipped for files — PII masking is active, so matching them by raw key values is unsafe.`);
+              diagnostics.push(`ℹ ${objType}: 📎 ${leftover.length} already-in-target record(s) skipped for files — PII masking is active, so matching them by raw key values is unsafe. Upload their files in the target by hand if they are needed there.`);
             } else if (strat === 'composite') {
-              diagnostics.push(`ℹ ${objType}: 📎 ${leftover.length} already-in-target record(s) skipped for files — composite match keys aren't supported for the files pass yet (single-field keys only).`);
+              diagnostics.push(`ℹ ${objType}: 📎 ${leftover.length} already-in-target record(s) skipped for files — composite match keys aren't supported for the files pass yet (single-field keys only). To bring their files, match this object by one field (✏ Edit → Records → Matching) and run again.`);
             } else {
               const keyField = (node.matching && Array.isArray(node.matching.fields) && node.matching.fields[0])
                 || node.matchField || 'Name';
@@ -3759,7 +3759,7 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
       // field that resolves — exact field parity with default parent-first.
       if (PROBE) {
         const cfKidsP = (node.children || []).filter(c => c.insertOrder === 'childFirst' && (nodeRecs.get(c) || []).length).map(c => c.objectType || c.childSObject);
-        if (cfKidsP.length) diagnostics.push(`🧪 ${cfKidsP.join(', ')}: child-first records are linked to ${objType} after insert — the dry run checked them without that link.`);
+        if (cfKidsP.length) diagnostics.push(`🧪 ${cfKidsP.join(', ')}: child-first records are linked to ${objType} after insert — the dry run checked them without that link. The real run makes the link; check those records in the target after it.`);
       }
       for (const child of (node.children || []).filter(c => !PROBE && c.insertOrder === 'childFirst')) {
         const childObj  = child.objectType || child.childSObject;
@@ -3874,7 +3874,7 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
     for (const d of refs) if (!d.done && !d.isParentLink && d.inTree) lateItems.push({ objType: o, srcId: d.srcId, tgtField: d.tgtField, srcVal: d.srcVal, refObj: d.refObj });
   }
   if (!PROBE && ledger && Array.isArray(ledger.lateRefs)) { lateItems.push(...ledger.lateRefs); ledger.lateRefs = []; }
-  if (PROBE && lateItems.length) diagnostics.push(`🧪 ${lateItems.length} lookup(s) are connected after insert in a real run (🔗 late links) — not checked by the dry run.`);
+  if (PROBE && lateItems.length) diagnostics.push(`🧪 ${lateItems.length} lookup(s) are connected after insert in a real run (🔗 late links) — not checked by the dry run. The real run's log says how many were connected and how many could not be.`);
   if (lateItems.length && !_runCancelled && !PROBE) {
     const LATE_BATCH = 200;
     const byObj = new Map();
@@ -4005,7 +4005,7 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
           try {
             const dq = await sfQueryAll(tgtOrgUrl, tgtSid, 'SELECT SobjectType FROM DuplicateRule WHERE IsActive = true', false);
             dupeObjs = new Set(((dq && dq.records) || []).map(r => r.SobjectType));
-          } catch (_) { diagnostics.push('🧪 The duplicate rules of the target could not be listed, so records that duplicate each other inside this run were not looked for.'); }
+          } catch (_) { diagnostics.push('🧪 The duplicate rules of the target could not be listed, so records that duplicate each other inside this run were not looked for. Press 🧪 Dry run again; if it stays, check that this user may read the duplicate rules of the target.'); }
           const rowOf = new Map(probeSubs.map(x => [x.ref, new Map(x.rows.map(r => [r.srcId, r]))]));
           const inRun = probeResult.inRun = { checked: 0, refused: 0, unchecked: 0, objects: [] };
           for (const s of (dupeObjs ? probeSubs : [])) {
@@ -4031,7 +4031,7 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
               : sftkProbeDupeParts(cands.map(c => c.idx), realBatch, PL.maxSubs - anc.size, PL.sample);
             const left = cands.length - plan.take;
             if (!plan.parts.length) {
-              if (plan.take === 0 && cands.length >= 2 && (selfRef || PL.maxSubs - anc.size < 2 || ancSubs().some(x => x.rows.length > PL.sample))) { inRun.unchecked += cands.length; diagnostics.push(`🧪 ${s.objType}: records that duplicate each other inside this run were not looked for — this level sits too deep in the tree for one rolled-back transaction.`); }
+              if (plan.take === 0 && cands.length >= 2 && (selfRef || PL.maxSubs - anc.size < 2 || ancSubs().some(x => x.rows.length > PL.sample))) { inRun.unchecked += cands.length; diagnostics.push(`🧪 ${s.objType}: records that duplicate each other inside this run were not looked for — this level sits too deep in the tree for one rolled-back transaction. The real run reports each record Salesforce refuses as a duplicate.`); }
               continue;
             }
             const used = cands.slice(0, plan.take);
@@ -4061,7 +4061,7 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
                 const failIdx = parsed.subs.findIndex(x => x.state === 'failing' || x.state === 'error');
                 if (failIdx === -1) break;
                 const fsub = sending[failIdx], fr = parsed.subs[failIdx];
-                if (!groups.includes(fsub) || fr.state === 'error') { diagnostics.push(`🧪 ${s.objType}: the look for duplicates inside this run stopped early (${fr.error || 'a parent level was refused in this pass'}) — what it found until then stands.`); p = plan.parts.length; break; }
+                if (!groups.includes(fsub) || fr.state === 'error') { diagnostics.push(`🧪 ${s.objType}: the look for duplicates inside this run stopped early (${fr.error || 'a parent level was refused in this pass'}) — what it found until then stands. Fix that refusal and press 🧪 Dry run again to finish the look.`); p = plan.parts.length; break; }
                 const bad = fr.rows.filter(x => x.state === 'refused');
                 if (!bad.length) break;
                 for (const x of bad) {
@@ -4154,10 +4154,10 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
         postRunProgress({ phase: 'probeDone', obj: o, ...agg });
         diagnostics.push(`🧪 ${o}: ${agg.probed} record(s) in a transaction Salesforce rolled back — ${agg.wouldWrite} would be written, ${agg.refused} refused${agg.cascade ? `, ${agg.cascade} not checked (their parent would be refused)` : ''}${agg.earlier ? `, ${agg.earlier} not checked (they point at a record an earlier step of this run creates)` : ''}${agg.unreached ? `, ${agg.unreached} not reached` : ''}${agg.sampledOf ? ` · a sample: the first ${agg.probed} of ${agg.sampledOf}` : ''}.`);
       }
-      if (probeResult.left) diagnostics.push(`🧪 ${probeResult.left} record(s) were not checked: they did not fit the ${PL.maxWindows} rolled-back transactions a dry run sends.`);
+      if (probeResult.left) diagnostics.push(`🧪 ${probeResult.left} record(s) were not checked: they did not fit the ${PL.maxWindows} rolled-back transactions a dry run sends. Tick fewer records and press 🧪 Dry run again to check them.`);
       diagnostics.push(`🧪 Dry run limits: every selected record up to ${PL.sample * PL.maxWindows} per object, ${PL.sample} per object in each rolled-back transaction (${probeResult.windows} here); a record of one transaction is not seen by the rules of another; triggers and flows really ran and were rolled back with the transaction (their e-mails and queued jobs were cancelled too; the one exception is a platform event set to “Publish Immediately”, which was sent for real); 🔗 lookups connected after insert and 📎 files were not checked; row locks and limits at full volume can still differ; records that duplicate ANOTHER RECORD OF THIS RUN are looked for by sending the records that passed again in calls that stand for the real run’s batches — a different batch size in the real run can change which of them are refused.`);
     } else {
-      diagnostics.push('🧪 dry run: nothing to send — no record reached a write.');
+      diagnostics.push('🧪 dry run: nothing to send — no record reached a write. Tick records under Insert or Changed, then press 🧪 Dry run again.');
     }
   }
 
@@ -4203,11 +4203,11 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
       }
       s.verified = { checked: check.length, found, sampled: tgtIds.length > CAP };
       if (found < check.length) {
-        diagnostics.push(`${obj}: re-read after the run found ${found} of ${check.length} written record(s) in the target — ${check.length - found} not there now (deleted by automation, or the write did not persist)`);
+        diagnostics.push(`${obj}: re-read after the run found ${found} of ${check.length} written record(s) in the target — ${check.length - found} not there now (deleted by automation, or the write did not persist). Press 🔄 Rescan: a record that is gone is listed under Insert again — check the target's flows and triggers on ${obj} before deploying it again`);
       }
     }
   } catch (e) {
-    diagnostics.push(`post-run re-read could not finish (${(e && e.message) || e}) — the counts above are Salesforce's answers to the writes, not a re-read`);
+    diagnostics.push(`post-run re-read could not finish (${(e && e.message) || e}) — the counts above are Salesforce's answers to the writes, not a re-read. Press 🔄 Rescan to see what the target holds now`);
   }
 
   // the name table: what this run added is kept for the next one (never by a dry run)
@@ -4487,7 +4487,7 @@ async function sftkWipeObject(orgUrl, sid, objType, mode) {
 async function sftkTransferFilesForNode(objType, srcOrgUrl, srcSid, tgtOrgUrl, tgtSid, idMap, piiActive, errors, diagnostics, only) {
   const stats = { copied: 0, linksCreated: 0, skippedExisting: 0, skippedSize: 0, failed: 0 };
   if (piiActive) {
-    diagnostics.push(`${objType}: 📎 files NOT transferred — a PII policy is active and file bodies cannot be masked (fail-closed).`);
+    diagnostics.push(`${objType}: 📎 files NOT transferred — a PII policy is active and file bodies cannot be masked (fail-closed). Upload them in the target by hand if they are needed there.`);
     return stats;
   }
   const srcIds = Object.keys(idMap || {});
@@ -4595,7 +4595,7 @@ async function sftkTransferFilesForNode(objType, srcOrgUrl, srcSid, tgtOrgUrl, t
     diagnostics.push(`${objType}: 📎 ${plan.unmappedLinks} file link(s) point at records outside this run — those links were not carried (deploy those records to bring their files).`);
   }
   if (plan.skippedSize.length) {
-    diagnostics.push(`${objType}: 📎 ${plan.skippedSize.length} file(s) skipped — larger than the ~35MB REST ceiling: ${plan.skippedSize.slice(0, 5).map(s => s.title).join(', ')}${plan.skippedSize.length > 5 ? '…' : ''}`);
+    diagnostics.push(`${objType}: 📎 ${plan.skippedSize.length} file(s) skipped — larger than the ~35MB REST ceiling: ${plan.skippedSize.slice(0, 5).map(s => s.title).join(', ')}${plan.skippedSize.length > 5 ? '…' : ''}. Upload those in the target by hand.`);
   }
   for (const c of plan.creates) {
     try {

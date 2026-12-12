@@ -88,7 +88,7 @@ describe('the card', () => {
     const fn = tree.slice(i, tree.indexOf("eid('dsDepIdBtn')", i));
     expect(fn).toContain('e.stopPropagation();');
     expect(fn).toContain('res = await scanReconcileChild(p, b.dataset.treeScan);');
-    expect(fn).toContain('showToast(`Could not count it: ${res.error}`');
+    expect(fn).toContain('showToast(`Could not count it: ${res.error}. Count it again; if it stays, reload the tabs of both orgs.`');
     expect(tree).toContain("if (e.target.closest?.('[data-tree-scan]')) return;");
   });
   it('the identity field is mentioned only where an org has it', () => {

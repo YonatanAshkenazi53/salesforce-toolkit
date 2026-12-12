@@ -72,7 +72,7 @@ describe('post-run verification', () => {
     const r = await eng.executeProfileTransfer(profile, SRC, 'SID_S', TGT, 'SID_T');
     expect(r.summary.Account.created).toBe(3);
     expect(r.summary.Account.verified).toEqual({ checked: 3, found: 0, sampled: false });
-    expect(r.errors).toContain('ℹ Account: re-read after the run found 0 of 3 written record(s) in the target — 3 not there now (deleted by automation, or the write did not persist)');
+    expect(r.errors).toContain('ℹ Account: re-read after the run found 0 of 3 written record(s) in the target — 3 not there now (deleted by automation, or the write did not persist). Press 🔄 Rescan: a record that is gone is listed under Insert again — check the target\'s flows and triggers on Account before deploying it again');
   });
   it('a failing re-read is a note, never a lost run', async () => {
     installWorld({ serveCreated: true });
