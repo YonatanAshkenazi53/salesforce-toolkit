@@ -1608,6 +1608,38 @@ function sftkDeploySetParentMatchField(tree, step, field) {
 // PURE. Composite cannot be offered when the parent has fewer than two fields a key can be built of — unless the key
 // in use is already composite, which must stay editable.
 function sftkParentNoSecondField(candCount, strategy) { return candCount < 2 && strategy !== 'composite'; }
+// The fields of a parent outside the deployment a key can be made of, from its describe (2026-12-11: a date or a
+// number may be part of the key). How the engine reads a parent's key decides what is allowed: the run's lookup
+// bridge, the parents brought along, the update path and the dry run all ask the target with
+// WHERE <first field> IN ('value', ...) - the values quoted as text - then read the other fields of the rows that come
+// back and compare them as text; the scan compares the same text. So:
+//   text (string, e-mail, phone, URL; an external ID, a unique field or the name of those types) - anywhere in the key;
+//   a date, a date/time or a number (int, double, currency, percent) - the second or third field only (later: its
+//     value is equal text in both orgs, but SOQL refuses a quoted date or number, so it cannot be the field asked by);
+//   the name of the parent's own parent (Account.Name on a Contact) - not offered: the engine reads a key field as a
+//     column of the parent record, and a relationship path comes back nested;
+//   a formula, a long text area, a checkbox, a picklist and the fields Salesforce fills itself - not offered, as before.
+// tgtNames: the Set of the parent's field names in the target, or null when the target was not described.
+// PURE. Returns [{ name, label, ext, why, inTgt, later }] - later is '' | 'date' | 'number'.
+function sftkParentKeyCandidates(fields, tgtNames) {
+  const SYS = new Set(['Id', 'OwnerId', 'CreatedById', 'LastModifiedById', 'RecordTypeId', 'MasterRecordId']);
+  const TEXT = ['string', 'email', 'phone', 'url'];
+  const LATER = { date: 'date', datetime: 'date', int: 'number', double: 'number', currency: 'number', percent: 'number' };
+  const rank = c => c.why === 'external ID' ? 0 : c.why === 'unique' ? 1 : c.why === 'name' ? 2 : 3;
+  return (Array.isArray(fields) ? fields : [])
+    .filter(f => f && f.name && !SYS.has(f.name) && !f.calculated && f.type !== 'textarea'
+      && (LATER[f.type] ? (f.externalId || f.unique || f.createable !== false) : (f.externalId || f.unique || f.nameField || TEXT.includes(f.type))))
+    .map(f => ({ name: f.name, label: f.label || f.name, ext: !!f.externalId, why: f.externalId ? 'external ID' : f.unique ? 'unique' : f.nameField ? 'name' : '', inTgt: !tgtNames || tgtNames.has(f.name), later: LATER[f.type] || '' }))
+    .sort((a, b) => rank(a) - rank(b) || (a.later ? 1 : 0) - (b.later ? 1 : 0) || a.label.localeCompare(b.label));
+}
+// A parent's key with a field the target can be asked by in front (see sftkParentKeyCandidates); null when every
+// field of it is a date or a number. PURE.
+function sftkParentKeyOrder(fields, cands) {
+  const later = n => { const c = (Array.isArray(cands) ? cands : []).find(x => x && x.name === n); return !!(c && c.later); };
+  const f = (Array.isArray(fields) ? fields : []).filter(Boolean);
+  const i = f.findIndex(n => !later(n));
+  return i < 0 ? null : [f[i], ...f.filter((_, j) => j !== i)];
+}
 // ✏ on a parent row (user 2026-11-07: "matching of parents selection should have all of the features from
 // the pic above" / "כולל ההמלצות"): the deployment's Matching kit for a parent outside it — Single field or
 // External ID, 💡 Suggestions graded live against both orgs, 🧪 Test this key, Match on source ↔ target. The
@@ -1623,27 +1655,28 @@ async function _depParentMatchEdit(p, scan, step) {
   const tSess = p.targetOrg ? await getOrgSession(p.targetOrg) : null;
   const tDesc = tSess ? await describe(step.refObj, tSess.orgUrl, tSess.sid).catch(() => null) : null;
   const tgtNames = new Set(((tDesc && tDesc.fields) || []).map(f => f.name));
-  const SYS = new Set(['Id', 'OwnerId', 'CreatedById', 'LastModifiedById', 'RecordTypeId', 'MasterRecordId']);
-  const cands = desc.fields.filter(f => !SYS.has(f.name) && (f.externalId || f.unique || f.nameField || ['string', 'email', 'phone', 'url'].includes(f.type)) && !f.calculated && f.type !== 'textarea')
-    .map(f => ({ name: f.name, label: f.label || f.name, ext: !!f.externalId, why: f.externalId ? 'external ID' : f.unique ? 'unique' : f.nameField ? 'name' : '', inTgt: !tDesc || tgtNames.has(f.name) }))
-    .sort((a, b) => (b.why === 'external ID') - (a.why === 'external ID') || (b.why === 'unique') - (a.why === 'unique') || (b.why === 'name') - (a.why === 'name') || a.label.localeCompare(b.label));
+  // text anywhere in the key; a date or a number as its second or third field (2026-12-11, sftkParentKeyCandidates)
+  const cands = sftkParentKeyCandidates(desc.fields, tDesc ? tgtNames : null);
+  const hasLater = cands.some(c => c.later);
   const cur = sftkDeployParentMatchFields(p.tree, step);
   const curKey = cur.length === 1 ? cur[0].split(' + ') : [];
-  let strategy = curKey.length > 1 ? 'composite' : cands.some(f => f.ext && f.name === cur[0]) ? 'externalId' : 'field';
-  let chosen = curKey.length ? curKey[0] : (cands[0] && cands[0].name) || 'Name';
+  let strategy = curKey.length > 1 ? 'composite' : cands.some(f => f.ext && !f.later && f.name === cur[0]) ? 'externalId' : 'field';
+  let chosen = curKey.length ? curKey[0] : (cands.find(c => !c.later) || {}).name || 'Name';
   let more = curKey.slice(1, 3);   // the second and third field of a composite key
   const keyNow = () => strategy === 'composite' ? [...new Set([chosen, ...more].filter(Boolean))] : [chosen];
   const sugs = (typeof sftkMatchSuggestionsOfDepth === 'function' ? sftkMatchSuggestionsOfDepth(desc.fields, 1, {}) : [])
-    .filter(s => s && Array.isArray(s.fields) && s.fields.length === 1 && cands.some(c => c.name === s.fields[0])).slice(0, 4);
+    .filter(s => s && Array.isArray(s.fields) && s.fields.length === 1 && cands.some(c => c.name === s.fields[0] && !c.later)).slice(0, 4);
   const clone = { ...p, ephemeral: true };
   const grade = async (field, mini) => {
     const fields = Array.isArray(field) ? field : [field];
     const res = await sftkAnalyzeMatchKey(step.refObj, clone, fields, fields, {}, fields.length > 1 ? 'composite' : 'field', false);
     return _matchAnalysisHtml(res, clone, mini);
   };
-  const optsHtml = () => cands.filter(f => strategy !== 'externalId' || f.ext)
-    .map(f => `<option value="${esc(f.name)}" ${f.name === chosen ? 'selected' : ''}>${esc(f.label)} (${esc(f.name)})${f.why ? ` — ${f.why}` : ''}${f.inTgt ? '' : ` — not in ${esc(orgLabel(p.targetOrg))}`}</option>`).join('');
-  const hasExt = cands.some(f => f.ext);
+  // the first field is the one the target is asked by: text only (a key saved with a date or a number in front stays
+  // listed, so it can be seen and changed)
+  const optsHtml = () => cands.filter(f => (strategy !== 'externalId' || f.ext) && (!f.later || f.name === chosen))
+    .map(f => `<option value="${esc(f.name)}" ${f.name === chosen ? 'selected' : ''}>${esc(f.label)} (${esc(f.name)})${f.why ? ` — ${f.why}` : ''}${f.later ? ` — a ${f.later}` : ''}${f.inTgt ? '' : ` — not in ${esc(orgLabel(p.targetOrg))}`}</option>`).join('');
+  const hasExt = cands.some(f => f.ext && !f.later);
   // a composite key needs a second field: with one candidate there is none to add, so Composite is greyed out and the
   // window says why (owner 2026-11-28, OperatingHours with Name alone: "we should say it to the user and make the
   // feature greyed out"). A key that is already composite stays editable.
@@ -1674,20 +1707,23 @@ async function _depParentMatchEdit(p, scan, step) {
         <div id="dsPmOut" style="margin-top:6px"></div>
       </div>
       <div class="ds-subtext" style="font-size:11.5px;margin-top:8px">An external ID or a unique field is exact; a name repeats. A value that matches more than one ${esc(step.refObj)} in ${esc(orgLabel(p.targetOrg))} is never guessed — that lookup is left empty and the run says so.</div>
+      ${hasLater ? `<div class="ds-subtext" id="dsPmLaterNote" style="font-size:11.5px;margin-top:4px">A date or a number can be the second or third field of a Composite key, not the first: ${esc(orgLabel(p.targetOrg))} is asked for the parent by the first field, as text. Example: Name first, then Birthdate.</div>` : ''}
     </div>
     <div class="ds-modal-footer"><button class="ds-btn" data-dsaction="closeModal">Cancel</button><button class="ds-btn ds-btn-primary" id="dsDepPmatchGo">Use this key and read both orgs again</button></div>`);
   const sel = eid('dsDepPmatchSel'), out = eid('dsPmOut');
   const tgtLine = () => {
     const t = eid('dsPmTgt'); if (!t) return;
     const key = keyNow(), missing = key.filter(k => { const c = cands.find(x => x.name === k); return c && !c.inTgt; });
-    t.textContent = missing.length ? `⚠ ${missing.join(', ')} ${missing.length === 1 ? 'is' : 'are'} not on ${step.refObj} in ${orgLabel(p.targetOrg)} — pick another`
+    const lead = cands.find(x => x.name === key[0] && x.later);
+    t.textContent = lead ? `⚠ ${lead.label} is a ${lead.later}: the parent cannot be asked for by it — pick a text field first${key.length > 1 ? ` and keep ${lead.label} as a later field` : ''}`
+      : missing.length ? `⚠ ${missing.join(', ')} ${missing.length === 1 ? 'is' : 'are'} not on ${step.refObj} in ${orgLabel(p.targetOrg)} — pick another`
       : key.length > 1 ? `${key.join(' + ')} — the same fields in ${orgLabel(p.targetOrg)}` : `${key[0]} — the same field in ${orgLabel(p.targetOrg)}`;
   };
   // Composite: up to two more fields, each "and <field>"; an empty pick is no field
   const moreHtml = () => strategy !== 'composite' ? '' : [0, 1].map(i => {
     if (i === 1 && !more[0]) return '';
     const taken = new Set([chosen, more[1 - i]].filter(Boolean));
-    return `<span class="ds-rec-display-lbl ds-pm-and">and</span><select class="ds-select ds-select-sm" data-pm-more="${i}" aria-label="Field ${i + 2} of the key"><option value="">${i === 0 ? '— pick a second field —' : '— no third field —'}</option>${cands.filter(f => !taken.has(f.name)).map(f => `<option value="${esc(f.name)}" ${f.name === more[i] ? 'selected' : ''}>${esc(f.label)} (${esc(f.name)})${f.inTgt ? '' : ` — not in ${esc(orgLabel(p.targetOrg))}`}</option>`).join('')}</select>`;
+    return `<span class="ds-rec-display-lbl ds-pm-and">and</span><select class="ds-select ds-select-sm" data-pm-more="${i}" aria-label="Field ${i + 2} of the key"><option value="">${i === 0 ? '— pick a second field —' : '— no third field —'}</option>${cands.filter(f => !taken.has(f.name)).map(f => `<option value="${esc(f.name)}" ${f.name === more[i] ? 'selected' : ''}>${esc(f.label)} (${esc(f.name)})${f.later ? ` — a ${f.later}` : ''}${f.inTgt ? '' : ` — not in ${esc(orgLabel(p.targetOrg))}`}</option>`).join('')}</select>`;
   }).join('');
   const paintMore = () => {
     const host = eid('dsPmMore'); if (!host) return;
@@ -1706,7 +1742,7 @@ async function _depParentMatchEdit(p, scan, step) {
   document.querySelectorAll('input[name="dsPmStrat"]').forEach(r => r.addEventListener('change', () => {
     if (!r.checked) return;
     strategy = r.value;
-    if (strategy === 'externalId' && !cands.some(c => c.ext && c.name === chosen)) chosen = (cands.find(c => c.ext) || {}).name || chosen;
+    if (strategy === 'externalId' && !cands.some(c => c.ext && !c.later && c.name === chosen)) chosen = (cands.find(c => c.ext && !c.later) || {}).name || chosen;
     sel.innerHTML = optsHtml(); out.innerHTML = ''; paintMore(); tgtLine();
   }));
   eid('dsPmTest')?.addEventListener('click', async ev => {
@@ -1737,7 +1773,8 @@ async function _depParentMatchEdit(p, scan, step) {
   let _pmSample = null;
   const _pmRead = async () => {
     if (_pmSample) return _pmSample;
-    const flds = cands.filter(c => c.inTgt).slice(0, 30);
+    const inT = cands.filter(c => c.inTgt);
+    const flds = (typeof sftkCandidatesToMeasure === 'function') ? sftkCandidatesToMeasure(inT, 30, 8) : inT.slice(0, 30);   // room for a date or a number: they sort after every text field
     const read = s => sftkMatchSampleRead(step.refObj, s, flds.map(f => f.name));
     const src = await read(sess);
     let tgt = [], tgtErr = null;
@@ -1746,7 +1783,8 @@ async function _depParentMatchEdit(p, scan, step) {
     return (_pmSample = { flds, src, tgt, tgtErr });
   };
   const _pmLabel = n => { const c = cands.find(x => x.name === n); return c ? c.label : n; };
-  const _pmUse = fields => {
+  const _pmUse = picked => {
+    const fields = sftkParentKeyOrder(picked, cands) || picked;   // a text field in front: the one the target is asked by
     chosen = fields[0]; more = fields.slice(1, 3);
     const c = cands.find(x => x.name === chosen);
     strategy = fields.length > 1 ? 'composite' : (strategy === 'externalId' && c && c.ext) ? 'externalId' : 'field';
@@ -1761,7 +1799,7 @@ async function _depParentMatchEdit(p, scan, step) {
     if (kind === 'one' && strategy === 'composite') { strategy = 'field'; more = []; const r = document.querySelector('input[name="dsPmStrat"][value="field"]'); if (r) r.checked = true; sel.innerHTML = optsHtml(); paintMore(); tgtLine(); }
     out.innerHTML = `<div class="ds-subtext" style="font-size:11.5px">Reading ${esc(step.refObj)} in both orgs and measuring every key…</div>`;
     let ranked = null, sample = null;
-    try { sample = await _pmRead(); ranked = sftkRankMatchKeys(sample.src, sample.tgt, sample.flds.map(f => ({ name: f.name, kind: f.why })), { depth: kind === 'combo' ? 3 : 1 }); } catch (_) { ranked = null; }
+    try { sample = await _pmRead(); ranked = sftkRankMatchKeys(sample.src, sample.tgt, sample.flds.map(f => ({ name: f.name, kind: f.why, later: !!f.later })), { depth: kind === 'combo' ? 3 : 1 }); } catch (_) { ranked = null; }
     if (ranked && ranked.singles.length) {
       const capped = sample.src.length >= 2000 || sample.tgt.length >= 2000;
       const best = ranked.singles[0];
@@ -1809,6 +1847,8 @@ async function _depParentMatchEdit(p, scan, step) {
     const key = keyNow();
     if (!key[0]) return;
     if (strategy === 'composite' && key.length < 2) return showToast('A composite key needs a second field — pick one, or choose Single field.', 'error', 6000);
+    const lead = cands.find(x => x.name === key[0] && x.later);
+    if (lead) return showToast(`${lead.label} is a ${lead.later}: ${orgLabel(p.targetOrg)} cannot be asked for the parent by it. Pick a text field as the first field${key.length > 1 ? ` — ${lead.label} can stay as a later one` : ', or choose Composite and add it after a text field'}.`, 'error', 8000);
     const off = key.find(k => { const c = cands.find(x => x.name === k); return c && !c.inTgt; });
     if (off) return showToast(`${off} is not on ${step.refObj} in ${orgLabel(p.targetOrg)} — the parent could not be found by it there. Pick another field.`, 'error', 7000);
     const field = key.length > 1 ? key.join(' + ') : key[0];
