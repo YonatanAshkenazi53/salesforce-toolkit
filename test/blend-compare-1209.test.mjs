@@ -60,7 +60,7 @@ describe('the scan compares what the run would write', () => {
   });
   it('only matched rows are sent, and only when a compared field is blended', () => {
     expect(SCAN).toContain("const _piiCmp = _piiCov.length && profile?.piiSalt ? comparePlan.filter(cp => _piiCov.includes(String(cp.srcField).toLowerCase())).map(cp => cp.srcField) : [];");
-    expect(SCAN).toContain('for (const [k, sr] of srcByKey) if (tgtByKey.has(k)) matched.push(sr);');
+    expect(SCAN).toContain('for (const [k, sr] of srcByKey) if (tgtByKey.has(k) && !_plain.has(String(sr.Id))) matched.push(sr);');   // a record marked as not blended is compared as the source holds it (2026-12-11)
   });
   it('the source read carries the fields a blended name is made from', () => {
     expect(SCAN).toContain("...(side === 'src' && _piiCov.length ? ['FirstName', 'LastName', 'Name', 'AccountId', 'Company'].filter(f => srcTypes.has(f)) : [])");

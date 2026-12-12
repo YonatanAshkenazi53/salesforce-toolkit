@@ -157,7 +157,7 @@ describe('the wiring', () => {
     expect(REC).toContain('Respected by your choice in the ⏸ panel');
     expect(REC).toContain('${dupeBlock}');
     expect(REC).toContain('pushProfile.dupBypassObjects = _dp.objects');
-    expect(REC).toContain("|| _fp || _vp || _dp || bring.steps.length || bring.notes.length)");
+    expect(REC).toContain("|| _fp || _vp || _dp || bring.steps.length || bring.notes.length || plainRun.total)");   // + the records marked as not blended (2026-12-11)
   });
   it('the engine sends the duplicate-rule header only for the objects chosen', () => {
     expect(BG).toContain('__sftkRunDupBypassObjs');

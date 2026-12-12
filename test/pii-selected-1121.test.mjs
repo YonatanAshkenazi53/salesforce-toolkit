@@ -58,7 +58,7 @@ describe('a covered value never stays or travels as it is', () => {
     expect(emptyWrites(true, rules, 'Phone')).toBe(false);
     expect(emptyWrites(false, rules, 'Email')).toBe(false);
     expect(emptyWrites(true, { recordtypeid: {} }, 'RecordTypeId')).toBe(false);
-    expect(REC).toContain("if (!sftkRecPersonOnlyField(objType, sr, sf) && sftkRecPiiEmptyWrites(piiActive, piiRules, sf)) { piiTgtFields.add(tf); p[tf] = null;");
+    expect(REC).toContain("if (!plainRow && !sftkRecPersonOnlyField(objType, sr, sf) && sftkRecPiiEmptyWrites(piiActive, piiRules, sf)) { piiTgtFields.add(tf); p[tf] = null;");
   });
   it('the ← step leaves every covered field out and drops the policy from its copy', () => {
     const fm = { Email: 'Work_Email__c', Notes__c: null, Phone: '' };

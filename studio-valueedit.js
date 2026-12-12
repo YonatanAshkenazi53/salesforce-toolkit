@@ -372,12 +372,15 @@ async function sftkOpenValueEditor(p, obj, node, srcIds, tgtId, label, mode, onS
   // belongs to the saved deployment, so the suggestions get that one — never the view, which would be stored in its place
   eid('dsVePiiSug')?.addEventListener('click', () => { closeModal(); window._depPiiSuggest(sftkVeSavedProfile(p, typeof _profiles !== 'undefined' ? _profiles : null), { [obj]: [ids[0]] }, `this record — ${label || ids[0]}`); });
   if (!many && srcRec && p.piiPolicy && typeof bldPiiRuleFor === 'function' && typeof bldPiiPreviewPairs === 'function') {
+    // a record marked as not blended on its row is written with its real values: the row says so in place of a blended value
+    const plainRec = typeof sftkRecPiiPlain === 'function' && typeof _orgKey === 'function' && sftkRecPiiPlain(p.piiPlain, _orgKey(p.targetOrg || '')).has(String(ids[0]));
     (async () => {
       for (const f of fields) {
         const rule = bldPiiRuleFor(p.piiPolicy, obj, f.name);
         if (!rule) continue;
         const cell = host.querySelector(`tr[data-ve-row="${CSS.escape(f.name)}"] .ds-ve-cell`);
         if (!cell) continue;
+        if (plainRec) { cell.insertAdjacentHTML('beforeend', `<div class="ds-ve-pii" title="Data blending covers this field, but this record is marked as not blended: ${esc(tgtL)} receives the real value. To blend it, close this window and press 🎭 on the record's row.">🎭 not blended: written with the real value</div>`); continue; }
         const v = srcRec[f.name];
         let to = '∅ (empty)';
         if (v != null && v !== '') {

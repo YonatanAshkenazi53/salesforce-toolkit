@@ -75,7 +75,7 @@ describe('Quick nav offers History in both apps', () => {
 describe('a typed value never beats the PII mask', () => {
   it('the engine looks the rule up by the field name whatever its case', () => {
     const B = read('background.js');
-    expect(B).toContain("if (piiRules && (piiRules[sf] || Object.keys(piiRules).some(k => k.toLowerCase() === String(sf).toLowerCase()))) { valOverridesMasked++; continue; }");
+    expect(B).toContain("if (piiRules && !(piiPlain && piiPlain.has(String(r.Id))) && (piiRules[sf] || Object.keys(piiRules).some(k => k.toLowerCase() === String(sf).toLowerCase()))) { valOverridesMasked++; continue; }");   // + the records marked as not blended (2026-12-11)
     expect(B).not.toContain("if (piiRules && piiRules[String(sf).toLowerCase()]) { valOverridesMasked++; continue; }");
   });
 });

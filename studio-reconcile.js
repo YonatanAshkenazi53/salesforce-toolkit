@@ -2932,7 +2932,7 @@ async function runReconcile(profile, objType, buckets, opts) {
       try {
         const treeObjs = [];
         (function walk(n) { if (!n) return; const o = n.objectType || n.childSObject; if (o) treeObjs.push(o); (n.children || []).forEach(walk); })(profile.tree);
-        const r = await sendBg({ type: 'SF_OUTSIDE_PARENTS_PLAN', profile: { piiPolicy: profile.piiPolicy, piiSalt: profile.piiSalt }, legs, treeObjs,
+        const r = await sendBg({ type: 'SF_OUTSIDE_PARENTS_PLAN', profile: { piiPolicy: profile.piiPolicy, piiSalt: profile.piiSalt, piiPlain: profile.piiPlain }, legs, treeObjs,
           srcOrgUrl: bs.orgUrl, srcSid: bs.sid, tgtOrgUrl: bt.orgUrl, tgtSid: bt.sid });
         if (r && Array.isArray(r.steps)) bring = { steps: r.steps.filter(x => x && x.refObj && Array.isArray(x.ids) && x.ids.length), notes: Array.isArray(r.notes) ? [...r.notes] : [] };
         if (!r || r.error || !Array.isArray(r.steps)) bring.notes.push(`The parents outside this deployment could not be looked up (${(r && r.error) || 'no answer'}), so none is brought along: a record whose parent is not in ${orgLabel(profile.targetOrg)} is written with that lookup empty. Cancel and press the run again; if it stays, deploy the parents first from "Start with parents first".`);
@@ -3091,6 +3091,16 @@ async function runReconcile(profile, objType, buckets, opts) {
     pull: pullIds.length, updSrc: updSrcIds.length
   }, objType);
 
+  // 🎭 the records of THIS run that are marked as not blended: the confirmation says how many go out with real values
+  const _plainSet = typeof sftkRecPiiPlain === 'function' ? sftkRecPiiPlain(profile.piiPlain, _orgKey(profile.targetOrg || '')) : new Set();
+  const _piiCovers = o => !!profile.piiSalt && typeof sftkScanPiiCovered === 'function' && sftkScanPiiCovered(profile.piiPolicy, o).length > 0;
+  const plainRun = !_plainSet.size ? { total: 0, byObj: [] } : sftkRecPiiPlainCount(_plainSet, [
+    { obj: objType, covered: _piiCovers(objType), ids: [...onePass.ins[''], ...ovwIds] },
+    ...childActs.map(a => { const o = a.node.objectType || a.node.childSObject; return { obj: o, covered: _piiCovers(o), ids: [...a.groupA, ...a.groupB, ...a.groupC, ...a.ovwIds] }; }),
+    ...bring.steps.map(x => ({ obj: x.refObj, covered: _piiCovers(x.refObj), ids: x.ids }))]);   // a parent brought along that carries a mark
+  const plainLine = plainRun.total ? sftkRecPiiPlainLine(plainRun, orgLabel(profile.targetOrg), PROBE) : '';
+  const plainBlock = plainLine ? `<div class="ds-rec-plan"><div class="ds-rec-plan-hdr">🎭 Not blended in this run</div><div class="ds-rec-plan-line">${esc(plainLine)}</div></div>` : '';
+
   // L6 — a plain "Insert only" run used to write with NO confirmation at all.
   // That is still true when the scan was complete; when it wasn't, the guard
   // above has something to say, so the dialog opens to say it.
@@ -3131,6 +3141,7 @@ async function runReconcile(profile, objType, buckets, opts) {
         <div class="ds-dryrun-lead">The real records, against every validation rule, trigger, flow and duplicate rule of <strong>${esc(orgLabel(profile.targetOrg))}</strong>${probePauseN ? ', except the ones you ticked in the Automation panel (listed below)' : ''}.</div>
         ${(insLines.length || updLines.length) ? insLines.map(l => `<div class="ds-rec-plan-line">Insert ${esc(l)}</div>`).join('') + updLines.map(l => `<div class="ds-rec-plan-line">Update ${esc(l)}</div>`).join('') : '<div class="ds-rec-plan-line">nothing — no insert or update is selected</div>'}
       </div>
+      ${plainBlock}
       ${bring.notes.length ? sftkBringBlockHtml({ steps: [], notes: bring.notes }, orgLabel(profile.targetOrg), esc) : ''}
       ${sftkProbeScopeHtml(Math.max(onePass.ins[''].size, ovwIds.length, ...bring.steps.map(x => x.ids.length), ...childActs.map(a => Math.max(a.groupA.length + a.groupB.length + a.groupC.length, a.ovwIds.length))))}
       ${probeSkipped.length ? `<div class="ds-rec-plan"><div class="ds-rec-plan-hdr">Not part of a dry run — they stay selected for the real run:</div>${probeSkipped.map(l => `<div class="ds-rec-plan-line">${esc(l)}</div>`).join('')}</div>` : ''}
@@ -3149,7 +3160,7 @@ async function runReconcile(profile, objType, buckets, opts) {
       production: tgtGate ? { label: tgtGate.label || orgLabel(profile.targetOrg) } : null,
     });
     if (!ok) return;
-  } else if (delIds.length || pullIds.length || updSrcIds.length || anyChildAct || capWarnLines.length || _fp || _vp || _dp || bring.steps.length || bring.notes.length) {
+  } else if (delIds.length || pullIds.length || updSrcIds.length || anyChildAct || capWarnLines.length || _fp || _vp || _dp || bring.steps.length || bring.notes.length || plainRun.total) {
     const delBlock = delIds.length ? (isHard
       ? `<div style="margin-top:10px;padding:10px 12px;background:#fef2f2;border-left:3px solid #dc2626;border-radius:4px;font-size:12px;color:#991b1b">
            🔥 <strong>Hard-delete ${delIds.length} ${esc(objType)} record(s)</strong> from
@@ -3187,7 +3198,9 @@ async function runReconcile(profile, objType, buckets, opts) {
         ? '⚖ Confirm the execution plan'
         : (!pullIds.length && !updSrcIds.length && capWarnLines.length)
           ? '⚠ Confirm — this run is based on a truncated scan'
-          : '← Confirm writes into source';
+          : (pullIds.length || updSrcIds.length) ? '← Confirm writes into source'
+          : plainRun.total ? '🎭 Confirm the run — some records are not blended'
+          : '⚖ Confirm the run';
     const planBlock = planLines.length
       ? `<div class="ds-rec-plan">
            <div class="ds-rec-plan-hdr">Execution plan — steps run in this exact order:</div>
@@ -3232,6 +3245,7 @@ async function runReconcile(profile, objType, buckets, opts) {
       ${capWarnBlock}
       ${bringBlock}
       ${planBlock}
+      ${plainBlock}
       ${pullBlock}
       ${updSrcBlock}
       ${childDelBlock}
@@ -4969,6 +4983,46 @@ function sftkRecPersonOnlyField(objType, row, field) {
   const f = String(field || '');
   return /^Person/i.test(f) || /__pc$/i.test(f) || ['firstname', 'lastname', 'salutation', 'middlename', 'suffix'].includes(f.toLowerCase());
 }
+// ── DATA BLENDING FOR THE MARKED RECORDS ONLY (owner 2026-12-01, on the Insert and Changed lists: an option to blend
+// only marked records, along with blending all). A rule covers a field for every record of its object; the mark is
+// the per-record switch. profile.piiPlain = { [org key of the target]: [source record ids] } holds the records
+// marked as NOT blended: the run, the dry run, an update and the scan's compare all read this one list, so such a
+// record is written with its real values and reads Synced afterwards. Nothing in the list = every record is blended.
+// PURE. → the Set of source ids marked as not blended for this target (empty when there is none).
+function sftkRecPiiPlain(piiPlain, orgKey) {
+  const list = (piiPlain && typeof piiPlain === 'object' && orgKey) ? piiPlain[orgKey] : null;
+  return new Set(Array.isArray(list) ? list.filter(Boolean).map(String) : []);
+}
+// PURE. The mark changed for some records. list: the ids marked as not blended; blend=true takes the ids out of it
+// (they are blended again), blend=false puts them in. → the new list (a new array, no id twice).
+function sftkRecPiiPlainMark(list, ids, blend) {
+  const set = new Set(Array.isArray(list) ? list.filter(Boolean).map(String) : []);
+  for (const id of (ids || [])) { if (!id) continue; if (blend) set.delete(String(id)); else set.add(String(id)); }
+  return [...set];
+}
+// PURE. How many records of a run go out with their real values. legs: [{ obj, covered, ids }] - one per object
+// and kind of write (insert, update); covered = data blending has a rule on that object (without one the mark
+// changes nothing and the record is not counted). → { total, byObj: [{ obj, n }] }
+function sftkRecPiiPlainCount(plain, legs) {
+  const by = {}, seen = new Set();
+  let total = 0;
+  if (plain && plain.size) for (const l of (legs || [])) {
+    if (!l || !l.covered) continue;
+    for (const id of (l.ids || [])) {
+      const k = String(l.obj) + '|' + String(id);
+      if (!plain.has(String(id)) || seen.has(k)) continue;
+      seen.add(k); by[l.obj] = (by[l.obj] || 0) + 1; total++;
+    }
+  }
+  return { total, byObj: Object.keys(by).sort().map(o => ({ obj: o, n: by[o] })) };
+}
+// PURE. The sentence of the confirmation: how many records go out with their real values, and how to change that.
+function sftkRecPiiPlainLine(count, tgtLabel, probe) {
+  if (!count || !count.total) return '';
+  const n = x => Number(x).toLocaleString('en-US'), one = count.total === 1;
+  return `${n(count.total)} record${one ? ' is' : 's are'} ${probe ? 'checked' : `written to ${tgtLabel}`} with ${one ? 'its' : 'their'} real values, not blended (${count.byObj.map(x => `${n(x.n)} ${x.obj}`).join(', ')}): ${one ? 'it is' : 'they are'} marked as not blended. Every other record of this run gets the blended values. `
+    + `To blend ${one ? 'it' : 'them'} too, cancel, press 🎭 on ${one ? 'its row' : 'their rows'} (or 🎭 Blend all) in the lists of the Deploy page, and start again.`;
+}
 // PURE. An update writes an explicit empty for a field under the PII policy that the source holds empty.
 function sftkRecPiiEmptyWrites(piiActive, piiRules, srcField) {
   return !!(piiActive && srcField !== 'RecordTypeId' && piiRules && piiRules[String(srcField).toLowerCase()]);
@@ -5415,9 +5469,12 @@ async function reconcileOverwrite(profile, objType, sourceIds, driftBucket, srcS
   // blended each value on its own, with no persona and no table of names, so a blended name or e-mail could differ
   // from the one the run gave the record. The background now blends the rows with the run's own engine.
   let piiBlend = null;
+  // 🎭 a record marked as not blended (sftkRecPiiPlain) is updated with the source's real values, as its insert wrote them
+  const piiPlain = (piiActive && profile.piiPlain && typeof sftkRecPiiPlain === 'function') ? sftkRecPiiPlain(profile.piiPlain, _orgKey(profile.targetOrg || '')) : new Set();
+  let piiPlainN = 0;
   if (piiActive) {
     const covF = srcFields.filter(sf => sf !== 'RecordTypeId' && piiRules[sf.toLowerCase()]);
-    const rowsToSend = srcRecs.filter(sr => srcToTgt.get(sr.Id));
+    const rowsToSend = srcRecs.filter(sr => srcToTgt.get(sr.Id) && !piiPlain.has(String(sr.Id)));
     if (covF.length && rowsToSend.length) {
       piiBlend = new Map();
       for (let i = 0; i < rowsToSend.length; i += 2000) {
@@ -5436,6 +5493,8 @@ async function reconcileOverwrite(profile, objType, sourceIds, driftBucket, srcS
     const tgtId = srcToTgt.get(sr.Id);
     if (!tgtId) continue;
     const p = { attributes: { type: objType }, Id: tgtId };
+    const plainRow = piiPlain.has(String(sr.Id));
+    if (plainRow) piiPlainN++;
     for (const sf of srcFields) {
       // Person Account: Salesforce refuses the whole Name ("Unable to
       // create/update fields: Name") — FirstName/LastName carry the change.
@@ -5449,7 +5508,7 @@ async function reconcileOverwrite(profile, objType, sourceIds, driftBucket, srcS
         // the target has — possibly a real value an earlier, unmasked run planted (review 2026-11-13).
         // …but never a person field of a BUSINESS account: it cannot hold one, and Salesforce may refuse the row for
         // naming it (QA 2026-11-21; not seen against an org — left out is safe either way).
-        if (!sftkRecPersonOnlyField(objType, sr, sf) && sftkRecPiiEmptyWrites(piiActive, piiRules, sf)) { piiTgtFields.add(tf); p[tf] = null; piiCounts.emptied = (piiCounts.emptied || 0) + 1; }
+        if (!plainRow && !sftkRecPersonOnlyField(objType, sr, sf) && sftkRecPiiEmptyWrites(piiActive, piiRules, sf)) { piiTgtFields.add(tf); p[tf] = null; piiCounts.emptied = (piiCounts.emptied || 0) + 1; }
         continue;
       }
       // Remap RecordTypeId by DeveloperName; drop it if there's no target
@@ -5463,7 +5522,7 @@ async function reconcileOverwrite(profile, objType, sourceIds, driftBucket, srcS
       // are source api names). An UPDATE writes the null explicitly rather
       // than skipping the field: leaving it unchanged would preserve raw
       // PII a pre-policy seed may have planted in the target.
-      const piiRule = piiActive && sf !== 'RecordTypeId' ? piiRules[sf.toLowerCase()] : null;
+      const piiRule = piiActive && !plainRow && sf !== 'RecordTypeId' ? piiRules[sf.toLowerCase()] : null;
       if (piiRule) {
         piiTgtFields.add(tf);
         const pb = piiBlend && piiBlend.get(sr.Id);
@@ -5504,14 +5563,14 @@ async function reconcileOverwrite(profile, objType, sourceIds, driftBucket, srcS
     // field keeps its masked value. In that order, so an owner picked in the record editor is the one written.
     const valForRec = valOv && valOv[sr.Id] && typeof valOv[sr.Id] === 'object' ? valOv[sr.Id] : null;
     const ot = sftkRecOwnerThenTyped(p, { wantOwners, ownerName: sr.Owner ? sr.Owner.Name : null, ownerBySrc, ownerFallback: nodeFallback, srcOwnerId: sr.OwnerId, queueBySrc: qMap ? qMap.bySrc : null },
-      valForRec ? pl => sftkValOvApply(pl, valForRec, fm, tgtUpdOk, sf => piiActive && !!piiRules[String(sf).toLowerCase()]) : null);
+      valForRec ? pl => sftkValOvApply(pl, valForRec, fm, tgtUpdOk, sf => piiActive && !plainRow && !!piiRules[String(sf).toLowerCase()]) : null);
     valOvUsed += ot.used; valOvMasked += ot.masked;
     ownerFellBack += ot.fellBack; ownerKept += ot.kept;
     payloads.push(p);
     // History/audit outlive the run — a raw label for a record whose name
     // (or name parts) are under policy would leak the exact data the
     // masking exists to keep out of persistent storage. Fall back to the id.
-    const piiNameCovered = piiActive && (
+    const piiNameCovered = piiActive && !plainRow && (
       (srcNameFld && piiRules[srcNameFld.toLowerCase()]) ||
       piiRules['name'] || piiRules['firstname'] || piiRules['lastname']);
     rowMeta.push({ id: tgtId, label: piiNameCovered ? tgtId : ((srcNameFld && sr[srcNameFld]) || sr.Name || tgtId) });
@@ -5520,6 +5579,7 @@ async function reconcileOverwrite(profile, objType, sourceIds, driftBucket, srcS
 
   if (piiActive) {
     warnings.push(`ℹ 🎭 data blending: ${piiCounts.hashed} value(s) written disguised, ${piiCounts.nulled} left empty${piiCounts.fixed ? `, ${piiCounts.fixed} set to a fixed value` : ''}${piiCounts.emptied ? ` · ${piiCounts.emptied} covered field(s) the source holds empty were written empty` : ''}`);
+    if (piiPlainN) warnings.push(`ℹ 🎭 ${piiPlainN.toLocaleString('en-US')} record(s) ${opts && opts.probe ? 'checked' : 'updated'} with their real values — they are marked as not blended. To blend them, press 🎭 on their rows on the Deploy page (or 🎭 Blend all) and update them again.`);
   }
   // QA 1.1 regression, finding 12: a fallback QUEUE that does not take this object is not "no fallback user set".
   if (typeof sftkRecOwnerWarnings === 'function') {

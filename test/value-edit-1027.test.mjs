@@ -85,7 +85,7 @@ describe('the engine and the overwrite write them', () => {
     expect(i).toBeGreaterThan(0);
     expect(i).toBeLessThan(BG.indexOf('// 🪪 IDENTITY STAMP'));
     expect(i).toBeGreaterThan(BG.indexOf('if (wantOwners) {', BG.indexOf('const payloads = recs.map(')));
-    expect(BG).toContain("if (piiRules && (piiRules[sf] || Object.keys(piiRules).some(k => k.toLowerCase() === String(sf).toLowerCase()))) { valOverridesMasked++; continue; }");
+    expect(BG).toContain("if (piiRules && !(piiPlain && piiPlain.has(String(r.Id))) && (piiRules[sf] || Object.keys(piiRules).some(k => k.toLowerCase() === String(sf).toLowerCase()))) { valOverridesMasked++; continue; }");   // + the records marked as not blended (2026-12-11)
     expect(BG).toContain('if (tgtCreatable.size && !tgtCreatable.has(tf)) { skippedForTarget.add(tf); continue; }\n            if (piiRules');
     expect(BG).toContain('value(s) typed on the Deploy page were written in place of the source\'s.');
     expect(BG).toContain('typed value(s) were NOT written — the PII policy covers those fields and wins.');
@@ -93,7 +93,7 @@ describe('the engine and the overwrite write them', () => {
   it('overwrite: the bucket, the target\'s updateable set, the PII rule, the counts in the warnings', () => {
     expect(RC).toContain("const valOv = (typeof sftkValOvBucket === 'function') ? sftkValOvBucket(node, profile.targetOrg) : null;");
     expect(RC).toContain('const tgtUpdOk = tgtUpdMap ? new Set([...tgtUpdMap].filter(([, u]) => u === true).map(([k]) => k)) : null;');
-    expect(RC).toContain('valForRec ? pl => sftkValOvApply(pl, valForRec, fm, tgtUpdOk, sf => piiActive && !!piiRules[String(sf).toLowerCase()]) : null);');   // QA 1.1 finding 46: applied after the owner mapping (sftkRecOwnerThenTyped)
+    expect(RC).toContain('valForRec ? pl => sftkValOvApply(pl, valForRec, fm, tgtUpdOk, sf => piiActive && !plainRow && !!piiRules[String(sf).toLowerCase()]) : null);');   // QA 1.1 finding 46: applied after the owner mapping (sftkRecOwnerThenTyped)
     expect(RC).toContain("if (!srcFields.length && !refPairs.length && !wantOwners && !(valOv && Object.keys(valOv).length)) {");
     expect(RC).toContain('value(s) typed on the Deploy page written in place of the source\'s`');
   });

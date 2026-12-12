@@ -2059,6 +2059,11 @@ async function runTransfer() {
 
   const modeLabel = _transferWriteMode === 'upsert' ? `upsert on ${_transferUpsertField}` : 'insert';
   logRow('📤', `Starting transfer of profile "${_transferProfile.name}" (${modeLabel})…`);
+  // 🎭 the records marked as not blended on the Deploy page go out with their real values in this run too: say it first
+  if (_transferProfile.piiSalt && typeof sftkRecPiiPlain === 'function') {
+    const nPlain = sftkRecPiiPlain(_transferProfile.piiPlain, _orgKey(_transferTgt.orgUrl || '')).size;
+    if (nPlain) logRow('🎭', `${nPlain.toLocaleString('en-US')} record(s) of this deployment are marked as not blended for ${orgLabel(_transferTgt.orgUrl)}: those among them that this run carries are written with their real values. To blend them, press ✋ Cancel now, then 🎭 Blend all in the Insert, Changed and Synced lists of the Deploy page, and run again.`, 'ds-prog-warn');
+  }
 
   // ↩ RESTORE POINT (studio-undo.js) — the target's before-image of every
   // object this run can write, read BEFORE the first write. The History

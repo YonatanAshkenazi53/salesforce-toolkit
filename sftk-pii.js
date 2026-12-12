@@ -1034,7 +1034,8 @@ function sftkPiiReportLines(byField, total) {
   return Object.keys(byField || {}).sort().map(fn => {
     const b = byField[fn] || {};
     const parts = [b.blended ? `${n(b.blended)} blended` : '', b.emptied ? `${n(b.emptied)} written empty` : '', b.fixed ? `${n(b.fixed)} set to the fixed value` : '',
-      b.blank ? `${n(b.blank)} empty in the source` : '', b.unchanged ? `${n(b.unchanged)} left as written (nothing found in the text)` : ''].filter(Boolean);
+      b.blank ? `${n(b.blank)} empty in the source` : '', b.unchanged ? `${n(b.unchanged)} left as written (nothing found in the text)` : '',
+      b.plain ? `${n(b.plain)} written with the real value (the record is marked as not blended)` : ''].filter(Boolean);
     return `${fn}: ${parts.join(', ') || 'no record'}${total ? ` of ${n(total)}` : ''}`;
   });
 }
