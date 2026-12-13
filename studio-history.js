@@ -715,13 +715,13 @@ function renderHistory() {
                 // 🎭 the PII policy's work on this run, and whether the audit found anything readable
                 if (s.masked) {
                   const n = (s.masked.hashed || 0) + (s.masked.nulled || 0) + (s.masked.fixed || 0);
-                  parts.push(`<span class="ds-rec-tag" title="Values the PII policy fabricated or masked at write time — never the real value (${s.masked.hashed || 0} fabricated or pseudonymized, ${s.masked.nulled || 0} written empty, ${s.masked.fixed || 0} fixed).${s.maskedByField && typeof sftkPiiReportLines === 'function' ? esc('\nPer field, of the records read:\n' + sftkPiiReportLines(s.maskedByField, s.maskedOf).join('\n')) : ''}">🎭 ${n.toLocaleString('en-US')} treated</span>`);
+                  parts.push(`<span class="ds-rec-tag" title="Values data blending wrote in place of the real ones (${s.masked.hashed || 0} blended or pseudonymized, ${s.masked.nulled || 0} written empty, ${s.masked.fixed || 0} fixed).${s.maskedByField && typeof sftkPiiReportLines === 'function' ? esc('\nPer field, of the records read:\n' + sftkPiiReportLines(s.maskedByField, s.maskedOf).join('\n')) : ''}">🎭 ${n.toLocaleString('en-US')} treated</span>`);
                 }
                 if (s.piiAudit) {
                   const hits = Object.values(s.piiAudit.hits || {}).reduce((t, h) => t + (h.n || 0), 0);
                   parts.push(hits
-                    ? `<span class="ds-rec-tag ds-rec-tag-fail" title="After the write, ${s.piiAudit.records} record(s) were read back: ${hits} value(s) outside the fields the policy fabricates still look like PII — roll the run back and widen the policy.">🔎 audit: ${hits} finding(s)</span>`
-                    : `<span class="ds-rec-tag ds-rec-tag-ins" title="After the write, ${s.piiAudit.records} record(s) were read back and ${s.piiAudit.sampled} value(s) in ${s.piiAudit.fields} text field(s) checked: nothing that looks like PII outside the fields the policy fabricates.">🔎 audit clean</span>`);
+                    ? `<span class="ds-rec-tag ds-rec-tag-fail" title="After the write, ${s.piiAudit.records} record(s) were read back: ${hits} value(s) outside the fields data blending covers still look like PII — roll the run back and widen the policy.">🔎 audit: ${hits} finding(s)</span>`
+                    : `<span class="ds-rec-tag ds-rec-tag-ins" title="After the write, ${s.piiAudit.records} record(s) were read back and ${s.piiAudit.sampled} value(s) in ${s.piiAudit.fields} text field(s) checked: nothing that looks like PII outside the fields data blending covers.">🔎 audit clean</span>`);
                 }
                 // ↩ a rollback's verification state is part of the result, never a footnote.
                 if (isRollback) parts.push(s.remaining === 0

@@ -122,6 +122,6 @@ describe('QA regression run, 2026-11-21', () => {
     const SC = read('studio-scan.js');
     expect(SC).toContain('_piiBlind.filter.length && missingInTarget.length) ? (memWarnings.push(sftkScanPiiBlindLine(objType, { keys: [], filter: _piiBlind.filter }))');
     expect(SC).not.toContain('const line = sftkScanPiiBlindLine(objType, { keys: [], filter: _piiBlind.filter });');
-    expect(DEP).toContain("if (window._sftkRunActive) return showToast('A run is in progress — change what is disguised when it has finished.'");
+    expect(DEP).toContain("if (window._sftkRunActive) return showToast('A run is in progress — change what is blended when it has finished.'");
   });
 });

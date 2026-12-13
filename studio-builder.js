@@ -86,7 +86,7 @@ function renderBuilder() {
       // ONE primary in the region (Save &amp; Run). Save/Cancel are neutral,
       // and nothing here is destructive, so nothing here is red.
       actions: `${p.tree ? `<button class="ds-btn" id="dsPreviewAllBtn" title="Count records for every node in parallel">${dsIcon('eye')}Preview All</button>
-        ${sftkShips('pii') ? `<button class="ds-btn" id="dsBldSuggestPii" title="Read every object in this tree — field types, names, compliance classification and 200 real rows — and propose a treatment per field: fabricated values that look real (names, phones, e-mails, cards, IDs), a pseudonym, or empty. Never the raw value.">${dsIcon('lock')}Suggest PII treatments</button>` : ''}
+        ${sftkShips('pii') ? `<button class="ds-btn" id="dsBldSuggestPii" title="Read every object in this tree — field types, names, compliance classification and 200 real rows — and propose a treatment per field: blended values that look real (names, phones, e-mails, cards, IDs), a pseudonym, or empty. Never the raw value.">${dsIcon('lock')}Suggest PII treatments</button>` : ''}
         <button class="ds-btn" id="dsBuilderCancel">Cancel</button>` : ''}
         <button class="ds-btn" id="dsBuilderSave">${dsIcon('save')}Save</button>
         ${p.tree ? `<button class="ds-btn ds-btn-primary" id="dsBuilderSaveRun"
@@ -2681,7 +2681,7 @@ function bldPiiRuleWords(rule) {
   if (t === 'null') return 'written empty';
   if (t === 'fixed') return `written as a fixed value${rule.value != null ? ` (${rule.value})` : ''}`;
   const p = (typeof sftkPiiPatternListV2 === 'function' ? sftkPiiPatternListV2() : []).find(x => x.id === t);
-  return p ? `fabricated — ${p.label}` : `fabricated (${t})`;
+  return p ? `blended — ${p.label}` : `blended (${t})`;
 }
 
 // Set (or replace) one rule. Returns 'added' | 'changed' | 'same'. The salt
@@ -2914,7 +2914,7 @@ async function bldOpenPiiSuggestModal(opts) {
     <div class="ds-modal-header">🎭 Suggest PII treatments — ${esc(o.scope || p.name)}</div>
     <div class="ds-modal-body ds-pii-sug-body">
       <div class="ds-pii-sug-top">
-        <div class="ds-pii-sug-lead"><strong>Tick the fields to disguise.</strong> A ticked field is never written as it is — the target gets a blended look-alike value.${o.selected ? ' A treatment belongs to the field: it covers every record this deployment writes — the ones you selected and any you select later.' : ''}</div>
+        <div class="ds-pii-sug-lead"><strong>Tick the fields to blend.</strong> A ticked field is never written as it is — the target gets a blended look-alike value.${o.selected ? ' A treatment belongs to the field: it covers every record this deployment writes — the ones you selected and any you select later.' : ''}</div>
         <details class="ds-pii-sug-more"><summary>How data blending works</summary>
           <div class="ds-pii-sug-honesty"><strong>Blended, not erased.</strong> Every treatment derives from a hash of the real value with a key kept on this PC: the same value always becomes the same blended value (joins, match keys and re-seeds survive), a record's name parts and e-mail agree, the Contacts of one Account share a domain. E-mails land on <code>.invalid</code> domains that cannot receive mail. A blended value that is shape-valid can still coincide with someone's real number where a country reserves no test range — each treatment's hover text says so.</div>
           <div class="ds-pii-sug-note-line">Pre-ticked = a strong signal: the values themselves, the field type, a name part, the label or a compliance group. Each field shows two real values and what they become.</div>
@@ -2993,7 +2993,7 @@ async function bldOpenPiiSuggestModal(opts) {
     refreshTree();   // paint the "N masked" chips
     const n = res.added + res.changed;
     showToast(n
-      ? `${n} field(s) will be fabricated or masked at write time — never the raw value${res.changed ? ` (${res.changed} treatment(s) changed)` : ''}. ${o.saved ? 'Saved on this deployment.' : 'Save the deployment to keep the rules.'}`
+      ? `${n} field(s) will be written blended — never the raw value${res.changed ? ` (${res.changed} treatment(s) changed)` : ''}. ${o.saved ? 'Saved on this deployment.' : 'Save the deployment to keep the rules.'}`
       : 'No change — nothing ticked, or everything ticked already had this treatment.', n ? 'success' : 'info', 5500);
   });
 }

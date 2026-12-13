@@ -235,16 +235,16 @@ describe('what the page says about a record marked as not blended (review 2026-1
     expect(V.sftkVePiiNote(POL, ['c1'], plain)).toBe(' This record is marked as not blended: a value typed in a field data blending covers is written as typed.');
     expect(V.sftkVePiiNote(POL, ['c1', 'c2'], plain)).toBe(' These records are marked as not blended: a value typed in a field data blending covers is written as typed.');
     // some marked, some not: both are said, with the count
-    expect(V.sftkVePiiNote(POL, ['c1', 'c3', 'c4'], plain)).toBe(' A field the PII policy covers keeps its masked value — the policy wins. Except for the 1 of these 3 records marked as not blended: there the typed value is written.');
+    expect(V.sftkVePiiNote(POL, ['c1', 'c3', 'c4'], plain)).toBe(' A field the PII policy covers keeps its blended value — the policy wins. Except for the 1 of these 3 records marked as not blended: there the typed value is written.');
     // none marked, or no list: as before
-    expect(V.sftkVePiiNote(POL, ['c3'], plain)).toBe(' A field the PII policy covers keeps its masked value — the policy wins.');
-    expect(V.sftkVePiiNote(POL, ['c3'], null)).toBe(' A field the PII policy covers keeps its masked value — the policy wins.');
+    expect(V.sftkVePiiNote(POL, ['c3'], plain)).toBe(' A field the PII policy covers keeps its blended value — the policy wins.');
+    expect(V.sftkVePiiNote(POL, ['c3'], null)).toBe(' A field the PII policy covers keeps its blended value — the policy wins.');
     // no policy: nothing to say
     expect(V.sftkVePiiNote({}, ['c1'], plain)).toBe('');
     expect(V.sftkVePiiNote(undefined, ['c1'], plain)).toBe('');
     const VE = read('studio-valueedit.js');
     expect(VE).toContain("const piiNote = veNote(p.piiPolicy, ids, (typeof sftkRecPiiPlain === 'function' && typeof _orgKey === 'function') ? sftkRecPiiPlain(p.piiPlain, _orgKey(p.targetOrg || '')) : null);");
-    expect(VE).not.toContain("? ' A field the PII policy covers keeps its masked value — the policy wins.' : '';");
+    expect(VE).not.toContain("? ' A field the PII policy covers keeps its blended value — the policy wins.' : '';");
   });
   it('"Blend only the ticked" with every record ticked says that none is marked, not "0 marked ... they are written"', () => {
     expect(DEP).toContain('showToast(pick.plain.length\n        ? `🎭 ${pick.blend.length.toLocaleString(\'en-US\')} ticked ${cur.obj} blended, ${pick.plain.length.toLocaleString(\'en-US\')} marked as not blended:');

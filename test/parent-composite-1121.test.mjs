@@ -59,7 +59,7 @@ describe('the paths that find the parent', () => {
     expect(BG).toContain("`SELECT Id, ${mFields.join(', ')} FROM ${res.matchObject} WHERE Id IN (${idList})`");
     expect(BG).toContain("`SELECT Id, ${mFields.join(', ')} FROM ${res.matchObject} WHERE ${mFields[0]} IN (${valList})`");
     expect(BG).toContain("for (const f of mFields) { const v = r[f]; if (v == null || v === '') return null; parts.push(String(v)); }");
-    expect(BG).toContain('a key of several fields cannot be compared disguised; the bridge was skipped');
+    expect(BG).toContain('a key of several fields cannot be compared blended; the bridge was skipped');
     expect(BG).not.toMatch(/[\x00-\x08\x0e-\x1f]/);          // the separator is written as an escape, never as a raw control character
   });
   it('the update path: the same key, the same ambiguity rule', () => {

@@ -34,12 +34,12 @@ const LOG = [
   // the engine's lines, as the run keeps them (each with the step it came from)
   'insert: ℹ Account: 🔗 these lookups are filled by finding the record with the same Name in the target: ParentId, OwnerId. To leave one empty, choose 🚫 Set null for it in Lookup Resolution.',
   'insert: ℹ Account.ParentId: 9/10 lookups resolved via Account.Name in the target — the other 1 are inserted with an empty ParentId and connected after insert if this run creates the Account they point at',
-  'insert: ℹ Account: 🎭 data blending: 80 value(s) written disguised, 3 left empty, 1 set to a fixed value. The same value is disguised the same way on every run from this PC.',
-  'insert: ℹ Contact: 🎭 data blending: 1,240 value(s) written disguised. The same value is disguised the same way on every run from this PC.',
+  'insert: ℹ Account: 🎭 data blending: 80 value(s) written blended, 3 left empty, 1 set to a fixed value. The same value is blended the same way on every run from this PC.',
+  'insert: ℹ Contact: 🎭 data blending: 1,240 value(s) written blended. The same value is blended the same way on every run from this PC.',
   'insert: ℹ Account: written 50 at a time (this deployment\'s batch size): 1 request(s) to Salesforce instead of 1.',
-  'insert: ℹ 🔎 Account: PII audit after the write — 38 record(s) read back, 190 value(s) in 5 text field(s): nothing that looks like an e-mail, a phone, a card, an IBAN, an SSN or an Israeli ID outside the fields the policy fabricates.',
+  'insert: ℹ 🔎 Account: PII audit after the write — 38 record(s) read back, 190 value(s) in 5 text field(s): nothing that looks like an e-mail, a phone, a card, an IBAN, an SSN or an Israeli ID outside the fields data blending covers.',
   'insert: ℹ Contact: 3 Person Account contact(s) left out — Salesforce creates that Contact together with the Person Account and refuses a second one ("Cannot select a person account"); their details travel on the Account\'s Person fields.',
-  'update: ℹ 🎭 data blending: 20 value(s) written disguised, 0 left empty',
+  'update: ℹ 🎭 data blending: 20 value(s) written blended, 0 left empty',
   '⚠ Contact: 4 lookup value(s) left empty (ReportsToId) — the Contact record they point at is neither in the target nor created by this run. Deploy it first, or widen this deployment to include it.',
 ];
 const ENTRY = { id: 'r1', kind: 'reconcile', status: 'partial', summary: {

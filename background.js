@@ -376,7 +376,7 @@ function sftkPiiSuggest(objectApi, fields, complianceByField, samplesByField) {
     // address written in prose is found by no detector, so each one is offered and marked for the strict choice
     const freeText = f.type === 'textarea' && typeof f.length === 'number' && f.length > 255;
     if (freeText) {
-      reasons.push('free text — cannot be inspected, consider masking or null');
+      reasons.push('free text — cannot be inspected, consider blending or null');
     }
     if (!reasons.length) continue;
     // v2 — the treatment proposed for the row: a fabrication pattern read from
@@ -1031,8 +1031,8 @@ function sftkPiiFindSpans(text) {
 function sftkPiiPatternListV2() {
   return [
     ...sftkPiiPatternList(),
-    { id: 'email-person', label: 'E-mail from the fabricated name', sample: 'dana.levi@northwind.invalid',
-      caveat: 'Made from the record\'s fabricated first and last name on a .invalid domain shared by the Contacts of one Account — readable, coherent, undeliverable by design.' },
+    { id: 'email-person', label: 'E-mail from the blended name', sample: 'dana.levi@northwind.invalid',
+      caveat: 'Made from the record\'s blended first and last name on a .invalid domain shared by the Contacts of one Account — readable, coherent, undeliverable by design.' },
     { id: 'phone-keep', label: 'Phone, same shape', sample: '+1 (415) 555-0137',
       caveat: 'Keeps the country code, the area and every separator; the rest changes. US numbers land on the 555-01xx range and UK mobiles on 07700 900xxx, which are never issued; elsewhere a number can coincide with a real line.' },
     { id: 'card-last4', label: 'Credit card, last 4 kept', sample: '4539 5787 6362 1486',
@@ -1040,7 +1040,7 @@ function sftkPiiPatternListV2() {
     { id: 'iban', label: 'IBAN', sample: 'DE44500105175407324931',
       caveat: 'Same country and length, check digits recomputed — shape-valid, never a real account.' },
     { id: 'street', label: 'Street address', sample: '42 Maple Ave',
-      caveat: 'A fabricated street and number; keep city, state and postal code as they are — they identify an area, not a person.' },
+      caveat: 'A blended street and number; keep city, state and postal code as they are — they identify an area, not a person.' },
     { id: 'city', label: 'City', sample: 'Austin → Lakewood',
       caveat: 'Another city name from a fixed list. The same city always becomes the same one, so records that shared a city still share one. It is not matched to the state or the postal code — to keep an address in agreement, leave the city and the state as they are and use "Postal code, same area".' },
     { id: 'postal', label: 'Postal code, same shape', sample: '78767 → 40213 · SW1A 1AA → KD4R 7TC',
@@ -1052,7 +1052,7 @@ function sftkPiiPatternListV2() {
     { id: 'date-shift', label: 'Date moved 1–180 days', sample: '1984-03-21 → 1984-07-02',
       caveat: 'For birthdays and other personal dates: the age bracket survives, the exact day does not. Deterministic per value.' },
     { id: 'scrub', label: 'Free text: replace what looks like PII', sample: 'call 052-8461930 → call 053-2917403',
-      caveat: 'E-mails, phones, cards, IBANs, SSNs and Israeli IDs found inside the text are each replaced by a fabricated value of the same kind; the rest of the text stays. A name or an address written in prose is NOT found — use Null for text that may hold those.' },
+      caveat: 'E-mails, phones, cards, IBANs, SSNs and Israeli IDs found inside the text are each replaced by a blended value of the same kind; the rest of the text stays. A name or an address written in prose is NOT found — use Null for text that may hold those.' },
   ];
 }
 
@@ -2988,7 +2988,7 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
             mFields.some(f => k.toLowerCase() === (res.matchObject + '.' + f).toLowerCase()));
           let anchorMap = srcAnchorMap;
           if (anchorKey && mFields.length > 1) {
-            diagnostics.push(`${objType}.${fieldName}: lookup matching anchors on ${res.matchObject} by ${mLabel}, and the PII policy covers ${anchorKey.slice(anchorKey.indexOf('.') + 1)} — a key of several fields cannot be compared disguised; the bridge was skipped (those lookups stay null) instead of comparing raw values. In Lookup Resolution, match ${res.matchObject} by a field the PII policy leaves alone, then run again.`);
+            diagnostics.push(`${objType}.${fieldName}: lookup matching anchors on ${res.matchObject} by ${mLabel}, and the PII policy covers ${anchorKey.slice(anchorKey.indexOf('.') + 1)} — a key of several fields cannot be compared blended; the bridge was skipped (those lookups stay null) instead of comparing raw values. In Lookup Resolution, match ${res.matchObject} by a field the PII policy leaves alone, then run again.`);
             continue;
           }
           if (anchorKey) {
@@ -3117,7 +3117,7 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
         // masking, hashes, nulled and fixed values and a salt
         // the blending report (owner 2026-12-01: all the next steps) — one line per covered field
         for (const ln of sftkPiiReportLines(piiRows.byField, recs.length)) diagnostics.push(`${objType}: 🎭 ${ln}`);
-        diagnostics.push(`${objType}: 🎭 data blending: ${[pc.hashed ? `${pc.hashed} value(s) written disguised` : '', pc.nulled ? `${pc.nulled} left empty` : '', pc.fixed ? `${pc.fixed} set to a fixed value` : ''].filter(Boolean).join(', ') || 'no value needed it'}. The same value is disguised the same way on every run from this PC.`);
+        diagnostics.push(`${objType}: 🎭 data blending: ${[pc.hashed ? `${pc.hashed} value(s) written blended` : '', pc.nulled ? `${pc.nulled} left empty` : '', pc.fixed ? `${pc.fixed} set to a fixed value` : ''].filter(Boolean).join(', ') || 'no value needed it'}. The same value is blended the same way on every run from this PC.`);
       }
       // W7 disclosure — rich-text org-local images: the field text copies,
       // the image blob it points at doesn't (it lives only in the source

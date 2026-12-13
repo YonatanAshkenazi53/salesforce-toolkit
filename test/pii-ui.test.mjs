@@ -289,7 +289,7 @@ describe('PII v2 pure helpers (the chooser and the rules)', () => {
     expect(api.bldPiiRuleFromTreatment('phone-keep')).toEqual({ strategy: 'pattern', pattern: 'phone-keep' });
     expect(api.bldPiiTreatmentOfRule({ strategy: 'pattern', pattern: 'scrub' })).toBe('scrub');
     expect(api.bldPiiTreatmentOfRule({ strategy: 'fixed', value: 'x' })).toBe('fixed');
-    expect(api.bldPiiRuleWords({ strategy: 'pattern', pattern: 'email-person' })).toBe('fabricated — E-mail from the fabricated name');
+    expect(api.bldPiiRuleWords({ strategy: 'pattern', pattern: 'email-person' })).toBe('blended — E-mail from the blended name');
     expect(api.bldPiiRuleWords({ strategy: 'null' })).toBe('written empty');
     expect(api.bldPiiRuleWords(null)).toBe('written as is');
   });

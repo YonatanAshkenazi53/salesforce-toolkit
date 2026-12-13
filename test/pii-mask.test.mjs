@@ -223,7 +223,7 @@ describe('sftkPiiMaskValue — one rule applied to one value', () => {
 });
 
 describe('sftkPiiSuggest — masking candidates for one object', () => {
-  const CAVEAT = 'free text — cannot be inspected, consider masking or null';
+  const CAVEAT = 'free text — cannot be inspected, consider blending or null';
 
   it('flags email and phone typed fields as sure', () => {
     const out = pii.sftkPiiSuggest('Contact', [

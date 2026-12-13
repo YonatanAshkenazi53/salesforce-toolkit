@@ -204,7 +204,7 @@ async function sftkMoveSelectedFiles(p, scan) {
   // engine's files pass and the relink path enforce; QA sweep 2026-08-16
   // found this path hard-coding piiActive=false).
   if (Object.keys(p?.piiPolicy || {}).length) {
-    showToast('📎 blocked: a PII policy is active on this deployment and file bodies cannot be masked (fail-closed). Upload the files in the target by hand if they are needed there.', 'error', 6000);
+    showToast('📎 blocked: a PII policy is active on this deployment and file bodies cannot be blended (fail-closed). Upload the files in the target by hand if they are needed there.', 'error', 6000);
     return;
   }
   // The scan must describe THIS pair — org identity, not object identity,
@@ -4315,7 +4315,7 @@ async function runReconcile(profile, objType, buckets, opts) {
       // the source's real one (review 2026-11-13). Those fields are left out of this step, and the policy with them.
       const kept = sftkRecSrcUpdatePiiGuard(invFm, fm, profile.piiPolicy, objType);
       delete invProfile.piiPolicy;
-      if (kept.length) log('🎭', `${kept.length} field(s) under the PII policy are not written back to the source — the target holds their disguised values: ${kept.join(', ')}`, 'ds-prog-warn');
+      if (kept.length) log('🎭', `${kept.length} field(s) under the PII policy are not written back to the source — the target holds their blended values: ${kept.join(', ')}`, 'ds-prog-warn');
       invProfile.tree.fieldMappings = invFm;
       invProfile.sourceOrg = profile.targetOrg;
       invProfile.targetOrg = profile.sourceOrg;
@@ -5719,7 +5719,7 @@ async function reconcileOverwrite(profile, objType, sourceIds, driftBucket, srcS
   }
 
   if (piiActive) {
-    warnings.push(`ℹ 🎭 data blending: ${piiCounts.hashed} value(s) written disguised, ${piiCounts.nulled} left empty${piiCounts.fixed ? `, ${piiCounts.fixed} set to a fixed value` : ''}${piiCounts.emptied ? ` · ${piiCounts.emptied} covered field(s) the source holds empty were written empty` : ''}`);
+    warnings.push(`ℹ 🎭 data blending: ${piiCounts.hashed} value(s) written blended, ${piiCounts.nulled} left empty${piiCounts.fixed ? `, ${piiCounts.fixed} set to a fixed value` : ''}${piiCounts.emptied ? ` · ${piiCounts.emptied} covered field(s) the source holds empty were written empty` : ''}`);
     if (piiPlainN) warnings.push(`ℹ 🎭 ${piiPlainN.toLocaleString('en-US')} record(s) ${opts && opts.probe ? 'checked' : 'updated'} with their real values — they are marked as not blended. To blend them, press 🎭 on their rows on the Deploy page (or 🎭 Blend all) and update them again.`);
   }
   // QA 1.1 regression, finding 12: a fallback QUEUE that does not take this object is not "no fallback user set".
@@ -6772,7 +6772,7 @@ function sftkRunResult(entry, lines, o) {
     if ((m = /data blending: (.*?)(?:\. The same value|$)/.exec(t))) {
       blend.seen = true;
       const g = re => { const x = re.exec(m[1]); return x ? num(x[1]) : 0; };
-      blend.hashed += g(/([\d,]+) value\(s\) written disguised/); blend.nulled += g(/([\d,]+) left empty/); blend.fixed += g(/([\d,]+) set to a fixed value/);
+      blend.hashed += g(/([\d,]+) value\(s\) written (?:blended|disguised)/); blend.nulled += g(/([\d,]+) left empty/); blend.fixed += g(/([\d,]+) set to a fixed value/);
     }
     if ((m = /(\w+): (?:🔗 )?these lookups are filled by finding the record with the same Name in the target: (.+?)\. To leave/.exec(t))) for (const x of m[2].split(',')) { byName.fields.add(`${m[1]}.${x.trim()}`); byName.named++; }
     if ((m = /(\w+\.\w+): ([\d,]+)\/([\d,]+) lookups resolved via/.exec(t))) { byName.fields.add(m[1]); byName.miss += Math.max(0, num(m[3]) - num(m[2])); }   // the engine writes this line only for a field with values left without a match

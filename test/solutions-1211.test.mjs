@@ -41,7 +41,7 @@ const LIST = [
   [BG, 'these lookups are filled by finding the record with the same Name in the target', 'To leave one empty, choose 🚫 Set null for it in Lookup Resolution.'],
   [BG, 'those lookups are left empty${res.defaulted', 'Run again; if it stays, choose a match field for it in Lookup Resolution'],
   [BG, 'those lookups are left empty${res.defaulted', 'Pick another match field in Lookup Resolution'],
-  [BG, 'a key of several fields cannot be compared disguised', 'In Lookup Resolution, match ${res.matchObject} by a field the PII policy leaves alone, then run again.'],
+  [BG, 'a key of several fields cannot be compared blended', 'In Lookup Resolution, match ${res.matchObject} by a field the PII policy leaves alone, then run again.'],
   [BG, 'which the PII policy covers — ${bridged.degraded}', 'In Lookup Resolution, match ${res.matchObject} by a field the PII policy leaves alone, then run again.'],
   [BG, 'value(s) match MORE THAN ONE target record (${ex}${ambiguousAnchors.size', 'Deduplicate the target (or match on an External ID) and re-run to wire them.'],
   [BG, 'diagnostics.push(`${objType}: 🎭 ${ln}`)', null, 'the data blending report: counts per field'],

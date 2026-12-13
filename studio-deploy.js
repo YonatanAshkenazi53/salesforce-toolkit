@@ -953,7 +953,7 @@ async function renderDeploy() {
   // The page's whole-deployment actions sit in the "Between which orgs" card, above the table (user 2026-11-10:
   // "זה נמצא במקום לא טוב … למעלה. באותו card מתחת between which orgs") — they were under the totals row.
   const actionsHtml = `<div class="ds-dep-orgs-acts">
-      ${every.found ? `<div class="ds-rec-card-line"><button class="ds-btn ds-btn-xs" id="dsDepPiiAll" title="Read the records this deployment inserts and suggest a PII treatment per field — each with a real example and the record it comes from; you tick what applies">🎭 Suggest PII treatment for all ${every.found.toLocaleString('en-US')} to insert</button> <span class="ds-dep-muted">${(() => { const n = Object.values(p.piiPolicy || {}).filter(Boolean).length; return n ? `${n} field${n === 1 ? ' is' : 's are'} masked now — ▸ record shows each value as it is written` : 'no field is masked yet'; })()}</span></div>` : ''}
+      ${every.found ? `<div class="ds-rec-card-line"><button class="ds-btn ds-btn-xs" id="dsDepPiiAll" title="Read the records this deployment inserts and suggest a PII treatment per field — each with a real example and the record it comes from; you tick what applies">🎭 Suggest PII treatment for all ${every.found.toLocaleString('en-US')} to insert</button> <span class="ds-dep-muted">${(() => { const n = Object.values(p.piiPolicy || {}).filter(Boolean).length; return n ? `${n} field${n === 1 ? ' is' : 's are'} blended now — ▸ record shows each value as it is written` : 'no field is masked yet'; })()}</span></div>` : ''}
       ${unscanned.length ? `<div class="ds-rec-card-line"><b>${unscanned.map(r => esc(r.obj)).join(', ')}</b> not read against this target yet — unknown, not zero. Scan before calling this pair in sync.</div>` : ''}
 
     </div>`;
@@ -1027,7 +1027,7 @@ async function renderDeploy() {
     <div class="ds-dep-actionbar">
       <div class="ds-dep-ab-row ds-dep-ab-top">
         <div class="ds-dep-summary" id="dsDepSummary"></div>
-        <button class="ds-btn ds-btn-lg" id="dsDepPiiSel" disabled title="Reads every record you selected for an insert or an update, in every object, and suggests which fields to disguise — each with a real example. One Apply covers them all. Nothing is written to an org.">🎭 Disguise</button>
+        <button class="ds-btn ds-btn-lg" id="dsDepPiiSel" disabled title="Reads every record you selected for an insert or an update, in every object, and suggests which fields to blend — each with a real example. One Apply covers them all. Nothing is written to an org.">🎭 Blend</button>
         <button class="ds-btn ds-btn-lg" id="dsRecProbeBtn" disabled title="A real write that Salesforce rolls back: the selected inserts and updates go to the target in one transaction together with a record that always fails, so every validation rule, trigger, flow and duplicate rule runs on your real records — and nothing is kept. Every selected record is checked, up to 5,000 of each object, 200 of an object in each transaction. Deletes, updates and relinks are not part of it.">${dsIcon('flask')} Dry run</button>
         <button class="ds-btn ds-btn-lg ds-btn-primary" id="dsRecRunBtn" disabled>▶ Deploy</button>
       </div>
@@ -1895,7 +1895,7 @@ async function _depParentMatchEdit(p, scan, step) {
 async function _depPiiSuggest(p, recordsByObj, scope, more) {
   if (!p || typeof bldOpenPiiSuggestModal !== 'function') return;
   if (p.ephemeral) return showToast('Save this deployment first — the PII policy is part of it.', 'info', 5000);
-  if (window._sftkRunActive) return showToast('A run is in progress — change what is disguised when it has finished.', 'info', 5000);   // QA 2026-11-21: both PII buttons come through here
+  if (window._sftkRunActive) return showToast('A run is in progress — change what is blended when it has finished.', 'info', 5000);   // QA 2026-11-21: both PII buttons come through here
   if (typeof attachMeta === 'function') attachMeta(p.tree);
   const before = JSON.stringify(p.piiPolicy || {});
   const prevEditing = _editingProfile;
@@ -3809,11 +3809,11 @@ function _depSummary(p, objTypeOrNull, objByPathOrNull) {
     const sc = sftkDeployPiiScope(_recSel, _recChildSel, objType, objByPath);
     const covered = sc.total ? sftkDeployPiiCovered(p.piiPolicy, Object.keys(sc.byObj)) : 0;
     piiBtn.disabled = !sc.total || !!window._sftkRunActive || !!p.ephemeral;
-    piiBtn.textContent = sc.total ? `🎭 Disguise the ${sc.total.toLocaleString('en-US')} selected` : '🎭 Disguise';
+    piiBtn.textContent = sc.total ? `🎭 Blend the ${sc.total.toLocaleString('en-US')} selected` : '🎭 Blend';
     // 🎭 how many of the selected records are marked as not blended (the confirmation counts them again, with the parents a run adds)
     const plainSel = (sc.total && covered && p.piiSalt && typeof sftkRecPiiPlainCount === 'function' && typeof sftkScanPiiCovered === 'function')
       ? sftkRecPiiPlainCount(_depPlainSet(p), Object.entries(sc.byObj).map(([o, ids]) => ({ obj: o, covered: sftkScanPiiCovered(p.piiPolicy, o).length > 0, ids }))) : { total: 0 };
     if (el && plainSel.total) el.insertAdjacentHTML('beforeend', ` <span class="ds-rec-pnote ds-rec-pnote-missing ds-dep-plain-chip" title="${plainSel.total.toLocaleString('en-US')} of the selected records ${plainSel.total === 1 ? 'is' : 'are'} marked as not blended and ${plainSel.total === 1 ? 'is' : 'are'} written to ${esc(orgLabel(p.targetOrg))} with real values (${esc(plainSel.byObj.map(x => x.n.toLocaleString('en-US') + ' ' + x.obj).join(', '))}). To blend them, press 🎭 on their rows, or 🎭 Blend all, in the list they are in.">🎭 ${plainSel.total.toLocaleString('en-US')} not blended · real values</span>`);
-    if (el && sc.total && covered) el.insertAdjacentHTML('beforeend', ` <span class="ds-rec-tag ds-dep-pii-chip" title="Fields of the selected objects that are never written as they are — the target gets a blended look-alike value. 🎭 Disguise shows and changes them.">🎭 ${covered} field${covered === 1 ? '' : 's'} disguised</span>`);
+    if (el && sc.total && covered) el.insertAdjacentHTML('beforeend', ` <span class="ds-rec-tag ds-dep-pii-chip" title="Fields of the selected objects that are never written as they are — the target gets a blended look-alike value. 🎭 Blend shows and changes them.">🎭 ${covered} field${covered === 1 ? '' : 's'} blended</span>`);
   }
 }

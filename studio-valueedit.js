@@ -152,7 +152,7 @@ function sftkVePiiNote(piiPolicy, ids, plain) {
   if (n && n === list.length) return n === 1
     ? ' This record is marked as not blended: a value typed in a field data blending covers is written as typed.'
     : ' These records are marked as not blended: a value typed in a field data blending covers is written as typed.';
-  return ' A field the PII policy covers keeps its masked value — the policy wins.'
+  return ' A field the PII policy covers keeps its blended value — the policy wins.'
     + (n ? ` Except for the ${n.toLocaleString('en-US')} of these ${list.length.toLocaleString('en-US')} records marked as not blended: there the typed value is written.` : '');
 }
 async function sftkOpenValueEditor(p, obj, node, srcIds, tgtId, label, mode, onSaved, opts) {
@@ -418,7 +418,7 @@ async function sftkOpenValueEditor(p, obj, node, srcIds, tgtId, label, mode, onS
         if (v != null && v !== '') {
           const dsc = (desc.fields || []).find(x => x.name === f.name) || { name: f.name, type: f.type };
           const pairs = await bldPiiPreviewPairs(p, obj, f.name, dsc, rule, [srcRec], 1).catch(() => []);
-          to = pairs[0] ? pairs[0].to : (p.piiSalt ? '∅ (empty)' : 'masked at write time');
+          to = pairs[0] ? pairs[0].to : (p.piiSalt ? '∅ (empty)' : 'blended at write time');
         }
         cell.insertAdjacentHTML('beforeend', `<div class="ds-ve-pii" title="The PII policy covers this field: this is what ${esc(tgtL)} receives, whatever the box holds">🎭 written as <b>${esc(to)}</b> <span class="ds-dep-muted">(treated — ${esc(typeof bldPiiRuleWords === 'function' ? bldPiiRuleWords(rule) : 'PII policy')})</span></div>`);
         cell.closest('tr')?.classList.add('ds-ve-row-pii');
