@@ -15,6 +15,7 @@ extensions containing root files that start with `_`).
 
 ## 1.1.0 — 2026-12-12
 
+- **Replay a debug log step by step** (2026-12-12). The Apex Debugger has a Replay button on an open log. It opens the log in a new tab and walks through it like a debugger: step forward, back, over and out, the call stack, the variables with what changed on each step, and breakpoints that stop every time a line runs. Variables need a log taken at the FINEST level for Apex code; on a lower level the panel says which level to set.
 - **A deployment ends with one result you can read** (2026-12-12). A real run now ends the way a dry run does: one line that says what happened, one table of what was inserted, updated, refused and skipped for each object, and a card with what to do for each reason a record was refused. The step-by-step log is still there, folded under the result, and opens by itself when a run did not finish.
 - **Data blending: a record you already deployed reads Synced** (2026-12-09). The scan used to compare the source's real value with the blended value in the target, so every record written with data blending was listed under Changed for ever. A blended field is now compared as the run would write it, and updating a record writes the same blended name and e-mail the first run gave it.
 - **You see when the Toolkit was updated** (2026-12-09). The installed version stands beside the name, and the first time you open the Toolkit after an update one line says which version you are on now, with a link to What's New.
