@@ -198,7 +198,7 @@ const LIST = [
   [RC, 'is not in the deployment any more.', 'Use the record\'s link to open it in the org.'],
   [RC, 'so its record window cannot be opened.', 'Use the link to open the record in the org.'],
   [RC, 'showToast(`Scan failed: ${res.error}', 'Try again; if it stays, reload the tabs of both orgs.'],
-  [RC, 'Dry run and real run differ: this run did not do what the dry run of the same selection said.', 'The lines below show where; press 🔄 Rescan to see what the target holds now.'],
+  [RC, 'the two differ. This run did not do what the dry run of the same selection said.', 'The lines below show where; press 🔄 Rescan to see what the target holds now.'],
 
   // ── studio-deploy.js — the notes over the Deploy page ──
   [DP, 'No Salesforce org is open in Chrome.', 'Open the two orgs in tabs, then come back'],

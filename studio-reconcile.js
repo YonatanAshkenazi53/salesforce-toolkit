@@ -2241,6 +2241,13 @@ function sftkProbeSelKey(profileId, recSel, recChildSel) {
 //   dry:  the dry run's History entry  { probe: { byObj, updates }, summary: { obj: { failedSourceIds } } }
 //   real: the run's History entry      { summary: { obj: { inserted, insertedFailed, updated | overwritten, … } } }
 // → { rows: [{ obj, op, dryW, dryR, dryNotChecked, realW, realR, partial, same, onlyReal, onlyDry }], lines: [{ ok, text }], same }
+// PURE. " of 14:05" for the dry run a run is compared with ('' when its time is not known).
+function sftkDryWhen(at) {
+  const d = at ? new Date(at) : null;
+  if (!d || isNaN(d.getTime())) return '';
+  const p = n => String(n).padStart(2, '0');
+  return ` of ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
 function sftkDryVsReal(dry, real) {
   const n = v => Number(v) || 0, f = v => n(v).toLocaleString('en-US'), rows = [];
   const P = (dry && dry.probe) || {}, S = (real && real.summary) || {}, DS = (dry && dry.summary) || {};
@@ -4510,16 +4517,20 @@ async function runReconcile(profile, objType, buckets, opts) {
     try {
       const de = _history.find(e => e && e.id === _dryBefore), re = _history[_history.length - 1];
       if (de && re && re.id === runId && !stoppedWhy) {
-        dryCmp = sftkDryVsReal(de, re);
+        dryCmp = sftkDryVsReal(de, re); dryCmp.at = de.completedAt;
         if (dryCmp.rows.length) re.dryCompare = { dryRunId: _dryBefore, dryRunAt: de.completedAt, same: dryCmp.same, rows: dryCmp.rows };
       }
     } catch (_) { dryCmp = null; /* a comparison never fails a run */ }
   }
   await storageSaveHistory();
   if (dryCmp && dryCmp.rows.length) {
+    // Owner 2026-12-02 "why do you update the dry run after the deployment", 2026-12-12 "it was the first one" (these
+    // lines read as if the dry run was changed): the lines say whose result they are - this run's - and that the dry
+    // run's own result stays as it was.
+    const _dryAt = sftkDryWhen(dryCmp.at);
     log(dryCmp.same ? '✅' : '⚠', dryCmp.same
-      ? 'Dry run and real run agree: this run did what the dry run of the same selection said it would.'
-      : 'Dry run and real run differ: this run did not do what the dry run of the same selection said. A dry run cannot see a record that duplicates another record of the same run, a rule that depends on records written earlier in the run, or a change made in the target since. The lines below show where; press 🔄 Rescan to see what the target holds now.', dryCmp.same ? '' : 'ds-prog-warn');
+      ? `This run compared with the dry run${_dryAt} (the dry run's own result stays as it was): the two agree. This run did what the dry run of the same selection said it would.`
+      : `This run compared with the dry run${_dryAt} (the dry run's own result stays as it was): the two differ. This run did not do what the dry run of the same selection said. A dry run cannot see a record that duplicates another record of the same run, a rule that depends on records written earlier in the run, or a change made in the target since. The lines below show where; press 🔄 Rescan to see what the target holds now.`, dryCmp.same ? '' : 'ds-prog-warn');
     for (const l of dryCmp.lines) log(l.ok ? '✓' : '✗', l.text, l.ok ? '' : 'ds-prog-warn');
   }
 
@@ -6769,7 +6780,7 @@ function sftkRunResult(entry, lines, o) {
     if ((m = /([\d,]+) new record\(s\) remembered with the source record/.exec(t))) remembered += num(m[1]);
     if ((m = /each new record carries its source record's Id in (\w+)/.exec(t))) stamped = m[1];
     if (/so the pairing lives in this deployment's memory only/.test(t)) noStamp = t.replace(/^\s*\S+\s+/, '');
-    if (/Dry run and real run agree/.test(t)) dry = 'same'; else if (/Dry run and real run differ/.test(t)) dry = t.replace(/^\s*\S+\s+/, '');
+    if (/compared with the dry run.*: the two agree\./.test(t)) dry = 'same'; else if (/compared with the dry run.*: the two differ\./.test(t)) dry = t.replace(/^\s*\S+\s+/, '');
   }
 
   // the table: a row per object, from the numbers History keeps

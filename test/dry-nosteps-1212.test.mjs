@@ -42,3 +42,18 @@ describe('the record window of an updated record opens from a dry run too', () =
     expect(RC).toContain('>▸ record</button>');
   });
 });
+
+// Owner 2026-12-02 / 2026-12-12: the comparison lines under a run read as if the dry run had been updated.
+describe('the comparison under a run says whose result it is', () => {
+  const G = extractFunctions('studio-reconcile.js', ['sftkDryWhen']);
+  it('names the dry run by its time, and nothing when the time is not known', () => {
+    expect(G.sftkDryWhen(new Date(2026, 11, 12, 14, 5).getTime())).toBe(' of 14:05');
+    expect(G.sftkDryWhen(null)).toBe('');
+    expect(G.sftkDryWhen('nonsense')).toBe('');
+  });
+  it('both sentences say the dry run stays as it was, and the result still reads them', () => {
+    expect(RC.split("(the dry run's own result stays as it was)").length - 1).toBe(2);
+    expect(RC).not.toContain('Dry run and real run agree');
+    expect(RC).toContain("/compared with the dry run.*: the two agree\\./.test(t)");
+  });
+});

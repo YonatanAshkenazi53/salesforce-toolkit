@@ -29,7 +29,7 @@ const LOG = [
   { text: '⚠ ⚠ Contact: 4 lookup value(s) left empty (ReportsToId) — the Contact record they point at is neither in the target nor created by this run. Deploy it first, or widen this deployment to include it.', cls: 'ds-prog-row ds-prog-warn' },
   { text: '▶ Switching 2 validation rule(s) back on…', cls: 'ds-prog-row ' },
   { text: '⚠ 1 back on; NOT: Phone_Required (Account) — the Deploy page lists them with a button', cls: 'ds-prog-row ds-prog-err' },
-  { text: '✅ Dry run and real run agree: this run did what the dry run of the same selection said it would.', cls: 'ds-prog-row ' },
+  { text: "✅ This run compared with the dry run of 14:05 (the dry run's own result stays as it was): the two agree. This run did what the dry run of the same selection said it would.", cls: 'ds-prog-row ' },
   { text: '⚠ Finished with errors: 112 record(s) written, 5 failed. History has this run with its restore point — ↩ Roll back there takes back what it wrote.', cls: 'ds-prog-row ds-prog-warn' },
   // the engine's lines, as the run keeps them (each with the step it came from)
   'insert: ℹ Account: 🔗 these lookups are filled by finding the record with the same Name in the target: ParentId, OwnerId. To leave one empty, choose 🚫 Set null for it in Lookup Resolution.',
