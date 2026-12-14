@@ -6912,7 +6912,7 @@ function _recRunRecView(btn) {
   if (!p || !at) { showToast(`The record window could not be opened: ${obj || 'this object'} is not in the deployment any more. Use the record's link to open it in the org.`, 'warning', 7000); return; }
   if (!srcId) { showToast('The source record of this row is not known on this page, so its record window cannot be opened. Use the link to open the record in the org.', 'warning', 7000); return; }
   const prof = at.pathKey === '' ? p : { ...p, tree: at.node, lastScan: (p.lastScan && p.lastScan.children && p.lastScan.children[at.pathKey]) || {}, _full: p };
-  sftkOpenValueEditor(prof, obj, at.node, [srcId], tgtId || null, btn.dataset.runLabel || srcId, tgtId ? 'chg' : 'ins', null);
+  sftkOpenValueEditor(prof, obj, at.node, [srcId], tgtId || null, btn.dataset.runLabel || srcId, tgtId ? 'chg' : 'ins', null, btn.dataset.runFocus ? { focus: btn.dataset.runFocus } : undefined);
 }
 if (typeof document !== 'undefined' && typeof window !== 'undefined' && !window._sftkRunRecViewBound) {
   window._sftkRunRecViewBound = true;
@@ -7010,6 +7010,74 @@ function sftkRefusalFix(src) {
   if (by && /^a record-triggered flow/.test(what)) return { kind: 'flow', name: by, label: 'Switch ' + by + ' off for the run' };
   return null;
 }
+// ── THE FIX OFFERS OF A DUPLICATE RULE'S CARD (owner 2026-11-27, a screenshot of a DUPLICATES_DETECTED card of a dry
+// run: "why we dont offer to fix this duplication issue?"). A dry run asks Salesforce which record each refused
+// record is taken for (background.js, sftkProbeDupAskBody) and hands the answer over with the record: f.dup. ──
+// PURE. Which offers apply. recs: [{ id (the source record), label, dup: { ids, allowSave } | nothing }]
+// → { pairs: [{ srcId, label, tgtId }]  one record named, and for this record alone: the two can be paired
+//     several: [{ label, ids }]          more than one record named: pairing with either would be a guess
+//     shared: [{ label, tgtId }]         one record named for two records of the run: only one of them can be it
+//     alerts / blocks: the records a rule that only alerts / that blocks refused · unnamed: no record named
+//     bypass: a rule that only alerts refused a record, so the header of "bypass duplicate rules" lets it through }
+function sftkDupFixOffers(recs) {
+  const idOk = id => /^[a-zA-Z0-9]{15}(?:[a-zA-Z0-9]{3})?$/.test(String(id || ''));
+  const out = { pairs: [], several: [], shared: [], alerts: 0, blocks: 0, unnamed: 0, bypass: false };
+  const one = [], times = new Map();
+  for (const r of (Array.isArray(recs) ? recs : [])) {
+    const d = r && r.dup;
+    if (!d || typeof d !== 'object') { out.unnamed++; continue; }
+    if (d.allowSave === true) out.alerts++; else if (d.allowSave === false) out.blocks++;
+    const ids = [...new Set((Array.isArray(d.ids) ? d.ids : []).map(String).filter(idOk))];
+    if (!ids.length || !idOk(r.id)) { out.unnamed++; continue; }
+    const label = String(r.label || r.id);
+    if (ids.length > 1) { out.several.push({ label, ids }); continue; }
+    one.push({ srcId: String(r.id), label, tgtId: ids[0] });
+    times.set(ids[0].slice(0, 15), (times.get(ids[0].slice(0, 15)) || 0) + 1);
+  }
+  for (const x of one) { if (times.get(x.tgtId.slice(0, 15)) > 1) out.shared.push({ label: x.label, tgtId: x.tgtId }); else out.pairs.push(x); }
+  out.bypass = out.alerts > 0;
+  return out;
+}
+// PURE. The offers as the card shows them: each says what it does on an example record, and what the next dry run
+// shows. of = sftkDupFixOffers(...) · o: { obj, tgtBase, tgtName, probe }. '' = nothing to offer beyond the card's note.
+function sftkDupFixHtml(of, o) {
+  const e = typeof esc === 'function' ? esc : (x => String(x));
+  const x = o || {}, obj = String(x.obj || ''), org = String(x.tgtName || 'the target'), base = String(x.tgtBase || '').replace(/\/+$/, '');
+  if (!of) return '';
+  const f = n => Number(n || 0).toLocaleString('en-US');
+  const link = (id, text) => base ? `<a href="${e(base)}/lightning/r/${e(obj)}/${e(id)}/view" target="_blank" rel="noopener" title="Open this ${e(obj)} in ${e(org)} (${e(id)})">${e(text)}</a>` : `${e(text)} (${e(id)})`;
+  let h = '';
+  if (of.pairs.length) {
+    const n = of.pairs.length, p0 = of.pairs[0];
+    h += `<div class="ds-refuse-acts"><button type="button" class="ds-btn ds-btn-xs" data-dupfix="pair" data-dupfix-obj="${e(obj)}" data-dupfix-pairs="${e(of.pairs.map(p => p.srcId + ':' + p.tgtId).join(','))}" title="Remembers each of these records and the record Salesforce names for it as one record of this deployment. Nothing is written to Salesforce. Both orgs are then read again.">${n === 1 ? 'Pair with the record Salesforce names' : `Pair the ${f(n)} records with the records Salesforce names`}</button><span class="ds-refuse-or">instead of inserting ${n === 1 ? 'it' : 'them'} a second time</span></div>`
+      + `<div class="ds-refuse-recs"><b>What the pairing does.</b> Example: Salesforce takes “${e(p0.label)}” for ${link(p0.tgtId, 'this record in ' + org)}. Paired, the two are one record for this deployment; the pairing itself writes nothing to Salesforce. Both orgs are read again and “${e(p0.label)}” leaves the Insert list. Where a compared value differs it is listed as Changed, and the next run updates the record in ${e(org)} with the values of the source. Where none differs it is listed as Synced, and the run leaves it. Press 🧪 Dry run again: no second record is sent. Open the named record first, and pair only when it is the same record.${n > 1 ? ` The other ${f(n - 1)}: ` + of.pairs.slice(1, 7).map(p => `“${e(p.label)}” is taken for ${link(p.tgtId, 'this record')}`).join(' · ') + (n > 7 ? ` · and ${f(n - 7)} more` : '') + '.' : ''}</div>`;
+  }
+  if (of.several.length) {
+    const s0 = of.several[0];
+    h += `<div class="ds-refuse-recs"><b>More than one record named${of.several.length > 1 ? ` (${f(of.several.length)} records of the run)` : ''}.</b> Example: Salesforce takes “${e(s0.label)}” for ${f(s0.ids.length)} records in ${e(org)}: ${s0.ids.slice(0, 6).map((id, i) => link(id, 'record ' + (i + 1))).join(' · ')}. Pairing with either would be a guess, so it is not offered. Open them and merge the copies in ${e(org)}, or leave “${e(s0.label)}” out of the run. Then press 🧪 Dry run again: with one record left, this card offers the pairing.</div>`;
+  }
+  if (of.shared.length) {
+    const a = of.shared[0], b = of.shared.find(y => y !== a && y.tgtId.slice(0, 15) === a.tgtId.slice(0, 15)) || a;
+    h += `<div class="ds-refuse-recs"><b>One record named for more than one record of the run.</b> Example: Salesforce takes “${e(a.label)}” and “${e(b.label)}” for the same ${link(a.tgtId, 'record in ' + org)}. One record there can be only one record here. Untick one of the two in the Insert list, then press 🧪 Dry run again: this card offers the pairing for the one that stays.</div>`;
+  }
+  if (of.bypass) {
+    const ex = (of.pairs[0] || of.several[0] || of.shared[0] || {}).label;
+    h += `<div class="ds-refuse-acts"><button type="button" class="ds-btn ds-btn-xs" data-dupfix="bypass" data-dupfix-obj="${e(obj)}" title="Ticks “bypass duplicate rules” for ${e(obj)} in the Automation panel. The run then sends Salesforce's header that allows the save. No rule is switched off or edited.">Bypass duplicate rules on ${e(obj)} for the run</button><span class="ds-refuse-or">the rule only alerts${of.blocks ? ` for ${f(of.alerts)} of these records` : ''}: use this when the record is NOT a copy</span></div>`
+      + `<div class="ds-refuse-recs"><b>What the bypass does.</b> It ticks “bypass duplicate rules” for ${e(obj)} in the Automation panel, and the run tells Salesforce to save although the rule alerts.${ex ? ` Example: “${e(ex)}” is inserted, and ${e(org)} then holds it beside the record it resembles.` : ` Example: a record the rule alerts on is inserted, and ${e(org)} then holds it beside the record it resembles.`} The rule itself is never switched off or edited, and a rule set to Block still refuses. The next 🧪 Dry run sends the same header and lists these records as would be written.</div>`;
+  }
+  if (of.blocks) {
+    h += `<div class="ds-refuse-recs"><b>The rule blocks${of.alerts ? ` ${f(of.blocks)} of these records` : ''}.</b> “bypass duplicate rules” does not let a blocked record through. What to do: ${of.pairs.length ? 'pair it with the record Salesforce names (above) when the two are the same record; otherwise ' : ''}leave the record out of the run, or change in the source the value the rule matches on, and press 🧪 Dry run again.</div>`;
+  }
+  if (!h && !x.probe && of.unnamed) h = `<div class="ds-refuse-recs"><b>Which record is it a copy of?</b> A run does not ask. Tick these records and press 🧪 Dry run: it asks Salesforce which record each one is taken for, and its card offers to pair the two, so the next run updates that record and inserts no second one.</div>`;
+  return h;
+}
+// PURE. A required field that is empty: the field the card opens the record window on. src = sftkRefusalSource(...).
+// Only for an insert: the record of an update is listed by its target id. → the field's API name, or ''.
+function sftkRefusalFieldFix(src, op) {
+  if (!src || src.what !== 'a required field that is empty' || op === 'Update') return '';
+  const first = String(src.by || '').split(',')[0].trim();
+  return /^[A-Za-z][A-Za-z0-9_]*$/.test(first) ? first : '';
+}
 async function _recLogRefused(log, summary, probe, tgtSess, op) {
   const opName = probe ? (op || 'Insert') : '';   // a dry run says under which operation (owner 2026-11-26)
   for (const [obj, s] of Object.entries(summary || {})) {
@@ -7018,10 +7086,11 @@ async function _recLogRefused(log, summary, probe, tgtSess, op) {
     const by = new Map();
     for (const f of list) {
       const why = String((f && typeof f === 'object' && f.error) || 'Salesforce gave no reason');
-      if (!by.has(why)) by.set(why, { names: [], ids: [], code: '' });
+      if (!by.has(why)) by.set(why, { names: [], ids: [], dups: [], code: '' });
       const g = by.get(why);
       g.names.push((f && typeof f === 'object' && (f.label || f.id)) || String(f));
       g.ids.push((f && typeof f === 'object' && /^[a-zA-Z0-9]{15,18}$/.test(String(f.id || ''))) ? String(f.id) : '');
+      g.dups.push((f && typeof f === 'object' && f.dup) || null);   // the record a duplicate rule names (a dry run asks)
       if (!g.code && f && f.code) g.code = String(f.code);
     }
     const needRules = [...by.entries()].some(([why, g]) => { const k = sftkRefusalSource(g.code, why, undefined); return /validation rule/.test(k.what); });
@@ -7041,13 +7110,25 @@ async function _recLogRefused(log, summary, probe, tgtSess, op) {
         ? `<a href="${esc(srcBase)}/lightning/r/${esc(obj)}/${esc(g.ids[i])}/view" target="_blank" rel="noopener" title="Open this record in ${esc(typeof orgLabel === 'function' ? orgLabel(srcBase) : 'the source org')} to change its value">${esc(nm)}</a>` : esc(nm)).join(' · ')
         + (n > 12 ? ` · and ${n - 12} more (⬇ Report lists them all)` : '');
       const fix = sftkRefusalFix(src);
+      // a duplicate rule: pair with the record Salesforce names, or the bypass where the rule only alerts (2026-12-14)
+      const _tgtBase = String((tgtSess && tgtSess.orgUrl) || (typeof _reconcileProfile !== 'undefined' && _reconcileProfile && _reconcileProfile.targetOrg) || '');
+      const dupOf = (/duplicate rule/.test(src.what) && op !== 'Update' && typeof sftkDupFixOffers === 'function' && typeof sftkDupFixHtml === 'function')
+        ? sftkDupFixOffers(g.names.map((nm, i) => ({ id: g.ids[i], label: nm, dup: g.dups[i] }))) : null;
+      // the general advice of the card stays unless Salesforce named a record or said whether the rule alerts or blocks
+      const dupSaid = !!dupOf && (dupOf.pairs.length + dupOf.several.length + dupOf.shared.length + dupOf.alerts + dupOf.blocks) > 0;
+      const dupHtml = dupOf
+        ? sftkDupFixHtml(dupOf, { obj, tgtBase: _tgtBase, tgtName: (typeof orgLabel === 'function' && _tgtBase) ? orgLabel(_tgtBase) : 'the target', probe }) : '';
+      // a required field that is empty: the record window, opened on that field
+      const reqField = (typeof sftkRefusalFieldFix === 'function' && g.ids[0]) ? sftkRefusalFieldFix(src, op) : '';
+      const reqHtml = reqField ? `<div class="ds-refuse-acts"><button type="button" class="ds-btn ds-btn-xs ds-run-rec-view" data-run-obj="${esc(obj)}" data-run-src="${esc(g.ids[0])}" data-run-tgt="" data-run-label="${esc(g.names[0])}" data-run-focus="${esc(reqField)}" title="Opens the record window of this record with ${esc(reqField)} found and the cursor in its box. A value typed there is saved as you type, and the next dry run or run writes it.">Fill ${esc(reqField)} on “${esc(g.names[0])}”</button><span class="ds-refuse-or">${n > 1 ? `the other ${(n - 1).toLocaleString('en-US')} open the same way: ▸ record in the list of ${esc(obj)} above` : 'then press 🧪 Dry run again'}</span></div>` : '';
       // ONE card per reason (owner 2026-11-14: "kinda hard to see whats going on") — it was four full-width red lines
       if (typeof log.html === 'function') {
         const card = `<div class="ds-refuse"><div class="ds-refuse-hd"><span class="ds-refuse-n" title="How many records this reason refused — the cards add up to the Refused total above">✗ ${esc(Number(n).toLocaleString('en-US'))} ${n === 1 ? 'record' : 'records'}</span> ${opName ? `<span class="ds-refuse-op">${esc(opName)}</span> ` : ''}${esc(head.replace(/^\d+ /, ''))}</div>`
           + `<div class="ds-refuse-msg">“${esc(sftkUnescapeSf(why))}”${g.code ? ` <span class="ds-refuse-code">${esc(g.code)}</span>` : ''}</div>`
           + `<div class="ds-refuse-recs">${n === 1 ? 'Record' : 'Records'}: ${recsHtml}</div>`
           + (fix ? `<div class="ds-refuse-acts"><button type="button" class="ds-btn ds-btn-xs" data-refuse-fix="${esc(fix.kind)}" data-refuse-name="${esc(fix.name)}" data-refuse-obj="${esc(obj)}" title="Ticks it in the Automation list above: it is switched off before the first write of the run and back on when the run ends.">${esc(fix.label)}</button><span class="ds-refuse-or">or open a record above and change its value in the source</span></div>` : '')
-          + (note ? `<div class="ds-refuse-note">${esc(note)}</div>` : '') + '</div>';
+          + dupHtml + reqHtml
+          + (note && !dupSaid ? `<div class="ds-refuse-note">${esc(note)}</div>` : '') + '</div>';
         log.html(card, 'ds-prog-refusal');
       } else {
         log('  ✗', head, 'ds-prog-err');
