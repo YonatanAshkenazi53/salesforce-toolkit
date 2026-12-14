@@ -1561,19 +1561,25 @@ async function sftkPiiMaskRows(recs, objectApi, rules, salt, cache, reg, plain) 
       // before (test/person-seed-1211): the same first and last name already gave one blended name on both objects,
       // but the e-mail differed after the @ (the Contact's Account, the Lead's Company), and a name written another
       // way ("Dan" / "Daniel") gave two names. THE RULE: two records of two DIFFERENT objects that hold the same
-      // Email (trimmed, capital letters ignored) are one person. The first of them a run meets holds the address in
-      // the kept table (reg.people: 52 bits of the salted hash of the address -> object, name slot, script, e-mail
-      // domain - never a source value); the record of the other object takes that name and that domain instead of
-      // its own. Records of the SAME object never follow each other, and a record whose address nobody else holds
-      // reads its own seed exactly as before, so a Contact only or a Lead only keeps every value it was given
-      // (pinned in test/person-link-1214). Not followed, each with its own seed as before: a holder whose name is in
-      // the other script (Hebrew / Latin), and a holder's blended name that reads as this record's real one.
+      // Email AND the same LastName (both trimmed, capital letters ignored) are one person. The first of them a run
+      // meets holds the pair in the kept table (reg.people: 52 bits of the salted hash of address + last name ->
+      // object, name slot, script, e-mail domain - never a source value); the record of the other object takes that
+      // name and that domain instead of its own. Records of the SAME object never follow each other, and a record
+      // whose address and last name nobody else holds reads its own seed exactly as before, so a Contact only or a
+      // Lead only keeps every value it was given (pinned in test/person-link-1214). Not followed, each with its own
+      // seed as before: a holder whose name is in the other script (Hebrew / Latin), and a holder's blended name
+      // that reads as this record's real one.
+      // WHY THE LAST NAME TOO (review 2026-12-14, measured): by the address alone, one Contact and 300 Leads of 300
+      // different people that all carry a placeholder address (noemail@none.com) came out as 300 Leads with ONE
+      // blended name and ONE blended e-mail - Leads that are nobody's Contact changed the values already written,
+      // and a duplicate rule of the target sees 300 copies of one person.
       let persona = null, domain = null;
       const mail = (named && reg) ? String(r.Email == null ? '' : r.Email).trim().toLowerCase() : '';
+      const lastN = String(r.LastName == null ? '' : r.LastName).trim().toLowerCase().replace(/\s+/g, ' ');
       let ppl = null, pkey = 0, pheld = null;
-      if (mail && mail.indexOf('@') > 0) {
+      if (mail && mail.indexOf('@') > 0 && lastN) {
         ppl = (reg.people && reg.people.ppl) ? reg.people : (reg.people = { ppl: true, own: new Map(), objs: [], doms: [], joined: 0 });
-        pkey = parseInt((await sftkPiiHashHex('person|' + mail, salt)).slice(0, 13), 16);
+        pkey = parseInt((await sftkPiiHashHex('person|' + mail + '|' + lastN, salt)).slice(0, 13), 16);
         pheld = ppl.own.get(pkey) || null;
         if (pheld && ppl.objs[pheld[0]] !== String(objectApi) && !!pheld[2] === !!hebrew && ppl.doms[pheld[3]]) {
           const c = sftkPiiNameAt(pheld[1], !!hebrew), lat = hebrew ? sftkPiiNameAt(pheld[1], false) : c;
@@ -1590,7 +1596,7 @@ async function sftkPiiMaskRows(recs, objectApi, rules, salt, cache, reg, plain) 
         persona = sftkPiiPersona(phex, hebrew, named ? (reg || null) : null,
           { first: r.FirstName, last: r.LastName, full: r.Name || [r.FirstName, r.LastName].filter(Boolean).join(' ') });
         domain = dseed ? sftkPiiPersona(await sftkPiiHashHex(dseed, salt), false).domain : persona.domain;
-        // the first record that holds an address keeps it: a later one of the same object never takes it over
+        // the first record that holds an address and last name keeps them: a later one of the same object never takes them over
         if (ppl && !pheld && typeof persona.slot === 'number') {
           let oi = ppl.objs.indexOf(String(objectApi)); if (oi < 0) oi = ppl.objs.push(String(objectApi)) - 1;
           let di = ppl.doms.indexOf(domain); if (di < 0) di = ppl.doms.push(domain) - 1;
@@ -4451,7 +4457,7 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
     if (vHeld) diagnostics.push('🎭 values: ' + vHeld.toLocaleString('en-US') + ' different source values (ID and phone numbers, card and account numbers, e-mail addresses, streets, codes) hold a blended value of their own in this target' + (vMoved ? ' (' + vMoved.toLocaleString('en-US') + ' took another value in this run: their first was held by a different source value)' : ''));
     if (vFull) diagnostics.push('🎭 values: ' + vFull.toLocaleString('en-US') + ' value(s) share a blended value with another — the field is too short to hold this many different values (a field of 3 digits holds 1,000). Where the target field must be unique, lengthen the field or leave it out of blending');
     const joined = (piiReg.people && piiReg.people.joined) || 0;
-    if (joined) diagnostics.push('🎭 same person: ' + joined.toLocaleString('en-US') + ' record(s) took the blended name of a record of another object that holds the same e-mail address (a Contact and a Lead of one person). Two people who share one address read as one person: give each an address of their own in the source if they must get two names');
+    if (joined) diagnostics.push('🎭 same person: ' + joined.toLocaleString('en-US') + ' record(s) took the blended name of a record of another object that holds the same e-mail address and last name (a Contact and a Lead of one person). Two people who share one address and one last name read as one person: give each an address of their own in the source if they must get two names');
     if (!PROBE && piiNamesKey && (held || vHeld)) {
       try { await chrome.storage.local.set({ [piiNamesKey]: sftkPiiRegPack(piiReg) }); }
       catch (e) { diagnostics.push(`🎭 the table of names could not be saved (${(e && e.message) || e}) — the next run may give some people another blended name. Free browser storage and run again`); }

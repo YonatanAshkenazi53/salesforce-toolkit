@@ -1,7 +1,8 @@
 // 2026-12-14 - THE SAME PERSON ON TWO OBJECTS (owner 2026-12-02, Org Seeder: "we need to think about the bigger
 // picture"). Before: the same first and last name gave one blended name as a Contact and as a Lead, but the e-mail
 // differed after the @, and a name written another way gave two names (test/person-seed-1211). Now two records of two
-// different objects that hold the same Email (trimmed, capital letters ignored) are one person: the second takes the
+// different objects that hold the same Email and the same LastName (trimmed, capital letters ignored) are one person
+// (the last name was added in review: by the address alone a placeholder address made 300 Leads one person): the second takes the
 // blended name and the e-mail domain of the first, through the kept table. What must NOT move is pinned first: a
 // record that is a Contact only or a Lead only gets exactly the values the code gave before this change (the literal
 // values below were produced by the code at 84532dc, before the change).
@@ -91,10 +92,19 @@ describe('a Contact only and a Lead only: every value is the one the code gave b
   }, 60000);
   it('two records of ONE object that share a mailbox never follow each other', async () => {
     const reg = {};
-    const [a, b] = await blend([CONTACTS[2], CONTACTS[3]], 'Contact', reg);
+    // one mailbox and one last name (Adam Reed, Maya Reed), then the same pair again in the other order
+    const [a, b] = await blend([LEADS[2], LEADS[3]], 'Lead', reg);
     expect(name(a)).not.toBe(name(b));
     expect(reg.people.joined || 0).toBe(0);
-    expect(reg.people.own.size).toBe(1);   // the first holds the address; the second does not take it over
+    expect(reg.people.own.size).toBe(1);   // the first holds the address and the last name; the second does not take them over
+    const held = JSON.stringify([...reg.people.own]);
+    const [b2, a2] = await blend([LEADS[3], LEADS[2]], 'Lead', reg);
+    expect([name(a2), name(b2)]).toEqual([name(a), name(b)]);
+    expect(JSON.stringify([...reg.people.own])).toBe(held);
+    // one mailbox and two last names (Noa Mizrahi, Yael Peretz): each holds the address with its own last name
+    await blend([CONTACTS[2], CONTACTS[3]], 'Contact', reg);
+    expect(reg.people.own.size).toBe(3);
+    expect(reg.people.joined || 0).toBe(0);
   });
 });
 
@@ -166,11 +176,41 @@ describe('the same person as a Contact and as a Lead: the same e-mail address', 
 });
 
 describe('the limits, as they stand', () => {
-  it('a shared mailbox on a Contact and on a Lead reads as one person: the Lead gets the Contact\'s blended name', async () => {
+  it('a shared mailbox AND a shared last name on a Contact and on a Lead reads as one person: the Lead gets the Contact\'s blended name', async () => {
     const reg = {};
-    const [c] = await blend([contact(1, 'Dana', 'Levi', 'office@acme.example')], 'Contact', reg);
-    const [l] = await blend([lead(1, 'Omer', 'Katz', 'office@acme.example', { Company: 'Acme' })], 'Lead', reg);
+    const [c] = await blend([contact(1, 'Dana', 'Levi', 'family@levi.example')], 'Contact', reg);
+    const [l] = await blend([lead(1, 'Yossi', ' LEVI ', 'family@levi.example', { Company: 'Acme' })], 'Lead', reg);
     expect(name(l)).toBe(name(c));
+    expect(reg.people.joined).toBe(1);
+  });
+  it('a shared mailbox with another last name is two people: the Lead reads its own seed, as before the change', async () => {
+    const reg = {};
+    const L = lead(1, 'Omer', 'Katz', 'office@acme.example', { Company: 'Acme' });
+    const [c] = await blend([contact(1, 'Dana', 'Levi', 'office@acme.example')], 'Contact', reg);
+    const [l] = await blend([L], 'Lead', reg);
+    expect(name(l)).not.toBe(name(c));
+    expect(flat([l])).toEqual(flat(await blend([L], 'Lead', {})));
+    expect(reg.people.joined || 0).toBe(0);
+    // and the person who IS both still finds the Contact behind the shared mailbox, whoever came first
+    const [l2] = await blend([lead(2, 'Dana', 'Levi', 'Office@acme.example', { Company: 'Acme' })], 'Lead', reg);
+    expect(flat([l2])).toEqual(flat([c]));
+  });
+  it('a placeholder address on one Contact and on 300 Leads of 300 people: every Lead keeps the values it had (measured before the last name was asked for: one name and one e-mail on all 300)', async () => {
+    const leads = Array.from({ length: 300 }, (_, i) => lead(i, 'First' + i, 'Last' + i, 'noemail@none.example', { Company: 'Co' + i }));
+    const before = flat(await blend(leads, 'Lead', {}));          // Leads only: what a run wrote before the change
+    const reg = {};
+    const [c] = await blend([contact(1, 'Dana', 'Levi', 'noemail@none.example')], 'Contact', reg);
+    const after = flat(await blend(leads, 'Lead', reg));
+    expect(new Set(after.map(x => x.split('|').slice(0, 2).join(' '))).size).toBe(300);
+    expect(after.filter(x => x === flat([c])[0]).length).toBe(0);
+    expect(reg.people.joined || 0).toBe(0);
+    // the name table alone may move a Lead whose slot the Contact took first; nobody else moves
+    expect(after.filter((x, i) => x !== before[i]).length).toBeLessThanOrEqual(1);
+  }, 60000);
+  it('no last name in the row (the run does not copy it): nobody is held, nobody is followed', async () => {
+    const reg = {};
+    await blend([{ Id: '003000000000000001', FirstName: 'Dana', Name: 'Dana Levi', Email: 'dana@real.example' }], 'Contact', reg);
+    expect(reg.people).toBeUndefined();
   });
   it('no address, or a value that is not an address: nobody is held, nobody is followed', async () => {
     const reg = {};
@@ -182,7 +222,8 @@ describe('the limits, as they stand', () => {
   });
   it('a Hebrew name on one object and a Latin one on the other: each keeps its own seed', async () => {
     const reg = {};
-    await blend([contact(1, 'דנה', 'לוי', 'dana@real.example')], 'Contact', reg);
+    await blend([contact(1, 'דנה', 'Levi', 'dana@real.example')], 'Contact', reg);
+    expect(reg.people.own.size).toBe(1);   // the Contact holds the address and the last name the Lead carries too
     const [l] = await blend([lead(1, 'Dana', 'Levi', 'dana@real.example', { Company: 'Acme' })], 'Lead', reg);
     const [lAlone] = await blend([lead(1, 'Dana', 'Levi', 'dana@real.example', { Company: 'Acme' })], 'Lead', {});
     expect(flat([l])).toEqual(flat([lAlone]));
@@ -191,7 +232,7 @@ describe('the limits, as they stand', () => {
   it('the holder\'s blended name is never written over a record whose real name it is', async () => {
     const reg = {};
     const [c] = await blend([contact(1, 'Dana', 'Levi', 'dana@real.example')], 'Contact', reg);
-    const l = lead(1, c.FirstName.value, 'Other', 'dana@real.example', { Company: 'Acme' });   // the Lead's REAL first name is the blended one
+    const l = lead(1, c.FirstName.value, 'Levi', 'dana@real.example', { Company: 'Acme' });   // the Lead's REAL first name is the blended one
     const [out] = await blend([l], 'Lead', reg);
     expect(out.FirstName.value.toLowerCase()).not.toBe(String(l.FirstName).toLowerCase());
     expect(reg.people.joined || 0).toBe(0);
@@ -240,11 +281,14 @@ describe('the run and the page', () => {
   it('the people part is not counted as names, and the run says how many records followed, with what to do', () => {
     expect(BG).toContain('piiReg[k] && !piiReg[k].ppl && !!piiReg[k].vals === vals');
     const line = /diagnostics\.push\('🎭 same person: '[^\n]+/.exec(BG)[0];
+    expect(line).toContain('the same e-mail address and last name');
     expect(line).toContain('give each an address of their own in the source');
   });
   it('the Seeder\'s note says how the same person is decided, the limit with an example, and what to do', () => {
     const note = /<div style="margin-top:5px" id="dsSeedPiiSamePerson">[\s\S]*?<\/div>/.exec(SEED)[0];
-    expect(note).toContain('hold the same e-mail address');
+    expect(note).toContain('hold the same e-mail address and the same last name');
+    expect(note).toContain('family@levi.com');
+    expect(note).toContain('write it the same way in the source to get one name');
     expect(note).toContain('written exactly the same');
     expect(note).toContain('office@acme.com');
     expect(note).toContain('Give each an address of their own in the source');
