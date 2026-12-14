@@ -813,6 +813,14 @@ function fcAskHow(kind, objField, why) {
   return (why ? String(why).replace(/\s+$/, '') + ' ' : '')
     + `What to do: in Setup, ${k ? `type “${k}” in Quick Find and open that page` : 'open the page of the kind Salesforce names'}, open each item that uses ${objField}, take the field out of it (or delete the item), then press ↻ Ask again in Salesforce’s answer above.`;
 }
+// The members of a kind in the order they are read: the ones of the field's own object first ("Case.Close_It" for a
+// field of Case), so a cap on how many are read cuts the least likely ones. The order is otherwise kept. PURE.
+function fcAskOrder(listed, obj) {
+  const p = String(obj || '').toLowerCase() + '.';
+  const mine = [], rest = [];
+  for (const x of (listed || [])) (x && String(x.fullName || '').toLowerCase().startsWith(p) ? mine : rest).push(x);
+  return mine.concat(rest);
+}
 function fcAskRowId(mdType, fullName) {
   return 'askmd_' + `${mdType}_${fullName}`.replace(/[^A-Za-z0-9]+/g, '_');
 }
@@ -9511,7 +9519,13 @@ const FieldCleaner = (() => {
         try { f = await _askFind(scan, u); }
         catch (e) { f = { rows: [], covered: 0, kind: fcAskKindPhrase(u.line).kind, why: `The search of the org for it stopped (${_feText(String((e && e.message) || e))}).` }; }
       }
-      if (f.rows.length || f.covered) { for (const d of f.rows) { scan.deps.push(d); n++; } continue; }
+      if (f.rows.length || f.covered) {
+        // checked again at the push: a second ask may have run the same search while this one was reading
+        for (const d of f.rows) { if (scan.deps.some(x => x.MetadataComponentType === d.MetadataComponentType && x.MetadataComponentId === d.MetadataComponentId)) continue; scan.deps.push(d); n++; }
+        // a kind with more components than are read here: said on a row of its own, never left out in silence
+        if (f.cut) { scan.deps.push({ MetadataComponentType: 'AskNamed', MetadataComponentId: id, MetadataComponentName: u.line, _how: fcAskHow(f.kind, objField, f.cut) }); n++; }
+        continue;
+      }
       scan.deps.push({ MetadataComponentType: 'AskNamed', MetadataComponentId: id, MetadataComponentName: u.line, _how: fcAskHow(f.kind, objField, f.why) });
       n++;
     }
@@ -9534,7 +9548,11 @@ const FieldCleaner = (() => {
     if (!t || FC_ASK_NEVER.has(t.name) || typeof sftkMdDeleteSpec !== 'function' || typeof sftkMdDescribedSpec !== 'function') return null;
     const own = sftkMdDeleteSpec(t.name);
     if (own && !own.described) {
-      const oneFile = !own.parent && !own.code && !own.bundle && !own.special && !own.edit && !own.noDelete && own.mdType === t.name;
+      // a part of another file the table holds (a field update, a workflow rule, a sharing rule, a list view…) is
+      // listed and read by its own full name like the rest — the kinds the sweep's rows already join the list by
+      // full name (sftkSweepJoinKind); the three rule kinds read only through their container stay out
+      const byName = !own.parent || (typeof sftkSweepJoinKind === 'function' && sftkSweepJoinKind(t.name) === t.name && !_RULE_CONTAINERS[t.name]);
+      const oneFile = byName && !own.code && !own.bundle && !own.special && !own.edit && !own.noDelete && own.mdType === t.name;
       return (oneFile && TYPE_CFG[t.name] && !Object.prototype.hasOwnProperty.call(_INSPECT_SOBJECT, t.name)) ? own : null;
     }
     const spec = sftkMdDescribedSpec(t);
@@ -9555,7 +9573,7 @@ const FieldCleaner = (() => {
   async function _askFind(scan, u) {
     const obj = _selObj.api, field = _selField.api;
     const kp = fcAskKindPhrase(u.line);
-    const res = { rows: [], covered: 0, kind: kp.kind, why: '' };
+    const res = { rows: [], covered: 0, kind: kp.kind, why: '', cut: '' };
     if (!kp.kind) { res.why = 'Salesforce gives a sentence here and no kind of component could be read out of it, so the org was not searched.'; return res; }
     let types;
     try { types = await _askDescribe(); }
@@ -9570,8 +9588,9 @@ const FieldCleaner = (() => {
       say(`listing the org’s ${t.name} components…`);
       const l = await bg({ type: 'SF_MD_LIST', orgUrl: _orgUrl, sid: _sid, mdType: t.name, _suppressError: true });
       if (!l || l.error) { notes.push(`${t.name} could not be listed (${_feText((l && l.error) || 'no answer')})`); continue; }
-      const listed = sftkMdExtractListed(l.text), members = listed.slice(0, FC_ASK_CAP), per = sftkMdReadMax();
+      const listed = fcAskOrder(sftkMdExtractListed(l.text), obj), members = listed.slice(0, FC_ASK_CAP), per = sftkMdReadMax();
       const cut = listed.length > members.length ? ` (the first ${FC_ASK_CAP} of ${listed.length}; the rest was not read)` : '';
+      if (cut) res.cut += `${res.cut ? ' ' : ''}Only ${FC_ASK_CAP} of the org’s ${listed.length} ${t.name} components were read here (the ones of ${obj} first), so another of them may still use the field.`;
       let bad = '', found = 0;
       for (let i = 0; i < members.length; i += per) {
         say(`reading ${t.name} ${Math.min(i + per, members.length)} of ${members.length} for ${field}…`);

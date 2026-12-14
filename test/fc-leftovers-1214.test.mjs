@@ -9,7 +9,8 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { extractFunctions } from './extract.mjs';
 
-const F = extractFunctions('field-cleaner.js', ['fcAskKindPhrase', 'fcAskWords', 'fcAskTypesFor', 'fcAskDescribe', 'fcAskMentions', 'fcAskHow', 'fcAskRowId', 'fcAskRows', 'fcPkgOfState', 'fcAskVerdict']);
+const F = extractFunctions('field-cleaner.js', ['fcAskKindPhrase', 'fcAskWords', 'fcAskTypesFor', 'fcAskDescribe', 'fcAskMentions', 'fcAskHow', 'fcAskRowId', 'fcAskRows', 'fcPkgOfState', 'fcAskVerdict', 'fcAskOrder', 'fcAskNamed', 'fcAskKindListed']);
+const SW = extractFunctions('sftk-sweep.js', ['sftkSweepJoinKind']);
 const M = extractFunctions('sftk-mdapi.js', ['sftkMdDeleteSpec', 'sftkMdDescribedSpec', 'sftkMdDescribedRegister', 'sftkMdPackageFiles', 'sftkMdDestructiveFiles', 'sftkMdEditFiles',
   '_sftkMdDeleteTable', '_sftkPkgXml', 'sftkMdEscape', 'sftkMdRecordFileXml', 'sftkMdFindElement', 'sftkMdJsonKindEditSpec']);
 const FC = readFileSync(new URL('../field-cleaner.js', import.meta.url), 'utf8');
@@ -214,7 +215,7 @@ describe('the search rides the ask, and what is left says the way out', () => {
   const join = FC.slice(FC.indexOf('async function _askJoin('), FC.indexOf('function _paintAsk('));
   it('a line the list does not cover is searched before it becomes a row in Salesforce\'s words', () => {
     expect(join).toContain('try { f = await _askFind(scan, u); }');
-    expect(join).toContain('if (f.rows.length || f.covered) { for (const d of f.rows) { scan.deps.push(d); n++; } continue; }');
+    expect(join).toContain('if (f.rows.length || f.covered) {');
     expect(join).toContain("MetadataComponentType: 'AskNamed', MetadataComponentId: id, MetadataComponentName: u.line, _how: fcAskHow(f.kind, objField, f.why) });");
   });
   it('the existing messages do the reading: describe once per org, list, read ten at a time, three types and 300 members at most', () => {
@@ -246,5 +247,94 @@ describe('the search rides the ask, and what is left says the way out', () => {
     expect(FC).toContain("if (_inspectsByDescribed(type)) return '✎ edit XML · 🗑 delete';");
     const insp = FC.slice(FC.indexOf('async function _askInspect('), FC.indexOf('async function _xmlInspectMd('));
     expect(insp).toContain('_xmlEditorOpen(panel, { type, componentId, componentName, fullName, spec, xml, inspBtn, back });');
+  });
+});
+
+// The search itself, RUN (review 2026-12-14): _askJoin, _askDescribe, _askSpecFor and _askFind are cut out of the page
+// and run against an org made of plain objects — the messages they send are the ones the page sends.
+describe('the search, run against a made-up org', () => {
+  const src = FC.slice(FC.indexOf('  async function _askJoin(scan, lines) {'), FC.indexOf('  function _paintAsk(ask) {'));
+  const TABLE = { WorkflowFieldUpdate: { parent: 'Workflow', what: 'field update', tooling: 'WorkflowFieldUpdate' }, EntitlementProcess: { what: 'entitlement process' },
+    AssignmentRule: { parent: 'AssignmentRules', what: 'assignment rule' }, ValidationRule: { parent: 'CustomObject', what: 'validation rule', tooling: 'ValidationRule' } };
+  // org: { types: [describe entries], members: { <Type>: [{ fullName, xml, namespacePrefix, manageableState }] } }
+  function page(org, o = {}) {
+    const sent = [], registry = {};
+    const env = {
+      bg: async m => {
+        sent.push(m);
+        if (o.onMsg) await o.onMsg(m);
+        if (m.type === 'SF_MD_DESCRIBE') return { text: org.types };
+        if (m.type === 'SF_MD_LIST') return { text: (org.members[m.mdType] || []) };
+        if (m.type === 'SF_MD_READ') return { text: (org.members[m.mdType] || []).filter(x => m.fullNames.includes(x.fullName)) };
+        return { records: [] };
+      },
+      _orgUrl: 'https://x.my.salesforce.com', _sid: 's', _selObj: { api: 'Case' }, _selField: { api: 'SFTK_Tag__c' },
+      TYPE_CFG: { AskNamed: { label: 'Named by Salesforce' }, WorkflowFieldUpdate: { label: 'Workflow Field Updates' }, EntitlementProcess: { label: 'Entitlement Processes' },
+        AssignmentRule: { label: 'Assignment Rules' }, ValidationRule: { label: 'Validation Rules' } },
+      TYPE_CFG_DEFAULT: { label: 'Other' }, _INSPECT_SOBJECT: { ValidationRule: 'ValidationRule' }, _RULE_CONTAINERS: { AssignmentRule: ['AssignmentRules', 'assignmentRule'] },
+      eid: () => null, esc: x => String(x), _feText: x => String(x), _lastScan: null,
+      fcAskDescribe: x => x, sftkMdExtractListed: x => x, sftkMdExtractRecords: x => ({ records: x.map(r => ({ fullName: r.fullName, innerXml: r.xml })) }), sftkMdReadMax: () => 10,
+      sftkMdDeleteSpec: t => TABLE[t] ? { type: t, mdType: t, ...TABLE[t] } : (registry[t] ? { ...registry[t] } : null),
+      sftkMdDescribedSpec: M.sftkMdDescribedSpec, sftkMdDescribedRegister: sp => { registry[sp.type] = { ...sp }; return true; },
+      sftkSweepJoinKind: SW.sftkSweepJoinKind,
+      fcAskNamed: F.fcAskNamed, fcAskKindListed: F.fcAskKindListed, fcAskKindPhrase: F.fcAskKindPhrase, fcAskTypesFor: F.fcAskTypesFor, fcAskRows: F.fcAskRows,
+      fcAskHow: F.fcAskHow, fcAskOrder: F.fcAskOrder, FC_ASK_NEVER: new Set(['Profile', 'Flow']),
+    };
+    const fn = new Function(...Object.keys(env), `${src}\n return { _askJoin, _askFind, _askSpecFor };`)(...Object.values(env));
+    return { ...fn, sent, env };
+  }
+  const uses = '<x><field>Case.SFTK_Tag__c</field></x>', clean = '<x><field>Case.Other__c</field></x>';
+
+  it('a part of another file the engine holds (a field update) is found by its full name and joins its own group', async () => {
+    const p = page({ types: [{ name: 'Workflow', container: true }, { name: 'WorkflowFieldUpdate', parent: 'Workflow' }],
+      members: { WorkflowFieldUpdate: [{ fullName: 'Case.Set_Tag', xml: uses }, { fullName: 'Case.Other', xml: clean }, { fullName: 'acme__Obj__c.acme__Upd', xml: uses, namespacePrefix: 'acme', manageableState: 'installed' }] } });
+    const scan = { deps: [] };
+    expect(await p._askJoin(scan, ['Field Updates'])).toBe(2);
+    expect(scan.deps.map(d => [d.MetadataComponentType, d.MetadataComponentId, d._fullName, d._pkg || ''])).toEqual([
+      ['WorkflowFieldUpdate', 'Case.Set_Tag', 'Case.Set_Tag', ''], ['WorkflowFieldUpdate', 'acme__Obj__c.acme__Upd', 'acme__Obj__c.acme__Upd', 'acme']]);
+    expect(scan.deps.some(d => d.MetadataComponentType === 'AskNamed')).toBe(false);
+    expect(p.sent.filter(m => m.type === 'SF_MD_LIST').map(m => m.mdType)).toEqual(['WorkflowFieldUpdate']);
+  });
+  it('a rule read only through its container, and a kind the 🔍 reads by its Tooling id, are not searched: the row says the way out', async () => {
+    const p = page({ types: [{ name: 'AssignmentRule', parent: 'AssignmentRules' }, { name: 'ValidationRule', parent: 'CustomObject' }], members: {} });
+    expect(p._askSpecFor({ name: 'AssignmentRule', parent: 'AssignmentRules' })).toBeNull();
+    expect(p._askSpecFor({ name: 'ValidationRule', parent: 'CustomObject' })).toBeNull();
+    const scan = { deps: [] };
+    await p._askJoin(scan, ['Assignment Rules']);
+    expect(scan.deps).toHaveLength(1);
+    expect(scan.deps[0].MetadataComponentType).toBe('AskNamed');
+    expect(scan.deps[0]._how).toContain('What to do: in Setup, type “Assignment Rules” in Quick Find');
+    expect(p.sent.some(m => m.type === 'SF_MD_LIST')).toBe(false);
+  });
+  it('a kind the engine does not hold: this org\'s component gets a row of a described kind, a package\'s is listed with _pkg', async () => {
+    const p = page({ types: [{ name: 'MilestoneType', directoryName: 'milestoneTypes', suffix: 'milestoneType' }],
+      members: { MilestoneType: [{ fullName: 'First_Reply', xml: uses }, { fullName: 'acme__First_Reply', xml: uses, namespacePrefix: 'acme', manageableState: 'installed' }] } });
+    const scan = { deps: [] };
+    expect(await p._askJoin(scan, ['Milestone Types'])).toBe(2);
+    expect(scan.deps.map(d => [d.MetadataComponentType, d._fullName, d._pkg || ''])).toEqual([['AskMd_MilestoneType', 'First_Reply', ''], ['AskMd_MilestoneType', 'acme__First_Reply', 'acme']]);
+    expect(p.env.TYPE_CFG.AskMd_MilestoneType.label).toBe('Milestone Type — named by Salesforce');
+    // asked again: nothing is added twice
+    expect(await p._askJoin(scan, ['Milestone Types'])).toBe(0);
+    expect(scan.deps).toHaveLength(2);
+  });
+  it('two asks that search at the same time do not list a component twice', async () => {
+    const p = page({ types: [{ name: 'MilestoneType', directoryName: 'milestoneTypes', suffix: 'milestoneType' }], members: { MilestoneType: [{ fullName: 'First_Reply', xml: uses }] } });
+    const scan = { deps: [] };
+    await Promise.all([p._askFind(scan, { line: 'Milestone Types' }), p._askJoin(scan, ['Milestone Types']), p._askJoin(scan, ['Milestone Types'])]);
+    expect(scan.deps.filter(d => d._fullName === 'First_Reply')).toHaveLength(1);
+  });
+  it('more components than are read: the field\'s own object goes first, and a row says the rest was not read', async () => {
+    const many = [];
+    for (let i = 0; i < 320; i++) many.push({ fullName: `Account.U${i}`, xml: clean });
+    many.push({ fullName: 'Case.Set_Tag', xml: uses });
+    expect(F.fcAskOrder(many, 'case')[0].fullName).toBe('Case.Set_Tag');
+    expect(F.fcAskOrder(many, 'Case')).toHaveLength(321);
+    const p = page({ types: [{ name: 'WorkflowFieldUpdate', parent: 'Workflow' }], members: { WorkflowFieldUpdate: many } });
+    const scan = { deps: [] };
+    await p._askJoin(scan, ['Field Updates']);
+    expect(scan.deps.map(d => d.MetadataComponentType)).toEqual(['WorkflowFieldUpdate', 'AskNamed']);
+    expect(scan.deps[1]._how).toContain('Only 300 of the org’s 321 WorkflowFieldUpdate components were read here (the ones of Case first)');
+    expect(scan.deps[1]._how).toContain('What to do: in Setup');
+    expect(p.sent.filter(m => m.type === 'SF_MD_READ')).toHaveLength(30);
   });
 });
