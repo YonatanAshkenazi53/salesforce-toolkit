@@ -338,6 +338,28 @@ function sftkUndoRowCap(mode) {
   return mode === 'insert' ? 250000 : sftkUndoMaxRows();
 }
 
+// ── A RESTORE POINT THAT DOES NOT READ THE TARGET (2026-12-14, volume above 100,000) ──
+// An insert-only run can only create records, so the list of the records it created is a complete restore point
+// for that object, whatever the object holds in the target. It is taken where the Id image cannot be: the target
+// object holds more rows than sftkUndoRowCap('insert'). The engine keeps the list (background.js,
+// sftkRunCreatedWant), up to the same number of records; a roll back reads and deletes exactly those.
+// What it does NOT know: a record whose write Salesforce never confirmed (a Bulk upload that failed) is not on the
+// list, so a roll back leaves it in the target — said when the list is saved.
+function sftkUndoCreatedOnly(mode, count) {
+  return mode === 'insert' && Number(count) > sftkUndoRowCap('insert');
+}
+
+// PURE. What the engine's list makes of such an object once the run is over.
+// got = result.createdIds[objType] = { ids, total } · sum = the run's summary of the object
+// → { ok: true, ids, unconfirmed } | { ok: false, why }
+function sftkUndoCreatedVerdict(got, sum) {
+  const N = n => Number(n || 0).toLocaleString('en-US');
+  if (!got || !Array.isArray(got.ids) || typeof got.total !== 'number') return { ok: false, why: 'the run ended without handing over the list of the records it created' };
+  if (got.total > got.ids.length) return { ok: false, why: `the run created ${N(got.total)} records, more than the ${N(got.ids.length)} a restore point lists` };
+  const unconfirmed = (Number(sum && sum.unconfirmed) || 0) + (Number(sum && sum.notProcessed) || 0);
+  return { ok: true, ids: got.ids, unconfirmed };
+}
+
 // What reading an image costs, stated BEFORE it is read: one COUNT() plus one
 // page per 2,000 rows (Salesforce's default page; wide rows page smaller, so ≈).
 function sftkUndoReadQuote(count) {
@@ -943,6 +965,8 @@ if (typeof globalThis !== 'undefined') {
   globalThis.sftkUndoMergeObjects      = sftkUndoMergeObjects;
   globalThis.sftkUndoFieldsForMode     = sftkUndoFieldsForMode;
   globalThis.sftkUndoRowCap            = sftkUndoRowCap;
+  globalThis.sftkUndoCreatedOnly       = sftkUndoCreatedOnly;
+  globalThis.sftkUndoCreatedVerdict    = sftkUndoCreatedVerdict;
   globalThis.sftkUndoReadQuote         = sftkUndoReadQuote;
   globalThis.sftkUndoEntryFor          = sftkUndoEntryFor;
   globalThis.sftkUndoCardState         = sftkUndoCardState;

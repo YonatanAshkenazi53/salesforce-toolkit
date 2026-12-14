@@ -74,9 +74,20 @@ function sftkRunProgressReduce(state, evt, now) {
     case 'step':
       state.stepIdx = (evt.index || 0) + 1;
       return { step: { index: evt.index || 0, total: evt.total || 0, name: evt.name || '' } };
+    // 2026-12-14: an object above 100,000 records is worked through in parts (background.js,
+    // executeProfileTransferParts). The card's numbers are those of the part being written; this says which part
+    // it is and how many records the earlier parts sent.
+    case 'part': {
+      const c = _sftkRunCard(state, evt.obj, now);
+      c.part = { n: Number(evt.part) || 1, of: Number(evt.parts) || 1, before: Number(evt.before) || 0, all: Number(evt.all) || 0 };
+      c.partFresh = true;   // the engine call that follows opens this card with 'node'
+      return { card: c };
+    }
     case 'node': {
       const c = _sftkRunCard(state, evt.obj, now);
       c.mode = 'read'; c.state = 'reading';
+      // a later engine call of the run that is not a part of this object: the card says no part
+      if (c.partFresh) c.partFresh = false; else c.part = null;
       // the same object in a later engine call of this run: the card is open again
       c.finished = false; c.endedOpen = false; c.error = ''; c.afterDone = false;
       c.unconfirmed = 0; c.writeRefused = false;
@@ -188,7 +199,8 @@ function sftkRunProgressCardText(c, now) {
   now = now || Date.now();
   const since = c.writeStartedAt || c.startedAt;
   const elapsedMs = Math.max(0, (c.finished ? c.lastAt : now) - since);
-  const out = { icon: '⏳', title: c.obj, stateText: '', timeText: '', numsText: '', pct: 0, failPct: 0, alive: true };
+  const inParts = !!(c.part && c.part.of > 1);
+  const out = { icon: '⏳', title: inParts ? `${c.obj} · part ${sftkRunFmtN(c.part.n)} of ${sftkRunFmtN(c.part.of)}` : c.obj, stateText: '', timeText: '', numsText: '', pct: 0, failPct: 0, alive: true };
   // the browser's raw network token ("Failed to fetch") in words — sftk-friendly-error.js, when it is loaded
   const words = m => (typeof sftkNetworkWords === 'function' ? sftkNetworkWords(m) : String(m));
   if (c.mode === 'read') {
@@ -300,6 +312,8 @@ function sftkRunProgressCardText(c, now) {
   // "150 / 150 written" over a call that threw is untrue: those records were SENT
   const verbN = unc ? 'sent' : verb;
   out.numsText = total ? `${sftkRunFmtN(done)} / ${sftkRunFmtN(total)} ${verbN}${done ? tail : ''}` : (done ? `${sftkRunFmtN(done)} ${verbN}` : '');
+  // in parts: the numbers above are this part's; the earlier parts are said beside them
+  if (inParts && c.part.before > 0) out.numsText = `${out.numsText ? out.numsText + ' · ' : ''}${sftkRunFmtN(c.part.before)} of ${sftkRunFmtN(c.part.all)} sent in the earlier part(s)`;
   if (c.finished) out.alive = false;
   return out;
 }
