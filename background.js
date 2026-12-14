@@ -847,12 +847,15 @@ function sftkPiiClaimValue(reg, space, hex, make, srcValue) {
 // kept is dropped by sftkPiiClaim itself (sp.M !== M): its slots would read as other names.
 function sftkPiiRegPack(reg) {
   const spaces = {}, vals = {};
+  let people = null;
   for (const k of Object.keys(reg || {})) {
     const sp = reg[k]; if (!sp || !sp.own || !sp.own.size) continue;
+    // the people held by their e-mail address (see "THE SAME PERSON ON TWO OBJECTS" in sftkPiiMaskRows)
+    if (sp.ppl) { const flat = []; for (const [key, e] of sp.own) flat.push(key, e[0], e[1], e[2], e[3]); people = { objs: sp.objs || [], doms: sp.doms || [], own: flat }; continue; }
     const own = []; for (const [t, key] of sp.own) own.push(t, key);
     if (sp.vals) vals[k] = own; else spaces[k] = { M: sp.M, step: sp.step, n0: sp.n0, own };
   }
-  return { v: 1, spaces, vals };
+  return { v: 1, spaces, vals, ...(people ? { people } : {}) };
 }
 function sftkPiiRegUnpack(data, into) {
   const reg = into || {};
@@ -871,6 +874,12 @@ function sftkPiiRegUnpack(data, into) {
     const own = new Map();
     for (let i = 0; i < l.length; i += 2) own.set(String(l[i]), Number(l[i + 1]));
     reg[k] = { vals: true, own, full: 0, moved: 0 };
+  }
+  const pp = data && data.v === 1 && data.people && typeof data.people === 'object' ? data.people : null;
+  if (pp && Array.isArray(pp.own) && pp.own.length % 5 === 0 && Array.isArray(pp.objs) && Array.isArray(pp.doms)) {
+    const own = new Map();
+    for (let i = 0; i < pp.own.length; i += 5) own.set(Number(pp.own[i]), [Number(pp.own[i + 1]), Number(pp.own[i + 2]), Number(pp.own[i + 3]), Number(pp.own[i + 4])]);
+    reg.people = { ppl: true, own, objs: pp.objs.map(String), doms: pp.doms.map(String), joined: 0 };
   }
   return reg;
 }
@@ -894,8 +903,9 @@ function sftkPiiPersona(hex, hebrew, reg, avoid) {
   // lists, so two people with two Hebrew names never share an address
   const lat = hebrew ? sftkPiiNameAt(t, false) : me;
   const company = pick(L.company, 16);
+  // slot = the place this persona holds in the name space (sftkPiiNameAt reads the same names from it)
   return { first: me.first, last: me.last, firstLatin: lat.first, lastLatin: lat.last, company, gender: me.gender,
-    domain: company.toLowerCase().replace(/[^a-z0-9]+/g, '') + '.invalid' };
+    domain: company.toLowerCase().replace(/[^a-z0-9]+/g, '') + '.invalid', slot: t };
 }
 
 // What a record's persona hashes over: the name parts when the record has
@@ -1547,9 +1557,46 @@ async function sftkPiiMaskRows(recs, objectApi, rules, salt, cache, reg, plain) 
       const phex = await sftkPiiHashHex(seed, salt);
       // only a record with name parts holds a place in the register — the constant seed of a nameless record is nobody
       const named = /^persona\|/.test(seed);
-      const persona = sftkPiiPersona(phex, hebrew, named ? (reg || null) : null,
-        { first: r.FirstName, last: r.LastName, full: r.Name || [r.FirstName, r.LastName].filter(Boolean).join(' ') });
-      const domain = dseed ? sftkPiiPersona(await sftkPiiHashHex(dseed, salt), false).domain : persona.domain;
+      // THE SAME PERSON ON TWO OBJECTS (owner 2026-12-02, Org Seeder: a person who is a Contact and a Lead). Measured
+      // before (test/person-seed-1211): the same first and last name already gave one blended name on both objects,
+      // but the e-mail differed after the @ (the Contact's Account, the Lead's Company), and a name written another
+      // way ("Dan" / "Daniel") gave two names. THE RULE: two records of two DIFFERENT objects that hold the same
+      // Email (trimmed, capital letters ignored) are one person. The first of them a run meets holds the address in
+      // the kept table (reg.people: 52 bits of the salted hash of the address -> object, name slot, script, e-mail
+      // domain - never a source value); the record of the other object takes that name and that domain instead of
+      // its own. Records of the SAME object never follow each other, and a record whose address nobody else holds
+      // reads its own seed exactly as before, so a Contact only or a Lead only keeps every value it was given
+      // (pinned in test/person-link-1214). Not followed, each with its own seed as before: a holder whose name is in
+      // the other script (Hebrew / Latin), and a holder's blended name that reads as this record's real one.
+      let persona = null, domain = null;
+      const mail = (named && reg) ? String(r.Email == null ? '' : r.Email).trim().toLowerCase() : '';
+      let ppl = null, pkey = 0, pheld = null;
+      if (mail && mail.indexOf('@') > 0) {
+        ppl = (reg.people && reg.people.ppl) ? reg.people : (reg.people = { ppl: true, own: new Map(), objs: [], doms: [], joined: 0 });
+        pkey = parseInt((await sftkPiiHashHex('person|' + mail, salt)).slice(0, 13), 16);
+        pheld = ppl.own.get(pkey) || null;
+        if (pheld && ppl.objs[pheld[0]] !== String(objectApi) && !!pheld[2] === !!hebrew && ppl.doms[pheld[3]]) {
+          const c = sftkPiiNameAt(pheld[1], !!hebrew), lat = hebrew ? sftkPiiNameAt(pheld[1], false) : c;
+          const low = x => String(x == null ? '' : x).trim().toLowerCase();
+          const full = low(r.Name || [r.FirstName, r.LastName].filter(Boolean).join(' '));
+          if (low(c.first) !== low(r.FirstName) && low(c.last) !== low(r.LastName) && low(c.first + ' ' + c.last) !== full) {
+            persona = { first: c.first, last: c.last, firstLatin: lat.first, lastLatin: lat.last, gender: c.gender, slot: pheld[1] };
+            domain = ppl.doms[pheld[3]];
+            ppl.joined = (ppl.joined || 0) + 1;
+          }
+        }
+      }
+      if (!persona) {
+        persona = sftkPiiPersona(phex, hebrew, named ? (reg || null) : null,
+          { first: r.FirstName, last: r.LastName, full: r.Name || [r.FirstName, r.LastName].filter(Boolean).join(' ') });
+        domain = dseed ? sftkPiiPersona(await sftkPiiHashHex(dseed, salt), false).domain : persona.domain;
+        // the first record that holds an address keeps it: a later one of the same object never takes it over
+        if (ppl && !pheld && typeof persona.slot === 'number') {
+          let oi = ppl.objs.indexOf(String(objectApi)); if (oi < 0) oi = ppl.objs.push(String(objectApi)) - 1;
+          let di = ppl.doms.indexOf(domain); if (di < 0) di = ppl.doms.push(domain) - 1;
+          ppl.own.set(pkey, [oi, persona.slot, hebrew ? 1 : 0, di]);
+        }
+      }
       ctx = { persona, domain, reg: reg || null };
       ctxKey = '|' + seed + '|' + (dseed || '');
     }
@@ -1598,7 +1645,8 @@ async function sftkPiiMaskRows(recs, objectApi, rules, salt, cache, reg, plain) 
 // field is read again by Id - and blends them with the same rules, salt and table of names. Nothing is written: the
 // table is read, never saved, as in a dry run. rows[i] = { Field: { value, action } } for the covered fields that
 // are blended, emptied or fixed; a field the source holds empty is absent.
-const SFTK_PII_PERSONA_FIELDS = ['FirstName', 'LastName', 'Name', 'AccountId', 'Company'];
+// Email: the same person on two objects is known by it (see "THE SAME PERSON ON TWO OBJECTS" in sftkPiiMaskRows)
+const SFTK_PII_PERSONA_FIELDS = ['FirstName', 'LastName', 'Name', 'AccountId', 'Company', 'Email'];
 // PURE. The row the run's engine would see: persona fields the run never reads are dropped, and so is the Account
 // relationship a scan carries (the run holds the id only).
 function sftkPiiRunShapedRow(row, copyFields) {
@@ -4395,13 +4443,15 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
   if (piiNamesNote) diagnostics.push(piiNamesNote);
   {
     // the register holds names (people, companies) and, since 2026-12-02, values (IDs, numbers, addresses)
-    const sum = (vals, f) => Object.keys(piiReg).reduce((a, k) => a + ((piiReg[k] && !!piiReg[k].vals === vals && f(piiReg[k])) || 0), 0);
+    const sum = (vals, f) => Object.keys(piiReg).reduce((a, k) => a + ((piiReg[k] && !piiReg[k].ppl && !!piiReg[k].vals === vals && f(piiReg[k])) || 0), 0);
     const held = sum(false, s => s.own && s.own.size), moved = sum(false, s => s.moved), full = sum(false, s => s.full);
     const vHeld = sum(true, s => s.own && s.own.size), vMoved = sum(true, s => s.moved), vFull = sum(true, s => s.full);
     if (held) diagnostics.push(`🎭 names: ${held.toLocaleString('en-US')} different people and companies hold a blended name of their own in this target${moved ? ` (${moved.toLocaleString('en-US')} took the next free name in this run)` : ''}`);
     if (full) diagnostics.push(`🎭 names: ${full.toLocaleString('en-US')} value(s) share a blended name with another — the name lists ran out. Split the run by object, or use the treatment "pseudonym" for that field`);
     if (vHeld) diagnostics.push('🎭 values: ' + vHeld.toLocaleString('en-US') + ' different source values (ID and phone numbers, card and account numbers, e-mail addresses, streets, codes) hold a blended value of their own in this target' + (vMoved ? ' (' + vMoved.toLocaleString('en-US') + ' took another value in this run: their first was held by a different source value)' : ''));
     if (vFull) diagnostics.push('🎭 values: ' + vFull.toLocaleString('en-US') + ' value(s) share a blended value with another — the field is too short to hold this many different values (a field of 3 digits holds 1,000). Where the target field must be unique, lengthen the field or leave it out of blending');
+    const joined = (piiReg.people && piiReg.people.joined) || 0;
+    if (joined) diagnostics.push('🎭 same person: ' + joined.toLocaleString('en-US') + ' record(s) took the blended name of a record of another object that holds the same e-mail address (a Contact and a Lead of one person). Two people who share one address read as one person: give each an address of their own in the source if they must get two names');
     if (!PROBE && piiNamesKey && (held || vHeld)) {
       try { await chrome.storage.local.set({ [piiNamesKey]: sftkPiiRegPack(piiReg) }); }
       catch (e) { diagnostics.push(`🎭 the table of names could not be saved (${(e && e.message) || e}) — the next run may give some people another blended name. Free browser storage and run again`); }

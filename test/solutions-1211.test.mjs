@@ -88,6 +88,7 @@ const LIST = [
   [BG, 'hold a blended value of their own in this target', null, 'a count'],
   [BG, 'share a blended value with another — the field is too short', 'lengthen the field or leave it out of blending'],
   [BG, 'the table of names could not be saved', 'Free browser storage and run again'],
+  [BG, 'took the blended name of a record of another object that holds the same e-mail address', 'give each an address of their own in the source if they must get two names'],
   [BG, '📎 files NOT transferred — a PII policy is active', 'Upload them in the target by hand if they are needed there.'],
   [BG, 'file link(s) point at records outside this run', 'deploy those records to bring their files'],
   [BG, 'larger than the ~35MB REST ceiling', 'Upload those in the target by hand.'],
