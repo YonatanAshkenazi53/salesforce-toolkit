@@ -3562,6 +3562,8 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
           }
           if (result.success) {
             idMap[recs[i + j].Id] = result.id; ok++;
+            // 2026-12-14: the run's own list of the records it CREATED, for the objects a page asked for (sftkRunCreatedWant)
+            { const cr = !PROBE && result.created !== false && globalThis.__sftkRunCreated && globalThis.__sftkRunCreated[objType]; if (cr) { cr.total++; if (cr.ids.length < cr.cap) cr.ids.push(result.id); } }
             if (result.created === true) upsCreated++;
             else if (result.created === false) upsUpdated++;
             transferredSourceIds.push(recs[i + j].Id);
@@ -4432,6 +4434,218 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
   };
 }
 
+// ═══ ONE RUN IN PARTS (2026-12-14, the row "Volume above 100,000 records of an object in one run") ═══════════
+// executeProfileTransfer reads every record of an object, builds every payload and holds both until the object is
+// written: its memory grows with the object. 100,000 records in one call is what was run live (2026-11-30). A root
+// object with more is worked through in PARTS of that size, one call of the same engine each, in Id order (keyset):
+// hand-picked records are cut into parts by Id; a filtered object is read Ids-only, a part at a time, and each part
+// is the filter plus an Id range. The parts share the run's id map and its waiting lookups, so a child or a lookup
+// that points at a record of an earlier part is linked as in one call. Each part's result is kept (result.parts) and
+// the counts of the run are their sums. Not in parts: a dry run (its own limits), a run whose child objects carry
+// hand-picked records (they could not be dealt to the parts without reading them all), the root object again below
+// itself, and a filter with its own ORDER BY / LIMIT — those go in one call, as before.
+function sftkRunPartSize() { return 100000; }
+
+// PURE. Why a run is NOT worked through in parts ('' = it may be).
+function sftkRunPartsWhy(profile) {
+  const t = profile && profile.tree;
+  const rootObj = t && (t.objectType || t.childSObject);
+  if (!rootObj) return 'no tree';
+  if (profile.probe === true) return 'dry run';
+  const picked = n => Array.isArray(n.recordIds) && n.recordIds.filter(Boolean).length > 0;
+  let kidPicks = false, again = false;
+  const walk = n => { for (const c of (n.children || [])) { if (picked(c)) kidPicks = true; if ((c.objectType || c.childSObject) === rootObj) again = true; walk(c); } };
+  walk(t);
+  if (kidPicks) return 'child picks';
+  if (again) return 'same object below';
+  if (!picked(t) && /\b(order\s+by|limit|offset)\b/i.test(String(t.where || ''))) return 'filter order';
+  return '';
+}
+
+// PURE. Hand-picked ids → parts of at most `size`, each id once, in Id order (every part is an Id range).
+function sftkRunPartsOf(ids, size) {
+  const n = Math.max(1, Math.floor(Number(size)) || 1);
+  const list = [...new Set((ids || []).filter(Boolean).map(String))].sort();
+  const out = [];
+  for (let i = 0; i < list.length; i += n) out.push(list.slice(i, i + n));
+  return out;
+}
+
+// PURE. The record filter of one part of a filtered object: the user's filter, and the Ids after `after` up to `last`.
+function sftkRunPartWhere(where, after, last) {
+  const idOk = v => /^[a-zA-Z0-9]{15,18}$/.test(String(v || ''));
+  const range = [idOk(after) ? `Id > '${after}'` : '', idOk(last) ? `Id <= '${last}'` : ''].filter(Boolean).join(' AND ');
+  const w = String(where || '').trim();
+  return w && range ? `(${w}) AND ${range}` : (w || range);
+}
+
+// PURE. Folds one part's summary of an object into the run's (acc = null for the first part). Counts are summed;
+// the lists keep what one call keeps (2,000 ids, 200 links, 100,000 pairs); an object is "skipped" only when every
+// part skipped it, and "the write call was refused" only when that is so in every part that has unconfirmed records.
+function sftkRunPartsMergeObj(acc, s) {
+  if (!s || typeof s !== 'object') return acc || null;
+  const first = !acc, a = acc || {};
+  const SUM = ['created', 'failed', 'personContactsSkipped', 'upsertCreated', 'upsertUpdated', 'notProcessed', 'unconfirmed',
+    'lateLinked', 'connected', 'connectFailed', 'connectOrphaned', 'maskedOf', 'maskedPlain'];
+  const LISTS = { transferredSourceIds: 2000, idPairs: 100000, targetRecords: 200, failedSourceIds: 2000, unconfirmedSourceIds: 2000 };
+  const addNums = (x, y) => { const o = Object.assign({}, x || {}); for (const k of Object.keys(y || {})) o[k] = typeof y[k] === 'number' ? (Number(o[k]) || 0) + y[k] : (o[k] === undefined ? y[k] : o[k]); return o; };
+  const addHits = (x, y) => { const o = Object.assign({}, x || {}); for (const k of Object.keys(y || {})) { const p = o[k] || { n: 0, fields: [] }; o[k] = { n: (Number(p.n) || 0) + (Number(y[k] && y[k].n) || 0), fields: [...new Set([...(p.fields || []), ...((y[k] && y[k].fields) || [])])] }; } return o; };
+  const uncBefore = Number(a.unconfirmed) || 0;
+  for (const k of Object.keys(s)) {
+    const v = s[k];
+    if (SUM.includes(k)) a[k] = (Number(a[k]) || 0) + (Number(v) || 0);
+    else if (LISTS[k]) { const L = a[k] = a[k] || []; for (const x of (Array.isArray(v) ? v : [])) { if (L.length >= LISTS[k]) break; L.push(x); } }
+    else if (k === 'skippedFields') a[k] = [...new Set([...(a[k] || []), ...(Array.isArray(v) ? v : [])])];
+    else if (k === 'viaBulk') a[k] = !!(a[k] || v);
+    else if (k === 'masked' || k === 'files') a[k] = addNums(a[k], v);
+    else if (k === 'maskedByField') { const o = a[k] = a[k] || {}; for (const f of Object.keys(v || {})) o[f] = addNums(o[f], v[f]); }
+    else if (k === 'verified') a[k] = { checked: (Number(a[k] && a[k].checked) || 0) + (Number(v && v.checked) || 0), found: (Number(a[k] && a[k].found) || 0) + (Number(v && v.found) || 0), sampled: !!((a[k] && a[k].sampled) || (v && v.sampled)) };
+    else if (k === 'piiAudit') { const p = a[k] || {}; a[k] = { records: (Number(p.records) || 0) + (Number(v && v.records) || 0), sampled: (Number(p.sampled) || 0) + (Number(v && v.sampled) || 0), fields: Math.max(Number(p.fields) || 0, Number(v && v.fields) || 0), hits: addHits(p.hits, v && v.hits), expected: addHits(p.expected, v && v.expected) }; }
+    else if (k === 'skipped' || k === 'writeRefused') continue;   // decided below
+    else if (a[k] === undefined) a[k] = v;   // viaUpsert, stampedWith, writeError, error: the first one said
+  }
+  a.created = Number(a.created) || 0; a.failed = Number(a.failed) || 0;
+  if ((first || a.skipped === true) && s.skipped === true) a.skipped = true; else delete a.skipped;
+  if (Number(s.unconfirmed) > 0) { if ((uncBefore === 0 || a.writeRefused === true) && s.writeRefused === true) a.writeRefused = true; else delete a.writeRefused; }
+  return a;
+}
+
+// PURE. The lines of every part as one list: a line that several parts said is said once; notes (ℹ) first, as one
+// call gives them, and at most 30 of them so the failures keep their place among the 50 lines a result carries.
+function sftkRunPartsLines(lists) {
+  const seen = new Set(), notes = [], errs = [];
+  for (const l of (lists || [])) for (const e of (l || [])) { const t = String(e); if (seen.has(t)) continue; seen.add(t); (t.startsWith('ℹ') ? notes : errs).push(t); }
+  return { lines: [...notes.slice(0, 30), ...errs].slice(0, 50), failures: errs.filter(e => !e.includes('ℹ')).length };
+}
+
+// PURE. Lookups that waited for a record of a later part and never found it — the engine's own line for them
+// (a run with no multi-step ledger says it at its end).
+function sftkRunPartsLateLines(lateRefs) {
+  const by = new Map();
+  for (const d of (lateRefs || [])) {
+    if (!d || !d.objType) continue;
+    const g = by.get(d.objType) || { n: 0, fields: new Map(), objs: new Set() };
+    g.n++; g.fields.set(d.tgtField, (g.fields.get(d.tgtField) || 0) + 1); if (d.refObj) g.objs.add(d.refObj);
+    by.set(d.objType, g);
+  }
+  return [...by].map(([o, g]) => `⚠ ${o}: ${g.n} lookup value(s) left empty (${[...g.fields].map(([f, n]) => `${f} ×${n}`).join(', ')}) — the ${[...g.objs].join(', ')} record they point at is neither in the target nor created by this run. Deploy it first, or widen this deployment to include it.`);
+}
+
+// PURE. The collector of the records a run creates, for the objects a page asks for (message.createdFor): the Ids
+// of up to `cap` created records an object, and how many there were in all. null = nothing asked for.
+function sftkRunCreatedWant(objs, cap) {
+  const names = [...new Set((Array.isArray(objs) ? objs : []).filter(o => typeof o === 'string' && /^[A-Za-z][A-Za-z0-9_]*$/.test(o)))];
+  if (!names.length) return null;
+  const c = Number(cap) > 0 ? Math.min(Math.floor(Number(cap)), 1000000) : 250000;
+  const out = {};
+  for (const o of names) out[o] = { ids: [], total: 0, cap: c };
+  return out;
+}
+
+// The engine entry of a run: one call of executeProfileTransfer, or — a root object above sftkRunPartSize() — one
+// call per part (see the block comment above). Same arguments, same result shape, plus result.parts.
+async function executeProfileTransferParts(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgtSid, sharedIdMap = null, ledger = null, partSize = 0) {
+  const SIZE = Number(partSize) > 0 ? Math.floor(Number(partSize)) : sftkRunPartSize();
+  const N = v => Number(v || 0).toLocaleString('en-US');
+  const root = profile && profile.tree;
+  const objType = root && (root.objectType || root.childSObject);
+  const picks = root && Array.isArray(root.recordIds) ? root.recordIds.filter(Boolean) : [];
+  const why = sftkRunPartsWhy(profile);
+  let total = picks.length;
+  if (!why && !picks.length) {
+    // a filtered object: one COUNT says whether it is above a part (a COUNT that does not answer: one call, as before)
+    total = 0;
+    try {
+      const c = await sfQuery(srcOrgUrl, srcSid, `SELECT COUNT() FROM ${objType}${root.where ? ' WHERE ' + root.where : ''}`, false);
+      if (c && Number.isFinite(c.totalSize)) total = c.totalSize;
+    } catch (_) { total = 0; }
+  }
+  if (why || total <= SIZE) {
+    const res = await executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgtSid, sharedIdMap, ledger);
+    if (why && why !== 'dry run' && why !== 'no tree' && picks.length > SIZE && res && Array.isArray(res.errors)) {
+      const because = why === 'child picks' ? 'a child object of this run carries hand-picked records' : `${objType} is also an object below itself in this deployment`;
+      res.errors.unshift(`ℹ ${objType}: ${N(picks.length)} records were read and written in one piece, not in parts of ${N(SIZE)}, because ${because} — the browser held all of them at once. To have a large object worked through in parts, deploy ${objType} in a run of its own and its child objects after it.`);
+    }
+    return res;
+  }
+
+  const own = !ledger;   // no multi-step run behind this call: the parts share a ledger of their own
+  const idMap = sharedIdMap || (ledger && ledger.idMap) || {};
+  const led = ledger || { idMap, lateRefs: [] };
+  const pickParts = picks.length ? sftkRunPartsOf(picks, SIZE) : null;
+  const all = pickParts ? pickParts.reduce((n, p) => n + p.length, 0) : total;
+  const est = pickParts ? pickParts.length : Math.ceil(total / SIZE);
+  const startedAt = new Date().toISOString();
+  const summary = {}, lineLists = [], parts = [], lookupDups = [];
+  let after = '', sent = 0, last = null, stop = '', k = 0;
+  for (;;) {
+    if (k > 0 && typeof _runCancelled !== 'undefined' && _runCancelled) { stop = 'stopped'; break; }
+    let partProfile, n, to;
+    if (pickParts) {
+      if (k >= pickParts.length) break;
+      const ids = pickParts[k];
+      n = ids.length; to = ids[n - 1];
+      partProfile = { ...profile, tree: { ...root, recordIds: ids } };
+    } else {
+      // keyset by Id: the Ids of the next part only — the records themselves are read by the part's own call
+      const w = sftkRunPartWhere(root.where, after, '');
+      let ids = null;
+      try {
+        const r = await sfQueryAll(srcOrgUrl, srcSid, `SELECT Id FROM ${objType}${w ? ' WHERE ' + w : ''} ORDER BY Id LIMIT ${SIZE}`, false);
+        if (r && r.incomplete) stop = `the read of part ${k + 1} came back incomplete (${r.incomplete.got} of ${r.incomplete.expected} Ids arrived)`;
+        else ids = ((r && r.records) || []).map(x => x && x.Id).filter(Boolean);
+      } catch (e) { stop = `the read of part ${k + 1} failed (${(e && e.message) || e})`; }
+      if (stop) { if (k === 0) throw new Error(`${objType}: ${stop}. Nothing was written. Run again; if it repeats, export a 🐞 debug report.`); break; }
+      if (!ids.length) break;
+      n = ids.length; to = ids[n - 1];
+      partProfile = { ...profile, tree: { ...root, where: sftkRunPartWhere(root.where, after, to), recordIds: null } };
+    }
+    k++;
+    postRunProgress({ phase: 'part', obj: objType, part: k, parts: Math.max(est, k), before: sent, all: Math.max(all, sent + n) });
+    let res;
+    try { res = await executeProfileTransfer(partProfile, srcOrgUrl, srcSid, tgtOrgUrl, tgtSid, idMap, led); }
+    catch (e) {
+      if (k === 1) throw e;   // nothing was written: the same refusal one call gives
+      stop = `part ${k} could not start (${(e && e.message) || e})`; k--;
+      break;
+    }
+    const s = (res && res.summary && res.summary[objType]) || {};
+    for (const [o, so] of Object.entries((res && res.summary) || {})) summary[o] = sftkRunPartsMergeObj(summary[o] || null, so);
+    lineLists.push((res && res.errors) || []);
+    for (const d of ((res && res.lookupDups) || [])) if (lookupDups.length < 20) lookupDups.push(d);
+    parts.push({ part: k, records: n, lastId: to, created: Number(s.created) || 0, failed: Number(s.failed) || 0,
+      ...(s.unconfirmed ? { unconfirmed: s.unconfirmed } : {}), ...(s.notProcessed ? { notProcessed: s.notProcessed } : {}),
+      ...(s.error ? { error: String(s.error).slice(0, 300) } : {}), status: (res && res.status) || 'failed' });
+    sent += n; after = to; last = res;
+    if (res && res.cancelled) { stop = 'stopped'; break; }       // the engine's own line says how far that part got
+    if (s.error || s.writeError) { stop = 'failed'; break; }      // the next part would meet the same failure
+    if (!pickParts && n < SIZE) break;
+  }
+  if (!parts.length) return executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgtSid, sharedIdMap, ledger);
+
+  const head = [`ℹ ${objType}: ${N(sent)} record(s) worked through in ${parts.length} part(s) of up to ${N(SIZE)}, one after the other in Id order, so the browser holds one part at a time — ${parts.slice(0, 12).map(p => `part ${p.part}: ${N(p.created)} written${p.failed ? `, ${N(p.failed)} failed` : ''}${p.unconfirmed ? `, ${N(p.unconfirmed)} not confirmed` : ''}${p.notProcessed ? `, ${N(p.notProcessed)} not processed` : ''}`).join('; ')}${parts.length > 12 ? '; …' : ''}.`];
+  const tail = [];
+  const left = Math.max(0, all - sent);
+  if (stop && left > 0) {
+    const how = pickParts
+      ? 'press 🔄 Rescan and deploy again — the records already written are matched there, the rest are still listed under Insert'
+      : `run again for the rest with "Id > '${after}'" added to the record filter (or with the write mode Upsert, so a record already written is not written twice)`;
+    tail.push(`${objType}: the run stopped ${stop === 'stopped' || stop === 'failed' ? `in part ${k} of ${Math.max(est, k)}` : `after part ${k} of ${Math.max(est, k)} (${stop})`} — ${pickParts ? '' : 'about '}${N(left)} record(s) of the part(s) after it were not sent${after ? ` (the records with an Id after ${after})` : ''}. To write them: sort out what stopped the run (the ${objType} lines above), then ${how}.`);
+  }
+  if (own && led.lateRefs.length) for (const l of sftkRunPartsLateLines(led.lateRefs)) tail.push(l);
+  const merged = sftkRunPartsLines([head, ...lineLists, tail]);
+  return {
+    profileId: profile.id, profileName: profile.name,
+    startedAt, completedAt: new Date().toISOString(),
+    sourceOrg: srcOrgUrl, targetOrg: tgtOrgUrl,
+    status: merged.failures === 0 ? 'success' : (Object.values(summary).some(s => s && s.created > 0) ? 'partial' : 'failed'),
+    ...(last && last.cancelled ? { cancelled: true, stopped: last.stopped } : {}),
+    summary, errors: merged.lines,
+    ...(lookupDups.length ? { lookupDups } : {}),
+    parts
+  };
+}
+
 // Run an ordered list of saved profiles as one pipeline against a single
 // org pair, threading ONE idMap through every step so cross-profile lookups
 // remap (e.g. CPQ: a "Price Rules" profile, then a "Lookup Queries" profile
@@ -5145,13 +5359,20 @@ async function dispatchMessage(message) {
       if (!_beginRun('transfer')) return { error: SFTK_RUN_BUSY, busy: true, status: 'failed', summary: {}, errors: [SFTK_RUN_BUSY] };
       try {
         const ledger = message.runId ? _runLedger(String(message.runId)) : null;
-        return await executeProfileTransfer(
+        // 2026-12-14: a root object above sftkRunPartSize() goes in parts; createdFor = the objects whose restore
+        // point is the list of what this run creates (studio-undo.js), answered as result.createdIds
+        // (typeof: a harness that slices this entry alone runs the one call, as before)
+        const want = typeof sftkRunCreatedWant === 'function' ? sftkRunCreatedWant(message.createdFor, message.createdCap) : null;
+        globalThis.__sftkRunCreated = want;
+        const res = await (typeof executeProfileTransferParts === 'function' ? executeProfileTransferParts : executeProfileTransfer)(
           message.profile,
           message.srcOrgUrl, message.srcSid,
           message.tgtOrgUrl, message.tgtSid,
           ledger ? ledger.idMap : null, ledger
         );
-      } finally { _endRun(); }
+        if (want && res && typeof res === 'object') res.createdIds = want;
+        return res;
+      } finally { globalThis.__sftkRunCreated = null; _endRun(); }
     }
     case 'SF_RUN_LEDGER_CLOSE':
       return _runLedgerClose(String(message.runId || ''));
@@ -6579,6 +6800,11 @@ function sftkBulkCompletedResults(uploadRows, columns, okRows, badRows) {
 function sftkCorrelateBulkResults(uploadRows, columns, successRows, failedRows, missingMsg, missingCode) {
   const key = r => (columns || []).map(c => sftkBulkKeyNorm(r ? r[c] : undefined)).join(String.fromCharCode(1));
   const buckets = new Map();
+  // 2026-12-14 (measured, Node): an Id and an error text are cut out of the result file, and the engine keeps them
+  // for the whole run (the id map, the pairs, the failed list) — a piece of a string holds the WHOLE string, so every
+  // result file of 50 MB stayed in memory until the run ended (about 90 MB for each 100,000 records of 1 KB in the
+  // simulated run of scripts/dev/volume-parts-measure.mjs). A copy of its own lets the file go.
+  const own = v => (v ? (' ' + v).slice(1) : v);
   const push = (r, success) => {
     const k = key(r);
     if (!buckets.has(k)) buckets.set(k, []);
@@ -6588,11 +6814,11 @@ function sftkCorrelateBulkResults(uploadRows, columns, successRows, failedRows, 
       // "N created · M updated" instead of lumping updates in as inserts
       // (load test 2026-08-18: an 1,850-row pure-update upsert read
       // "1850 inserted"). Absent on plain inserts → undefined, not false.
-      ? { id: r['sf__Id'] || null, success: true, errors: [],
+      ? { id: own(r['sf__Id']) || null, success: true, errors: [],
           ...(r['sf__Created'] !== undefined && r['sf__Created'] !== null && r['sf__Created'] !== ''
             ? { created: String(r['sf__Created']).toLowerCase() === 'true' } : {}) }
-      : { id: r['sf__Id'] || null, success: false,
-          errors: [{ message: r['sf__Error'] || 'Bulk API row failed', statusCode: 'BULK_ROW_ERROR' }] });
+      : { id: own(r['sf__Id']) || null, success: false,
+          errors: [{ message: own(r['sf__Error']) || 'Bulk API row failed', statusCode: 'BULK_ROW_ERROR' }] });
   };
   for (const r of (successRows || [])) push(r, true);
   for (const r of (failedRows || [])) push(r, false);

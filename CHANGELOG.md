@@ -485,7 +485,11 @@ Salesforce answered, it says that instead.
   object go in synchronous calls of up to 200 records (the batch size, 1–200). From 2,000
   the run uses Bulk API 2.0, in uploads of 50 MB each; the threshold can be changed per
   deployment. All records of an object are held in the browser's memory while the run
-  works. What has been tested, between two scratch orgs, on a custom object of four fields
+  works. The engine itself reads and writes an object in parts of 100,000 records, one after
+  the other in Id order, and the counts of a run are the sums of its parts; the Deploy page
+  hands it at most what its lists hold, so the limit of a run there is still the lists'.
+  Parts were measured without an org only (a simulated Salesforce: 1,000,000 records in 10
+  parts); above 100,000 nothing was run against a real org. What has been tested, between two scratch orgs, on a custom object of four fields
   with no automation and no duplicate rule: a scan of 100,000 records (40 seconds), a dry
   run of all of them (8 minutes), one run of 100,000 through Bulk in two uploads (under 3
   minutes, none refused), and its rollback (6 minutes, verified). Not tested at that size:

@@ -146,6 +146,9 @@ async function _sftkUndoPruneStore() {
 // ── CAPTURE — the before-image, read before the first write ──────────────
 // opts: { evidenceId, scope: 'run' | 'sequence', profileName, groupId?,
 //         shouldCancel?: () => boolean,
+//         createdList?: true — the caller hands the engine's list of created records over at the end
+//                        (sftkUndoCreatedFinish): an insert-only object too large to read gets that list as its
+//                        restore point instead of none,
 //         legs: [{ orgUrl, sid, objects: [{ objType, depth, mode }] }] }
 // groupId ties a fan-out's legs together for the evidence cap; shouldCancel
 // is polled between objects so a ✋ during a long capture stops it.
@@ -200,6 +203,14 @@ async function sftkUndoCaptureForRun(opts, log) {
           continue;
         }
         const n = cnt.totalSize;
+        // 2026-12-14: an insert-only object too large to read. Its restore point is the list of the records the run
+        // creates — nothing of the target is read. Only for a caller that hands the list over at the end.
+        if (opts && opts.createdList === true && typeof sftkUndoCreatedOnly === 'function' && sftkUndoCreatedOnly(o.mode, n)) {
+          out.objects[o.objType] = { depth: o.depth || 0, mode: o.mode, fields: [], count: 0, rows: [], createdOnly: true, createdPending: true, createdIds: [],
+            label: desc.label || o.objType, undeletable: desc.undeletable !== false, notCovered: [] };
+          say('📸', `${o.objType}: ${n.toLocaleString('en-US')} rows in ${orgLabel(leg.orgUrl)} — more than the ${cap.toLocaleString('en-US')} a restore point reads. This run only inserts into ${o.objType}, so its restore point is the list of the records it creates (up to ${cap.toLocaleString('en-US')}): a roll back deletes exactly those and reads nothing else of ${o.objType}. The list is saved when the run ends; if the run creates more than that, it says so then and ${o.objType} will not be rollback-able — to stay under it, run a filtered part of the object at a time.`);
+          continue;
+        }
         if (n > cap) {
           out.skipped[o.objType] = `${n.toLocaleString('en-US')} rows in ${orgLabel(leg.orgUrl)} — above the ${cap.toLocaleString('en-US')}-row restore-point limit`;
           say('⚠', `📸 ${o.objType}: ${n.toLocaleString('en-US')} rows in ${orgLabel(leg.orgUrl)} — above the ${cap.toLocaleString('en-US')}-row restore-point limit. This run will NOT be rollback-able for ${o.objType}.`, 'ds-prog-warn');
@@ -246,6 +257,9 @@ async function sftkUndoCaptureForRun(opts, log) {
   }
   const stub = sftkUndoEntryFor(evidenceId, legsOut, scope, capturedAt);
   if (stub.status === 'none') return stub;
+  // the objects whose restore point is the list of what the run creates: named to the engine, filled in at the end
+  const createdOnly = legsOut.flatMap(l => Object.keys(l.objects).filter(k => l.objects[k].createdOnly));
+  if (createdOnly.length) stub.createdOnly = [...new Set(createdOnly)];
   try {
     await sftkUndoStorePut({ id: evidenceId, capturedAt, scope, profileName: (opts && opts.profileName) || '',
       ...((opts && opts.groupId) ? { groupId: String(opts.groupId) } : {}), legs: legsOut });
@@ -258,6 +272,63 @@ async function sftkUndoCaptureForRun(opts, log) {
   try { await _sftkUndoPruneStore(); }
   catch (e) { say('ℹ️', `📸 Older restore points could not be pruned (${e?.message || e}) — this run's restore point is stored.`); }
   return stub;
+}
+
+// ── The list of created records goes into the restore point (2026-12-14) ──
+// stub = the History stub of sftkUndoCaptureForRun (changed in place: the object stays, or leaves with its reason);
+// result = the engine's answer (result.createdIds is taken out of it — it is not History's to keep).
+// Never throws: an object whose list cannot be saved is a run WITHOUT a restore point for it, said plainly.
+async function sftkUndoCreatedFinish(stub, result, log) {
+  const say = typeof log === 'function' ? log : () => {};
+  const created = (result && result.createdIds) || null;
+  if (result && typeof result === 'object') delete result.createdIds;
+  const objs = (stub && Array.isArray(stub.createdOnly)) ? stub.createdOnly : [];
+  if (!objs.length || !stub.evidenceId) return stub;
+  const N = n => Number(n || 0).toLocaleString('en-US');
+  const byHand = o => `to take this run's ${o} out of the target, list ${o} there by Created Date and Created By (the time of this run, your user) and delete them, or refresh the sandbox`;
+  let ev = null;
+  try { ev = await sftkUndoStoreGet(stub.evidenceId); } catch (_) { ev = null; }
+  const slots = o => ((ev && ev.legs) || []).filter(l => l && l.objects && l.objects[o] && l.objects[o].createdOnly);
+  for (const o of objs) {
+    const v = ev ? sftkUndoCreatedVerdict(created && created[o], result && result.summary && result.summary[o]) : { ok: false, why: 'the restore point stored on this PC could not be read back' };
+    if (!v.ok) {
+      for (const l of slots(o)) { delete l.objects[o]; l.skipped = l.skipped || {}; l.skipped[o] = v.why; }
+      stub.objects = (stub.objects || []).filter(x => x !== o);
+      stub.skipped = stub.skipped || {}; stub.skipped[o] = v.why;
+      say('⚠', `📸 ${o}: no restore point — ${v.why}. This run will NOT be rollback-able for ${o}: ${byHand(o)}.`, 'ds-prog-warn');
+      continue;
+    }
+    for (const l of slots(o)) { const x = l.objects[o]; x.createdIds = v.ids; x.count = v.ids.length; x.createdPending = false; if (v.unconfirmed) x.createdUnconfirmed = v.unconfirmed; }
+    say(v.unconfirmed ? '⚠' : '✅', `📸 ${o}: restore point saved — the ${N(v.ids.length)} record(s) this run created. A roll back deletes exactly those.${v.unconfirmed ? ` ${N(v.unconfirmed)} record(s) were not confirmed written: if Salesforce did write them they are not on the list, and a roll back leaves them in the target — ${byHand(o)}.` : ''}`, v.unconfirmed ? 'ds-prog-warn' : '');
+  }
+  delete stub.createdOnly;
+  stub.status = (stub.objects || []).length ? (Object.keys(stub.skipped || {}).length ? 'partial' : 'ready') : 'none';
+  try {
+    if (ev && stub.status === 'none') await sftkUndoStoreDelete(stub.evidenceId);
+    else if (ev) await sftkUndoStorePut(ev);
+  } catch (e) {
+    say('⚠', `📸 The restore point could not be stored on this PC (${e?.message || e}) — this run will NOT be rollback-able: ${byHand('records')}.`, 'ds-prog-warn');
+    stub.status = 'none'; stub.objects = []; stub.skipped = { 'all objects': `the restore point could not be stored on this PC — ${e?.message || e}` };
+  }
+  return stub;
+}
+
+// The read of an object as it is now, for the plan and for the verification of a rollback. A restore point that is
+// the list of the records the run created (createdOnly) reads exactly those, 200 Ids a call; any other reads the
+// whole object. Same answer shape as SF_QUERY_ALL: { records } | { error } | { incomplete }.
+async function _sftkUndoReadNow(leg, o, fields, alive) {
+  const soql = sftkUndoSnapshotSoql(o.objType, fields);
+  if (!(o && o.createdOnly)) return sendBg({ type: 'SF_QUERY_ALL', tooling: false, orgUrl: leg.orgUrl, sid: leg.sid, query: soql });
+  const ids = (o.createdIds || []).filter(id => /^[a-zA-Z0-9]{15,18}$/.test(String(id)));
+  const records = [];
+  for (let i = 0; i < ids.length; i += 200) {
+    if (typeof alive === 'function' && !alive()) return { error: 'the read was stopped' };
+    const r = await sendBg({ type: 'SF_QUERY_ALL', tooling: false, orgUrl: leg.orgUrl, sid: leg.sid,
+      query: `${soql} WHERE Id IN (${ids.slice(i, i + 200).map(id => `'${id}'`).join(',')})` });
+    if (!r || r.error || r.incomplete) return r || { error: 'no answer' };
+    for (const x of (r.records || [])) records.push(x);
+  }
+  return { records };
 }
 
 // ── END-OF-RUN BOUNDARY — Salesforce's clock, not this PC's ─────────────
@@ -482,7 +553,13 @@ async function sftkUndoBuildPlan(loaded, io) {
       if (!legEnd) log('⚠', `${orgLabel(leg.orgUrl)}: no end-of-run time is recorded for this org — nothing is filtered as "after the run" here, and any parent with later children is kept.`, 'ds-prog-warn');
       const ordered = objs.map(o => ({ objType: o, ...leg.objects[o] })).sort((a, b) => (b.depth || 0) - (a.depth || 0));
       for (const o of ordered) {
-        const cnt = await sendBg({ type: 'SF_QUERY', tooling: false, orgUrl: leg.orgUrl, sid: leg.sid, query: `SELECT COUNT() FROM ${o.objType}` });
+        // 2026-12-14: a restore point that is the list of the records the run created — only those are read
+        if (o.createdOnly && (o.createdPending || !Array.isArray(o.createdIds))) {
+          log('❌', `${o.objType}: the list of the records this run created was never saved (the run was interrupted before its end). Rollback for ${o.objType} is refused — to take them out, list ${o.objType} in ${orgLabel(leg.orgUrl)} by Created Date and Created By (the time of the run, your user) and delete them there.`, 'ds-prog-err');
+          plan.push({ leg, ...o, refused: 'the list of the records the run created was never saved' });
+          continue;
+        }
+        const cnt = o.createdOnly ? { totalSize: o.createdIds.length } : await sendBg({ type: 'SF_QUERY', tooling: false, orgUrl: leg.orgUrl, sid: leg.sid, query: `SELECT COUNT() FROM ${o.objType}` });
         const n = typeof cnt?.totalSize === 'number' ? cnt.totalSize : null;
         if (n === null) {
           // Same rule as the capture side: an object we cannot even count is
@@ -491,10 +568,12 @@ async function sftkUndoBuildPlan(loaded, io) {
           plan.push({ leg, ...o, refused: `count failed — ${cnt?.error || 'no total returned'}` });
           continue;
         }
-        const q = sftkUndoReadQuote(n);
-        log('🔍', `Reading ${n.toLocaleString('en-US')} ${o.objType} in ${orgLabel(leg.orgUrl)} now (≈${q.calls} API call(s)) to compare with the restore point…`);
-        const res = await sendBg({ type: 'SF_QUERY_ALL', tooling: false, orgUrl: leg.orgUrl, sid: leg.sid,
-          query: sftkUndoSnapshotSoql(o.objType, withDates(o.fields)) });
+        const q = o.createdOnly ? { calls: Math.ceil(n / 200) } : sftkUndoReadQuote(n);
+        if (o.createdOnly) log('🔍', `Reading the ${n.toLocaleString('en-US')} ${o.objType} this run created in ${orgLabel(leg.orgUrl)} now (≈${q.calls} API call(s)) — the restore point of ${o.objType} is the list of those records; nothing else of ${o.objType} is read or touched…${o.createdUnconfirmed ? ` ${Number(o.createdUnconfirmed).toLocaleString('en-US')} record(s) of the run were not confirmed written and are not on the list: if they are in the target they stay there — list ${o.objType} by Created Date to find them.` : ''}`);
+        else log('🔍', `Reading ${n.toLocaleString('en-US')} ${o.objType} in ${orgLabel(leg.orgUrl)} now (≈${q.calls} API call(s)) to compare with the restore point…`);
+        // (typeof: a harness that slices this function alone reads the object, as before)
+        const res = typeof _sftkUndoReadNow === 'function' ? await _sftkUndoReadNow(leg, o, withDates(o.fields), alive)
+          : await sendBg({ type: 'SF_QUERY_ALL', tooling: false, orgUrl: leg.orgUrl, sid: leg.sid, query: sftkUndoSnapshotSoql(o.objType, withDates(o.fields)) });
         if (!alive()) return null;
         if (res?.error) {
           log('❌', `${o.objType}: could not be read — ${res.error}. Rollback for ${o.objType} is refused.`, 'ds-prog-err');
@@ -767,11 +846,11 @@ async function sftkUndoExecute(ctx, picks, io) {
       // the rollback acted on (a restored record now carries a fresh
       // LastModifiedDate, so the "edited after the run" filter must NOT
       // apply to it). Quoted first, like every other read.
-      const vq = sftkUndoReadQuote(item.nowCount);
+      const vq = item.createdOnly ? { calls: Math.ceil((item.createdIds || []).length / 200) } : sftkUndoReadQuote(item.nowCount);
       log('🔍', `Verifying ${item.objType}: re-reading ≈${item.nowCount.toLocaleString('en-US')} rows in ${orgLabel(leg.orgUrl)} (≈${vq.calls} API call(s))…`);
       try {
-        const res = await sendBg({ type: 'SF_QUERY_ALL', tooling: false, orgUrl: leg.orgUrl, sid: leg.sid,
-          query: sftkUndoSnapshotSoql(item.objType, withDates(item.fields)) });
+        const res = typeof _sftkUndoReadNow === 'function' ? await _sftkUndoReadNow(leg, item, withDates(item.fields))
+          : await sendBg({ type: 'SF_QUERY_ALL', tooling: false, orgUrl: leg.orgUrl, sid: leg.sid, query: sftkUndoSnapshotSoql(item.objType, withDates(item.fields)) });
         if (res && !res.error && !res.incomplete) {
           const d2 = sftkUndoDiff(item.before, res.records || []);
           // A record restored in part still differs from the restore point in

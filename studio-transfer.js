@@ -2096,6 +2096,7 @@ async function runTransfer() {
     legs: [{ orgUrl: _transferTgt.orgUrl, sid: _transferTgt.sid,
       objects: sftkUndoTreeObjects(buildTransferProfile().tree, _transferWriteMode === 'upsert' ? 'upsert' : 'insert') }],
     shouldCancel: () => captureCancelled,
+    createdList: true,   // 2026-12-14: an insert-only object too large to read is restored from the list of what this run creates
   }, logRow);
   if (captureCancelled) {
     eid('dsTrCancelBtn')?.remove();
@@ -2127,7 +2128,9 @@ async function runTransfer() {
     srcOrgUrl:        _transferSrc.orgUrl,
     srcSid:           _transferSrc.sid,
     tgtOrgUrl:        _transferTgt.orgUrl,
-    tgtSid:           _transferTgt.sid
+    tgtSid:           _transferTgt.sid,
+    // the objects whose restore point is the list of the records this run creates (sftkUndoCaptureForRun)
+    ...(Array.isArray(undoStub.createdOnly) && undoStub.createdOnly.length ? { createdFor: undoStub.createdOnly, createdCap: sftkUndoRowCap('insert') } : {})
   });
 
   try { runPort?.disconnect(); } catch (_) {}
@@ -2145,6 +2148,10 @@ async function runTransfer() {
     if (btn) btn.disabled = false;
     return;
   }
+
+  // 2026-12-14: the engine's list of created records goes into the restore point of the objects that wait for it
+  // (and leaves the result: History does not keep it)
+  if (typeof sftkUndoCreatedFinish === 'function') await sftkUndoCreatedFinish(undoStub, result, logRow);
 
   // 2026-11-15: a dropped connection is said in words on this page too, never as the browser's "Failed to fetch"
   const netWords = m => (typeof sftkNetworkWords === 'function' ? sftkNetworkWords(m) : String(m));
