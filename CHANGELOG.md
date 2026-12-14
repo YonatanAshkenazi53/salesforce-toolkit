@@ -13,8 +13,10 @@ lives in `CHANGELOG_HISTORY.md` (repo only, never shipped — the packer only sh
 `CHANGELOG.md` itself; no leading underscore, Chrome refuses to load unpacked
 extensions containing root files that start with `_`).
 
-## 1.1.0 — 2026-12-13
+## 1.1.0 — 2026-12-14
 
+- **A fix on a duplicate refusal** (2026-12-14). When a dry run reports that a duplicate rule would refuse a record, the card now offers two ways out. Pair with the record Salesforce names: the two become one record for the deployment, so the next run updates it or leaves it instead of inserting a second one, and the pairing can be taken back. Or, where the rule only alerts, bypass duplicate rules on that object for the run. No rule is switched off or edited.
+- **Custom labels in the Field Cleaner scan** (2026-12-14). A custom label whose text names the field is listed in its own group. It never blocks the delete; the group says what happens to the label and what to do.
 - **Dry run: choose which objects it checks** (2026-12-13). The dry run dialog lists every object of the run with a tick, all ticked. Untick one to leave its records out of this dry run; they stay selected for the real run, and the result names what was left out. A new parent is still sent with its ticked children, because Salesforce cannot check a child without the parent it points at.
 - **Data blending: blend only the records you mark** (2026-12-13). On the Insert and Changed lists every record has its own blending mark, beside Blend all and Blend only the ticked. A record marked off is written with its real values while the others are blended; the list, the bar under it and the confirmation of the run each say how many are not blended.
 - **Deploy: a lookup that finds two records offers their merge** (2026-12-13). When a record points at its parent by name and the target holds two parents of that name, the run does not guess: the result names both records and offers to merge them. After the merge both orgs are read again, and the next run links to the record that stayed. If they are different records, the card says how to tell them apart instead.
