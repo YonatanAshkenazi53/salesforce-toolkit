@@ -355,8 +355,190 @@ function sftkFlowDoneLines(r, plan, opts) {
   return out;
 }
 
+// ── ✎ Edit XML on a flow, in Field Cleaner's 🔍 (owner 2026-12-14) ───────────
+// A flow is not a record that is saved over: a deploy makes a new VERSION, or lands on a draft newer than the
+// active version (whose content goes), and the <status> in the XML decides whether the saved version runs. So
+// the editor says all three before the save, in plain words, and the save reads back the version it wrote.
+// Example: v3 Active + v4 Draft, v3 edited with <status>Active</status> → "saved OVER the draft v4 (its content
+// goes, a restore point is kept), v4 becomes the version that runs in place of v3; ↩ Undo puts v3 back".
+
+// PURE. A flow document as the serializer builds it → what is inside its <Flow> root (the editor's text).
+function sftkFlowXmlInner(doc) {
+  return String(doc || '').replace(/^\s*<\?xml[^>]*\?>\s*/, '').replace(/^<Flow(\s[^>]*)?>\n?/, '').replace(/\n?<\/Flow>\s*$/, '');
+}
+
+// PURE. The flow's own <status>: the one at the top level of the text (an element's own <status> is not it).
+//   → { value: 'Active' | 'Draft' | … | null, count }
+function sftkFlowXmlStatus(xml) {
+  const s = String(xml || '');
+  const re = /<(\/?)([A-Za-z0-9_.:-]+)(?:\s[^>]*?)?(\/?)>/g;
+  let depth = 0, m, value = null, count = 0;
+  while ((m = re.exec(s))) {
+    if (m[1]) { depth = Math.max(0, depth - 1); continue; }
+    if (m[3]) continue;
+    if (depth === 0 && m[2] === 'status') {
+      const end = s.indexOf('<', re.lastIndex);
+      if (value === null) value = s.slice(re.lastIndex, end < 0 ? s.length : end).trim();
+      count++;
+    }
+    depth++;
+  }
+  return { value, count };
+}
+
+// PURE. Why a flow version is not edited as XML here ('' when it can be). rec: the Tooling Flow record.
+// A package's flow is still LISTED (with its pill, counted apart); it has no ✎, and this says what to do instead.
+function sftkFlowEditRefusal(rec) {
+  const r = rec || {};
+  if (/^installed/i.test(String(r.ManageableState || ''))) {
+    const ns = (String(r.FullName || '').match(/^([A-Za-z0-9]+)__/) || [])[1] || '';
+    return `this flow came with ${ns ? `the installed package ${ns}` : 'an installed package'}, and Salesforce refuses every change to a package’s flow from this org. What you can do: switch it off in Setup where the package allows it (↗ Setup on the row), which stops it and does not take the field out of it; what the flow holds can only change with the package, so ask its vendor`;
+  }
+  if (r.ProcessType === 'Workflow' || r.ProcessType === 'InvocableProcess' || r.ProcessType === 'CustomEvent') {
+    return 'this is a Process Builder process, not a flow, and it is not edited as XML here. Open it in Setup (Process Automation → Process Builder), or press 🗑 Delete process on its row';
+  }
+  return '';
+}
+
+// PURE. What saving the edited XML does, from the flow's versions as the org holds them now.
+//   versions  [{ Id, VersionNumber, Status }] — every version of the flow
+//   editedId  the version whose XML is in the editor
+//   status    sftkFlowXmlStatus(the edited text) (or the status as a string)
+//   → { refuse, edited, active, status, runs, creates, expectNew, overwrite, overSelf, replacesActive, restore }
+//     overwrite       the draft the save lands on (its content goes), or null when a new version is made
+//     overSelf        that draft is the edited version itself
+//     replacesActive  another version stops being the one that runs
+//     restore         the ids that get a restore point before the save: the edited version, the draft that is
+//                     saved over, and the active version (the undo deploys it back if it stops running)
+// The version arithmetic is the ✂ fix's own (sftkFlowSurgeryPlan): Salesforce saves a deployed flow over its
+// newest version when that one is a draft, and makes a new number otherwise.
+function sftkFlowEditPlan(versions, editedId, status) {
+  const vs = (Array.isArray(versions) ? versions : [])
+    .filter(v => v && v.Id)
+    .map(v => ({ id: String(v.Id), num: Number(v.VersionNumber) || 0, status: String(v.Status || '') }))
+    .sort((a, b) => b.num - a.num);
+  const id15 = x => String(x || '').substring(0, 15);
+  const edited = vs.find(v => id15(v.id) === id15(editedId)) || null;
+  const active = vs.find(v => v.status === 'Active') || null;
+  const st = (status && typeof status === 'object') ? status : { value: status == null ? null : String(status).trim(), count: status == null ? 0 : 1 };
+  const out = { refuse: '', edited, active, status: st.value, runs: false, creates: false, expectNew: null, overwrite: null, overSelf: false, replacesActive: false, restore: [] };
+  if (!edited) { out.refuse = 'this version of the flow is no longer in the org. Press Cancel, re-scan, and open 🔍 on the flow again'; return out; }
+  if (st.count > 1) { out.refuse = 'the XML holds more than one <status> line at its top level. Keep one: Draft (your edit is saved and does not run) or Active (it becomes the version that runs)'; return out; }
+  if (!st.count || !st.value) { out.refuse = 'the XML holds no <status> line at its top level. Add <status>Draft</status> (your edit is saved and does not run) or <status>Active</status> (it becomes the version that runs)'; return out; }
+  if (st.value !== 'Active' && st.value !== 'Draft') {
+    out.refuse = `<status> is “${st.value}”, which a save from here does not write. Write Draft (your edit is saved as a version that does not run) or Active (it becomes the version that runs). To switch the flow off, use ⏻ Switches on the Flows page or Flow Builder`;
+    return out;
+  }
+  const sp = (active && typeof sftkFlowSurgeryPlan === 'function') ? sftkFlowSurgeryPlan(versions, [active.id]) : null;
+  const newest = vs[0];
+  const over = sp ? sp.overwrite : (/draft/i.test(newest.status) ? newest : null);
+  out.overwrite = over ? { id: over.id, num: over.num, status: over.status } : null;
+  out.overSelf = !!over && over.id === edited.id;
+  out.creates = !over;
+  out.expectNew = sp ? sp.expectNew : (over ? over.num : newest.num + 1);
+  out.runs = st.value === 'Active';
+  out.replacesActive = out.runs && !!active;
+  out.restore = [...new Set([edited.id, over ? over.id : null, active ? active.id : null].filter(Boolean))];
+  return out;
+}
+
+// PURE. The plan in plain words, for the editor (it follows the <status> as it is typed) and for the confirm.
+//   → [{ k: 'Editing' | 'Saving' | 'Runs' | 'Not saved', text, warn? }]
+function sftkFlowEditLines(plan) {
+  const p = plan || {};
+  const rows = [];
+  const e = p.edited, a = p.active;
+  if (e) {
+    const what = e.status === 'Active' ? 'the ACTIVE version: the one that runs now'
+      : /draft/i.test(e.status) ? `a DRAFT${e.status === 'Draft' ? '' : ` (${e.status})`}: it does not run`
+      : `an inactive version (${e.status || 'status not read'}): it does not run`;
+    const other = e.status === 'Active' ? '' : a ? ` The active version is v${a.num}.` : ' No version of this flow is active.';
+    rows.push({ k: 'Editing', text: `v${e.num}, ${what}.${other}` });
+  }
+  if (p.refuse) { rows.push({ k: 'Not saved', text: `${p.refuse}.`, warn: true }); return rows; }
+  if (!e) return rows;
+  if (p.overwrite && p.overSelf) {
+    rows.push({ k: 'Saving', text: `writes OVER this draft: v${e.num} keeps its number and your text takes the place of what it holds now. No new version is made. What v${e.num} holds now is kept as a restore point first.` });
+  } else if (p.overwrite) {
+    rows.push({ k: 'Saving', warn: true, text: `does NOT make a new version: v${p.overwrite.num} is a draft newer than ${a ? `the active v${a.num}` : 'every other version'}, and Salesforce saves a deployed flow over such a draft. What v${p.overwrite.num} holds now GOES and your text takes its place; it is kept as a restore point first. v${e.num} itself stays as it is.` });
+  } else {
+    rows.push({ k: 'Saving', text: `makes a NEW version, v${p.expectNew}, that holds your text. v${e.num} and every other version stay as they are; nothing is deleted.` });
+  }
+  const n = p.expectNew;
+  if (p.runs) {
+    rows.push({ k: 'Runs', warn: !!a, text: a
+      ? `yes. <status> is Active, so v${n} becomes the version that RUNS in place of v${a.num}; v${a.num} stays in the org as an obsolete version. ↩ Undo in History puts v${a.num} back as the active version. To save without changing what runs, write Draft in <status>.`
+      : `yes. <status> is Active, so v${n} starts to RUN; no version of this flow runs now. To save without running it, write Draft in <status>.` });
+  } else {
+    rows.push({ k: 'Runs', text: a
+      ? `no. <status> is Draft, so v${n} is saved and does not run; the active v${a.num} keeps running as it is. To make your edit the version that runs, write Active in <status>.`
+      : `no. <status> is Draft, so v${n} is saved and does not run; no version of this flow is active, and that stays so. To make your edit run, write Active in <status>.` });
+  }
+  return rows;
+}
+
+// PURE. What a save did, from the flow's versions read BEFORE and AFTER it. The version that was written is the
+// one that was not there before (a higher number, or — a draft saved over — a new record under an old number).
+//   → { written, overwrote, lost, activeBefore, activeAfter, activeChanged, runs, undo }
+//     undo  'reactivate'  the version that ran before no longer runs: it is deployed back as the active version
+//           'draft-back'  a draft was saved over and nothing else changed: its old content is deployed back over it
+//           'delete-new'  a new draft was added and nothing else changed: that version is deleted
+//           'switch-off'  the flow ran no version before and runs one now: switched off by hand
+//           'none'        no written version was found
+function sftkFlowEditResult(before, after, plan) {
+  const norm = arr => (Array.isArray(arr) ? arr : []).filter(v => v && v.Id)
+    .map(v => ({ id: String(v.Id), num: Number(v.VersionNumber) || 0, status: String(v.Status || '') }))
+    .sort((x, y) => y.num - x.num);
+  const b = norm(before), a = norm(after);
+  const prevMax = b.length ? b[0].num : 0;
+  const had = new Set(b.map(v => v.id));
+  const fresh = a.filter(v => !had.has(v.id));
+  const written = fresh.find(v => v.num > prevMax) || fresh.find(v => v.status === 'Active') || fresh[0] || null;
+  const activeBefore = b.find(v => v.status === 'Active') || null;
+  const activeAfter = a.find(v => v.status === 'Active') || null;
+  const activeChanged = (activeBefore ? activeBefore.id : '') !== (activeAfter ? activeAfter.id : '');
+  const overwrote = !!written && written.num <= prevMax;
+  const lost = overwrote ? (b.find(v => v.num === written.num) || null) : null;
+  const runs = !!written && written.status === 'Active';
+  const undo = !written ? 'none' : (activeBefore && activeChanged) ? 'reactivate' : runs ? 'switch-off' : overwrote ? 'draft-back' : 'delete-new';
+  return { written, overwrote, lost, activeBefore, activeAfter, activeChanged, runs, undo, wantedRun: !!(plan && plan.runs) };
+}
+
+// PURE. The result in plain words. missing: lines of the edit the written version does not hold on re-read.
+//   → [{ icon, text, warn? }]
+function sftkFlowEditDoneLines(res, missing) {
+  const r = res || {};
+  const w = r.written, ab = r.activeBefore, aa = r.activeAfter;
+  const out = [];
+  if (!w) {
+    out.push({ icon: '⚠', warn: true, text: 'Salesforce accepted the save, but on re-reading the flow’s versions no new or replaced version shows. Open the flow in Flow Builder (↗ Setup on the row) to see what it holds; nothing else was changed from here.' });
+    return out;
+  }
+  out.push({ icon: '✎', text: r.overwrote
+    ? `v${w.num} holds your text: it was saved over the draft that had this number. What that draft held before is under ↩ Restore points in History. Read back from v${w.num} itself, not from the active version.`
+    : `v${w.num} is a new version and holds your text. No other version was changed or deleted. Read back from v${w.num} itself, not from the active version.` });
+  if (r.runs) {
+    out.push({ icon: '▶', text: `v${w.num} is the ACTIVE version now: it runs${ab && ab.id !== w.id ? ` in place of v${ab.num}, which stays in the org as an obsolete version` : ''}.` });
+  } else if (r.wantedRun) {
+    out.push({ icon: '⚠', warn: true, text: `You wrote Active, but Salesforce saved v${w.num} as ${w.status || 'inactive'} and did not activate it${aa ? `; v${aa.num} still runs` : '; no version runs'}. In a production org, Setup → Process Automation Settings → “Deploy processes and flows as active” decides this. To make your edit run, activate v${w.num} in Flow Builder (↗ Setup on the row).` });
+  } else {
+    out.push({ icon: '⏸', text: `v${w.num} is a ${w.status || 'draft'}: it does not run. ${aa ? `The active v${aa.num} keeps running as it was.` : 'No version of this flow is active.'}` });
+  }
+  if (ab && !aa) out.push({ icon: '⚠', warn: true, text: `v${ab.num} was the active version before the save and no version is active now: the flow does not run. ↩ Undo in History puts v${ab.num} back as the active version.` });
+  else if (ab && aa && r.activeChanged && aa.id !== w.id) out.push({ icon: '⚠', warn: true, text: `The active version changed from v${ab.num} to v${aa.num}, which is not the version this save wrote. ↩ Undo in History puts v${ab.num} back as the active version; check the flow in Flow Builder first.` });
+  if (missing && missing.length) out.push({ icon: '⚠', warn: true, text: `${missing.length} line${missing.length === 1 ? '' : 's'} you wrote ${missing.length === 1 ? 'is' : 'are'} not in v${w.num} word for word (Salesforce may have written ${missing.length === 1 ? 'it' : 'them'} another way). Compare with the XML below; the first: ${String(missing[0]).slice(0, 120)}` });
+  return out;
+}
+
 if (typeof globalThis !== 'undefined') {
   globalThis.sftkFlowCardLines = sftkFlowCardLines;
+  globalThis.sftkFlowXmlInner = sftkFlowXmlInner;
+  globalThis.sftkFlowXmlStatus = sftkFlowXmlStatus;
+  globalThis.sftkFlowEditRefusal = sftkFlowEditRefusal;
+  globalThis.sftkFlowEditPlan = sftkFlowEditPlan;
+  globalThis.sftkFlowEditLines = sftkFlowEditLines;
+  globalThis.sftkFlowEditResult = sftkFlowEditResult;
+  globalThis.sftkFlowEditDoneLines = sftkFlowEditDoneLines;
   globalThis.sftkFlowDoneLines = sftkFlowDoneLines;
   globalThis.sftkFlowSurgeryPlan = sftkFlowSurgeryPlan;
   globalThis.sftkFlowInterviewKinds = sftkFlowInterviewKinds;
