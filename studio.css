@@ -6226,7 +6226,8 @@ button.ds-badge-masked:hover { filter: brightness(1.1); }
 .ds-pii-guide-ex b { font-size: 10.5px; font-weight: 400; text-transform: uppercase; letter-spacing: .05em; color: var(--subtext); margin-right: 4px; }
 .ds-pii-guide-row { font-size: 11.5px; color: var(--subtext); padding: 5px 0; border-top: 1px solid var(--border); }
 .ds-pii-guide { margin-bottom: 10px; }
-.ds-pii-sug-row .ds-pii-sug-uniq { grid-column: 2 / 4; margin: 2px 0 0; }
+/* order 6: the row's children carry an order (field 1, treatment 3, examples 5); without one the note is placed first and pushes the field name into the 20px tick column (seen live 2026-12-14) */
+.ds-pii-sug-row .ds-pii-sug-uniq { grid-column: 2 / 4; margin: 2px 0 0; order: 6; }
 .ds-pii-sug-uniq[hidden], #dsPiiFieldUniq[hidden] { display: none; }
 @media (max-width: 640px) { .ds-pii-sug-row .ds-pii-sug-uniq { grid-column: 2; } }
 .ds-pii-field-prev-hd { font-size: 11px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--subtext); margin-bottom: 4px; }
