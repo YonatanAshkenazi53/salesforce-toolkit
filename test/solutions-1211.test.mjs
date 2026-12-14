@@ -268,6 +268,8 @@ const LIST = [
   [DP, "'Nothing was paired. ' + takenTxt", 'Press 🧪 Dry run again and pair from its card.'],
   [DP, 'The pairing could not be remembered, so nothing changed', 'Press the button again; if it stays, reload this page and press 🧪 Dry run again.'],
   [DP, 'paired with the record Salesforce names, and both orgs were read again', 'Tick what you deploy and press 🧪 Dry run again'],
+  [DP, 'could not be read again, so the lists on this page are the old ones', 'Open both orgs in Chrome tabs and press Rescan'],
+  [DP, 'still under Insert after both orgs were read again', 'in the Insert list so no second record is sent'],
 ];
 
 // The statements that put a line in front of the user, per file.

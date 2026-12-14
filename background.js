@@ -2119,10 +2119,10 @@ function sftkProbeDupAskParse(resp, objType) {
   const ask = of('ask'), poison = of('poison');
   const out = { named: null, persisted: [] };
   if (ask && Array.isArray(ask.body)) { const n = sftkDupNamed(ask.body, objType); if (n.ids.length || n.other || n.allowSave !== null) out.named = n; }
-  if (ok(poison)) {
-    if (poison.body && poison.body.id) out.persisted.push({ objType: 'Account', id: poison.body.id, srcId: null, poison: true });
-    if (ok(ask) && ask.body && ask.body.id) out.persisted.push({ objType, id: ask.body.id, srcId: null });
-  }
+  if (ok(poison) && poison.body && poison.body.id) out.persisted.push({ objType: 'Account', id: poison.body.id, srcId: null, poison: true });
+  // an id answered for the record itself is handed over whatever the poison says, as a round does (sftkProbeParseRound):
+  // the check of the org re-reads it, and deletes it only when it is there
+  if (ok(ask) && ask.body && ask.body.id && !/^@/.test(String(ask.body.id))) out.persisted.push({ objType, id: ask.body.id, srcId: null });
   return out;
 }
 

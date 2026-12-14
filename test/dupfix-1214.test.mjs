@@ -11,7 +11,7 @@ const read = f => readFileSync(new URL('../' + f, import.meta.url), 'utf8').repl
 globalThis.esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const E = extractFunctions('background.js', ['sftkDupNamed', 'sftkProbeDupAskBody', 'sftkProbeDupAskParse', 'sftkProbePoison']);
 const R = extractFunctions('studio-reconcile.js', ['sftkDupFixOffers', 'sftkDupFixHtml', 'sftkRefusalFieldFix', 'sftkRefusalSource', 'sftkRefusalFix']);
-const D = extractFunctions('studio-deploy.js', ['sftkDupPairPlan']);
+const D = extractFunctions('studio-deploy.js', ['sftkDupPairPlan', 'sftkDupPairLeft', 'sftkDupUnpairPlan']);
 const BG = read('background.js'), RC = read('studio-reconcile.js'), DP = read('studio-deploy.js');
 
 const S1 = '001000000000001AAA', S2 = '001000000000002AAA', S3 = '001000000000003AAA';
@@ -76,6 +76,12 @@ describe('the question a dry run asks: one record, rolled back', () => {
       { referenceId: 'ask', httpStatusCode: 201, body: { id: T1, success: true, errors: [] } },
       { referenceId: 'poison', httpStatusCode: 201, body: { id: T2, success: true, errors: [] } }] }, 'Account');
     expect(a.persisted.map(p => p.id).sort()).toEqual([T1, T2]);
+  });
+  it('review 2026-12-14: an id answered for the record itself is handed to the check whatever the poison says', () => {
+    const a = E.sftkProbeDupAskParse({ compositeResponse: [
+      { referenceId: 'ask', httpStatusCode: 201, body: { id: T1, success: true, errors: [] } },
+      { referenceId: 'poison', httpStatusCode: 400, body: [{ errorCode: 'REQUIRED_FIELD_MISSING', message: 'Name' }] }] }, 'Contact');
+    expect(a.persisted).toEqual([{ objType: 'Contact', id: T1, srcId: null }]);
   });
   it('the engine asks only about a duplicate refusal of an insert, never about one inside the run, and sends no rule change', () => {
     const at = BG.indexOf('which record a duplicate rule names (sftkProbeDupAskBody');
@@ -194,6 +200,38 @@ describe('sftkDupPairPlan: a target record can be only one record of the source'
   });
 });
 
+describe('review 2026-12-14: what the page says after the pairing is what the scan shows', () => {
+  it('a paired record the scan still lists under Insert is named, by 15 or 18 characters', () => {
+    expect(D.sftkDupPairLeft({ missingInTarget: [{ sourceId: S1 }, { sourceId: S3.slice(0, 15) }], changed: [{ sourceId: S2, targetId: T1 }] }, [S1, S2, S3])).toEqual([S1, S3]);
+    expect(D.sftkDupPairLeft({ missingInTarget: [] }, [S1])).toEqual([]);
+    expect(D.sftkDupPairLeft(null, [S1])).toEqual([]);
+    expect(D.sftkDupPairLeft({ missingInTarget: [{}] }, null)).toEqual([]);
+  });
+  it('the toast of the pairing is chosen after the re-read: not read again, still under Insert, or done', () => {
+    const at = DP.indexOf('async function _depDupFix(b)'), fn = DP.slice(at, DP.indexOf('\n}', at));
+    const i = fn.lastIndexOf('await _depRescan(p);');
+    expect(fn.indexOf('const readAt = (scanNow() || {}).runAt')).toBeLessThan(i);
+    const tail = fn.slice(i);
+    expect(tail).toContain("after.runAt !== readAt && (after.status || 'success') === 'success'");
+    expect(tail).toContain('const still = sftkDupPairLeft(after, kept.map(x => x[0]));');
+    expect(tail.indexOf('if (!reread || still.length) {')).toBeLessThan(tail.indexOf('under Changed, Synced or Link differs now, not under Insert'));
+    expect(tail).toContain('Open both orgs in Chrome tabs and press Rescan');
+    expect(tail).toContain('Untick ${still.length === 1 ?');
+  });
+  it('taking the pairing back puts back what the memory held before it, and forgets the rest', () => {
+    expect(D.sftkDupUnpairPlan([S1, S2, S3], `${S1}:__insert_as_new__,${S3}:${T2}`)).toEqual({ relearn: [[S1, '__insert_as_new__'], [S3, T2]], forget: [S2] });
+    expect(D.sftkDupUnpairPlan([S1], undefined)).toEqual({ relearn: [], forget: [S1] });
+    expect(D.sftkDupUnpairPlan(null, 'x')).toEqual({ relearn: [], forget: [] });
+    const at = DP.indexOf('async function _depDupFix(b)'), fn = DP.slice(at, DP.indexOf('\n}', at));
+    expect(fn).toContain('const before = memNow();');
+    expect(fn).toContain("un.dataset.dupfixPrev = ");
+    expect(fn).toContain("pairBtn.dataset.dupfixLabel || 'Pair with the record Salesforce names'");
+  });
+  it('the bypass button says every object when the rules were not listed, as the tick then covers them all', () => {
+    expect(DP).toContain("keys.length ? `Duplicate rules on ${obj} will be bypassed in the run` : 'Duplicate rules of every object will be bypassed in the run'");
+  });
+});
+
 describe('the other small fixes of a card', () => {
   it('a required field that is empty: the record window opens on the field Salesforce names', () => {
     const src = R.sftkRefusalSource('REQUIRED_FIELD_MISSING', 'Required fields are missing: [Industry, Phone]', []);
@@ -222,7 +260,7 @@ describe('the wiring', () => {
     const at = DP.indexOf('async function _depDupFix(b)'), fn = DP.slice(at, DP.indexOf('\n}', at));
     expect(fn).toContain('await window.sftkLearnPairs?.(full.id, full.targetOrg, plan.learn);');
     expect(fn).toContain('plan.learn.filter(([sId, t]) => now[sId] === t)');
-    expect(fn).toContain('await window.sftkForgetPairs?.(full.id, full.targetOrg, srcIds);');
+    expect(fn).toContain('await window.sftkForgetPairs?.(full.id, full.targetOrg, back.forget);');
     expect(fn).toContain('await _depRescan(p);');
     expect(fn).toContain('window._sftkRunActive');
   });
