@@ -45,6 +45,19 @@ describe('the text of the editor: one version, its <status> a line of it', () =>
     expect(F.sftkFlowXmlStatus('<thing><status>Active</status></thing><empty/>')).toEqual({ value: null, count: 0 });
     expect(F.sftkFlowXmlStatus('<status>Draft</status><a x="1"/><status>Active</status>').count).toBe(2);
   });
+  it('a <status> inside a comment or CDATA is not the flow’s: Salesforce does not read it (review 2026-12-14)', () => {
+    expect(F.sftkFlowXmlStatus('<!-- <status>Active</status> -->\n<status>Draft</status>')).toEqual({ value: 'Draft', count: 1 });
+    expect(F.sftkFlowXmlStatus('<label>x</label><!--\n<status>Active</status>\n-->')).toEqual({ value: null, count: 0 });
+    expect(F.sftkFlowXmlStatus('<description><![CDATA[</description><status>Active</status>]]></description><status>Draft</status>')).toEqual({ value: 'Draft', count: 1 });
+    expect(F.sftkFlowEditPlan(ACTIVE_OBS, '301A3', F.sftkFlowXmlStatus('<!-- <status>Active</status> -->')).refuse).toContain('holds no <status> line');
+  });
+  it('“Runs: yes” says what a production org does with an Active deploy, before the save (review 2026-12-14)', () => {
+    const withActive = F.sftkFlowEditLines(F.sftkFlowEditPlan(ACTIVE_OBS, '301A3', 'Active')).find(r => r.k === 'Runs').text;
+    expect(withActive).toContain('In a production org this needs Setup → Process Automation Settings → “Deploy processes and flows as active”: without it Salesforce saves v4 inactive, v3 keeps running');
+    const none = F.sftkFlowEditLines(F.sftkFlowEditPlan(NO_ACTIVE, '301C2', 'Active')).find(r => r.k === 'Runs').text;
+    expect(none).toContain('without it Salesforce saves v3 inactive, and the result here says so');
+    expect(F.sftkFlowEditLines(F.sftkFlowEditPlan(ACTIVE_OBS, '301A3', 'Draft')).find(r => r.k === 'Runs').text).not.toContain('production org');
+  });
 });
 
 describe('the plan: which version, new or over a draft, runs or not', () => {

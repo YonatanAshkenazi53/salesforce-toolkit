@@ -369,8 +369,9 @@ function sftkFlowXmlInner(doc) {
 
 // PURE. The flow's own <status>: the one at the top level of the text (an element's own <status> is not it).
 //   → { value: 'Active' | 'Draft' | … | null, count }
+// A comment or a CDATA block is not markup: a <status> written inside one is not the flow's (Salesforce does not read it).
 function sftkFlowXmlStatus(xml) {
-  const s = String(xml || '');
+  const s = String(xml || '').replace(/<!--[\s\S]*?-->/g, '').replace(/<!\[CDATA\[[\s\S]*?\]\]>/g, '');
   const re = /<(\/?)([A-Za-z0-9_.:-]+)(?:\s[^>]*?)?(\/?)>/g;
   let depth = 0, m, value = null, count = 0;
   while ((m = re.exec(s))) {
@@ -467,8 +468,8 @@ function sftkFlowEditLines(plan) {
   const n = p.expectNew;
   if (p.runs) {
     rows.push({ k: 'Runs', warn: !!a, text: a
-      ? `yes. <status> is Active, so v${n} becomes the version that RUNS in place of v${a.num}; v${a.num} stays in the org as an obsolete version. ↩ Undo in History puts v${a.num} back as the active version. To save without changing what runs, write Draft in <status>.`
-      : `yes. <status> is Active, so v${n} starts to RUN; no version of this flow runs now. To save without running it, write Draft in <status>.` });
+      ? `yes. <status> is Active, so v${n} becomes the version that RUNS in place of v${a.num}; v${a.num} stays in the org as an obsolete version. ↩ Undo in History puts v${a.num} back as the active version. In a production org this needs Setup → Process Automation Settings → “Deploy processes and flows as active”: without it Salesforce saves v${n} inactive, v${a.num} keeps running, and the result here says so. To save without changing what runs, write Draft in <status>.`
+      : `yes. <status> is Active, so v${n} starts to RUN; no version of this flow runs now. In a production org this needs Setup → Process Automation Settings → “Deploy processes and flows as active”: without it Salesforce saves v${n} inactive, and the result here says so. To save without running it, write Draft in <status>.` });
   } else {
     rows.push({ k: 'Runs', text: a
       ? `no. <status> is Draft, so v${n} is saved and does not run; the active v${a.num} keeps running as it is. To make your edit the version that runs, write Active in <status>.`
