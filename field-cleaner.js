@@ -724,6 +724,123 @@ function fcAskKindListed(line, groupLabels) {
     return [...small].every(w => big.has(w));
   });
 }
+// ── What Salesforce names and the scan did not find is looked for in the org itself (owner 2026-11-11: sending
+// people to Setup is a problem, the removal has to happen here). Salesforce's words for the kind are matched to the
+// org's metadata types (describeMetadata), the members of those types are listed and read, and each one that writes
+// the field's name becomes a row with 🔍, ✎ Edit XML and 🗑 Delete. The five functions below are PURE.
+// The kind (and the name, where one is given) in a line of a refusal:
+//   "Entitlement Processes" · "Milestone Type - Gold" · "Generative AI Prompt Template Version"
+//   "This field is used by the following duplicate rules: X. Before you can delete the field, …"
+//   "This custom field is used by the service channel: SFTK_Gap_Channel…"
+// → { kind, name } — kind '' when the line is a sentence of a shape not seen yet
+function fcAskKindPhrase(line) {
+  const s = String(line || '').trim().replace(/\s+/g, ' ');
+  let m;
+  if ((m = /used by the following ([^:]+):\s*(.+?)\.(?:\s|$)/i.exec(s))) return { kind: m[1].trim(), name: m[2].trim() };
+  if ((m = /used by the ([^:]+):\s*([^.…]+)/i.exec(s))) return { kind: m[1].trim(), name: m[2].trim() };
+  if ((m = /used in at least one ([^.,]+)/i.exec(s))) return { kind: m[1].trim(), name: '' };
+  if ((m = /referenced by the "([^"]+)" ([A-Za-z ]+?) version/i.exec(s))) return { kind: m[2].trim(), name: m[1].trim() };
+  if ((m = /^([^"]+?)\s*"([^"]+)"/.exec(s))) return { kind: m[1].trim(), name: m[2].trim() };
+  if ((m = /^(.+?) - (.+)$/.exec(s))) return { kind: m[1].trim(), name: m[2].trim() };
+  const k = s.replace(/\.$/, '');
+  return { kind: k && k.split(' ').length <= 6 ? k : '', name: '' };
+}
+// The words of a kind, lower case and singular: "Entitlement Processes" and "EntitlementProcess" both give
+// [entitlement, process]; a CamelCase name is split ("GenAiPromptTemplate" → gen, ai, prompt, template).
+function fcAskWords(text) {
+  const out = [];
+  const split = String(text || '').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9]+/);
+  for (const raw of split) {
+    if (!raw || /^(?:the|a|an|of|based|versions?)$/.test(raw)) continue;
+    const w = raw.replace(/ies$/, 'y').replace(/(ss|x|ch|sh)es$/, '$1').replace(/([^s])s$/, '$1');
+    if (!out.includes(w)) out.push(w);
+  }
+  return out;
+}
+// The metadata types Salesforce's words may mean, the closest first. A type is a candidate when every word of the
+// shorter side has its word on the other ("Field Updates" → WorkflowFieldUpdate; "Generative AI Prompt Template
+// Version" → GenAiPromptTemplate: a word stands for a longer one it begins, three letters or more) and more than
+// half of the longer side is covered ("Rules" alone is no type).   types: [{ name, … }] → the same objects with a score (1 = every word)
+function fcAskTypesFor(kind, types) {
+  const p = fcAskWords(kind);
+  if (!p.length) return [];
+  const same = (a, b) => a === b || (a.length >= 3 && b.length >= 3 && (a.startsWith(b) || b.startsWith(a)));
+  const out = [];
+  for (const t of (types || [])) {
+    const w = fcAskWords(t && t.name);
+    if (!w.length) continue;
+    const left = p.slice();
+    let hit = 0;
+    for (const x of w) { const i = left.findIndex(y => same(x, y)); if (i >= 0) { left.splice(i, 1); hit++; } }
+    if (hit < Math.min(w.length, p.length)) continue;
+    const score = hit / Math.max(w.length, p.length);
+    if (score > 0.5) out.push({ ...t, score });
+  }
+  return out.sort((a, b) => b.score - a.score || a.name.length - b.name.length || a.name.localeCompare(b.name));
+}
+// describeMetadata's answer → [{ name, directoryName, suffix, inFolder, metaFile, container }] and, for each kind
+// that lives inside another's file, { name, parent }.
+function fcAskDescribe(xml) {
+  const out = [];
+  for (const m of String(xml || '').matchAll(/<(?:[A-Za-z0-9_.-]+:)?metadataObjects>([\s\S]*?)<\/(?:[A-Za-z0-9_.-]+:)?metadataObjects>/g)) {
+    const b = m[1];
+    const tag = n => { const x = b.match(new RegExp(`<(?:[A-Za-z0-9_.-]+:)?${n}>([^<]*)<`)); return x ? x[1].trim() : ''; };
+    const name = tag('xmlName');
+    if (!name) continue;
+    const kids = [...b.matchAll(/<(?:[A-Za-z0-9_.-]+:)?childXmlNames>([^<]*)</g)].map(k => k[1].trim()).filter(Boolean);
+    out.push({ name, directoryName: tag('directoryName'), suffix: tag('suffix'), inFolder: tag('inFolder') === 'true', metaFile: tag('metaFile') === 'true', container: kids.length > 0 });
+    for (const k of kids) out.push({ name: k, parent: name });
+  }
+  return out;
+}
+// Does this text write the field's name as a whole word? Counted apart: own — the name alone or after this object's
+// name ("Tag__c", "Account.Tag__c"); other — after another name ("Contact.Tag__c", "Owner__r.Tag__c"), which may be
+// another object's field of the same name or this one read through a lookup. "My_Tag__c" and "Tag__c2" are neither.
+function fcAskMentions(xml, obj, field) {
+  const f = String(field || ''), o = String(obj || '').toLowerCase();
+  const out = { own: 0, other: 0 };
+  if (!f) return out;
+  const re = new RegExp('(^|[^A-Za-z0-9_.$])((?:[A-Za-z0-9_$]+\\.)*)' + f.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![A-Za-z0-9_])', 'gi');
+  for (const m of String(xml == null ? '' : xml).matchAll(re)) {
+    const q = m[2] ? m[2].slice(0, -1).split('.').pop().toLowerCase() : '';
+    if (!q || q === o) out.own++; else out.other++;
+  }
+  return out;
+}
+// The line under a row the tool could not turn into a component: why, then where in Setup and what to take out.
+function fcAskHow(kind, objField, why) {
+  const k = String(kind || '').trim();
+  return (why ? String(why).replace(/\s+$/, '') + ' ' : '')
+    + `What to do: in Setup, ${k ? `type “${k}” in Quick Find and open that page` : 'open the page of the kind Salesforce names'}, open each item that uses ${objField}, take the field out of it (or delete the item), then press ↻ Ask again in Salesforce’s answer above.`;
+}
+function fcAskRowId(mdType, fullName) {
+  return 'askmd_' + `${mdType}_${fullName}`.replace(/[^A-Za-z0-9]+/g, '_');
+}
+// The rows of one batch of components that were read: one per component that writes the field's name. PURE.
+//   spec: the delete engine's spec of the kind (described: built from describeMetadata → an id of its own shape)
+//   listed: listMetadata's entries of the kind [{ fullName, namespacePrefix, manageableState }]
+//   records: readMetadata's [{ fullName, innerXml }]
+// A component that came with a package is a row like any other, with _pkg set: the list draws the package pill on
+// it, counts it apart from this org's rows and gives it no button (owner 2026-12-14).
+function fcAskRows(spec, listed, records, obj, field) {
+  const out = [];
+  for (const rec of (records || [])) {
+    const m = fcAskMentions(rec && rec.innerXml, obj, field);
+    if (!m.own && !m.other) continue;
+    const li = (listed || []).find(x => x && x.fullName === rec.fullName) || {};
+    const pkg = fcPkgOfState(li.manageableState, li.namespacePrefix);
+    const d = { MetadataComponentType: spec.type, MetadataComponentId: spec.described ? fcAskRowId(spec.mdType, rec.fullName) : rec.fullName,
+      MetadataComponentName: rec.fullName, _fullName: rec.fullName,
+      _tag: m.own ? '🩺 found after Salesforce named its kind' : '🩺 names the field after another name — check in 🔍 that it is this object’s field' };
+    if (pkg) { d._pkg = pkg; d._tag = `package ${pkg}`; }
+    out.push(d);
+  }
+  return out;
+}
+// Kinds never searched for a field's name: a mention there is a permission, a translation or the field itself,
+// not something that refuses a delete, and deleting one over it would be a disaster.
+const FC_ASK_NEVER = new Set(['Profile', 'PermissionSet', 'PermissionSetGroup', 'MutingPermissionSet', 'CustomObject', 'CustomObjectTranslation',
+  'Translations', 'Flow', 'FlowDefinition', 'Layout', 'CustomField', 'CustomMetadata', 'Settings']);
 // The fields a page layout shows, lower case (PURE). m = a Layout's Metadata (Tooling): the items of its sections
 // and the fields of its mini layout. 2026-11-30 (owner: "i just want to see a field that use package metadata"):
 // a PACKAGE's layouts and validation rules are readable by the org — only its Apex and flows are hidden — and the
@@ -1125,6 +1242,8 @@ const FieldCleaner = (() => {
   // code — Apex class / trigger, Visualforce page / component, LWC and Aura bundles — is read, shown, edited and
   // renamed through the Tooling API (user 2026-11-08: "צריך להיות בכולם")
   function _inspectsByCode(type) { const s = typeof sftkMdDeleteSpec === 'function' ? sftkMdDeleteSpec(type) : null; return !!(s && (s.code || s.bundle)); }
+  // a kind found after Salesforce named it, with a spec built from describeMetadata (_askFind): read through the Metadata API
+  function _inspectsByDescribed(type) { const s = typeof sftkMdDeleteSpec === 'function' ? sftkMdDeleteSpec(type) : null; return !!(s && s.described); }
 
   // ── Public API ─────────────────────────────────────────────
   function init(container, orgUrl, sid) {
@@ -3642,7 +3761,7 @@ const FieldCleaner = (() => {
                       note: 'The trigger names the field inside a string. Salesforce lets the delete through; the trigger then fails when it runs. ⇄ renames it in the code, ✎ edits it, 🗑 deletes the trigger.',
                       replNote: 'The field’s name is renamed to {new} in the trigger, strings included.' },
     AskNamed:       { icon: '🩺', label: 'Named by Salesforce', fixable: false, sev: 'blocker',
-                      note: 'Salesforce refuses the delete over this, in its own words, and the scan did not find it. Clear it in Setup; Salesforce is asked again when the list is clear.' },
+                      note: 'Salesforce refuses the delete over this, in its own words. The org was searched for it and the component itself could not be listed here — the line under each row says why, where in Setup it is and what to take out. Salesforce is asked again when the list is clear.' },
     AuraDefinitionBundle: { icon: '⚡', label: 'Aura Components', fixable: false, sev: 'blocker',
                       note: 'The component’s markup or JavaScript names the field. Salesforce refused a delete over an Aura expression that reads the field (live-tested); a plain text mention may not block — its own answer in the delete box says which. Found by reading every Aura source in the org, not through Salesforce’s index.' },
     AuraText:       { icon: '⚡', label: 'Aura Components (name the field, not the object)', fixable: false, sev: 'silent',
@@ -5584,7 +5703,7 @@ const FieldCleaner = (() => {
     const id      = dep.MetadataComponentId;
     const rawName = dep.MetadataComponentName || id;
     const name    = esc(rawName);
-    const canInsp = Object.prototype.hasOwnProperty.call(_INSPECT_SOBJECT, type) || _inspectsByMd(type) || _inspectsByCode(type) || type === 'EmailTemplate';
+    const canInsp = Object.prototype.hasOwnProperty.call(_INSPECT_SOBJECT, type) || _inspectsByMd(type) || _inspectsByCode(type) || _inspectsByDescribed(type) || type === 'EmailTemplate';
     const inspBtn = canInsp
       ? `<button class="btn btn-sm fc-inspect-btn" title="View XML metadata"
                  data-id="${esc(id)}" data-type="${esc(type)}">🔍</button>`
@@ -5596,6 +5715,11 @@ const FieldCleaner = (() => {
     // a blocker the delete engine knows gets its 🗑 button even when nothing else is fixable here
     if (dep._pkg) fixable = false;   // a package's own rule or layout: listed, opened, never changed from here
     const canDel = !dep._pkg && !fixable && typeof sftkMdDeleteSpec === 'function' && (!!sftkMdDeleteSpec(type) || type === 'LookupFilter' || !!_extraDeleteSpec(type, id));
+    // a kind found after Salesforce named it has its whole way here (🔍 with ✎ Edit XML, 🗑) and no Setup page this
+    // tool knows by name: its row carries no ↗ Setup (owner 2026-11-11). A package's row of the kind keeps the link.
+    const ownWay = canDel && _inspectsByDescribed(type);
+    // why a row has no action here, where in Setup it is and what to take out (an AskNamed row, _askJoin)
+    const howLine = dep._how ? `<div class="fc-item-how">${esc(dep._how)}</div>` : '';
     if (fixable || canDel) {
       return `
         <div class="fc-item" id="fcItem_${esc(id)}">
@@ -5603,18 +5727,18 @@ const FieldCleaner = (() => {
           <span class="fc-item-btns">
             ${inspBtn}
             <span class="${canDel ? 'fc-del-pair' : 'fc-fix-pair'}" data-id="${esc(id)}" data-type="${esc(type)}" data-name="${name}">${_fixBtnsHtml(type, id, rawName)}</span>
-            <button class="btn btn-sm fc-setup-btn" data-type="${esc(type)}" title="Open this kind in Salesforce Setup, in a new tab">↗ Setup</button>
+            ${ownWay ? '' : `<button class="btn btn-sm fc-setup-btn" data-type="${esc(type)}" title="Open this kind in Salesforce Setup, in a new tab">↗ Setup</button>`}
           </span>
         </div>${xmlPanel}`;
     }
     return `
       <div class="fc-item" id="fcItem_${esc(id)}">
-        <span class="fc-item-name">${name}</span>${dep._pkg ? _pkgPillHtml(dep._pkg) : dep._tag ? `<span class="fc-item-tag">${esc(dep._tag)}</span>` : ''}
+        <span class="fc-item-name"${dep._how ? ` title="${name}"` : ''}>${name}</span>${dep._pkg ? _pkgPillHtml(dep._pkg) : dep._tag ? `<span class="fc-item-tag">${esc(dep._tag)}</span>` : ''}
         <span class="fc-item-btns">
           ${inspBtn}
           <button class="btn btn-sm fc-setup-btn" data-type="${esc(type)}" title="Open this kind in Salesforce Setup, in a new tab">↗ Setup</button>
         </span>
-      </div>${xmlPanel}`;
+      </div>${howLine}${xmlPanel}`;
   }
 
   // ── Fix individual flow ────────────────────────────────────
@@ -9374,14 +9498,97 @@ const FieldCleaner = (() => {
     // yet, a component that could not be found — is listed in Salesforce's own words, so the list is never short
     // of something Salesforce refuses over.
     const labels = [...new Set(scan.deps.map(d => (TYPE_CFG[d.MetadataComponentType] || TYPE_CFG_DEFAULT).label))];
+    const objField = `${_selObj.api}.${_selField.api}`;
     for (const u of unresolved) {
       if (!u.type && fcAskKindListed(u.line, labels)) continue;
       const id = 'ask_' + u.line.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 60);
       if (scan.deps.some(d => d.MetadataComponentId === id)) continue;
-      scan.deps.push({ MetadataComponentType: 'AskNamed', MetadataComponentId: id, MetadataComponentName: u.line });
+      // looked for in the org itself first (owner 2026-11-11): a component that is found is a row with its own
+      // 🔍 / ✎ / 🗑; only what could not be found or handled stays a row in Salesforce's words, with the way out
+      let f;
+      if (u.type) f = { rows: [], covered: 0, kind: fcAskKindPhrase(u.line).kind, why: `Salesforce names “${u.name}” and no component of that kind and name was found in the org.` };
+      else {
+        try { f = await _askFind(scan, u); }
+        catch (e) { f = { rows: [], covered: 0, kind: fcAskKindPhrase(u.line).kind, why: `The search of the org for it stopped (${_feText(String((e && e.message) || e))}).` }; }
+      }
+      if (f.rows.length || f.covered) { for (const d of f.rows) { scan.deps.push(d); n++; } continue; }
+      scan.deps.push({ MetadataComponentType: 'AskNamed', MetadataComponentId: id, MetadataComponentName: u.line, _how: fcAskHow(f.kind, objField, f.why) });
       n++;
     }
     return n;
+  }
+  // The org's metadata types, read once per org (describeMetadata; one call).
+  const _askDesc = { org: '', types: null };
+  async function _askDescribe() {
+    if (_askDesc.org === _orgUrl && _askDesc.types) return _askDesc.types;
+    const d = await bg({ type: 'SF_MD_DESCRIBE', orgUrl: _orgUrl, sid: _sid, _suppressError: true });
+    if (!d || d.error) throw new Error((d && d.error) || 'no answer');
+    const types = fcAskDescribe(d.text);
+    _askDesc.org = _orgUrl; _askDesc.types = types;
+    return types;
+  }
+  // The spec the delete engine works a metadata type with, or null when the type cannot be handled as a row here.
+  // A type the engine's own table holds as one file keeps its own kind (its group, its ✂ / ⇄ where it has them); a
+  // type the table does not hold gets a spec built from describe, and a group of its own.
+  function _askSpecFor(t) {
+    if (!t || FC_ASK_NEVER.has(t.name) || typeof sftkMdDeleteSpec !== 'function' || typeof sftkMdDescribedSpec !== 'function') return null;
+    const own = sftkMdDeleteSpec(t.name);
+    if (own && !own.described) {
+      const oneFile = !own.parent && !own.code && !own.bundle && !own.special && !own.edit && !own.noDelete && own.mdType === t.name;
+      return (oneFile && TYPE_CFG[t.name] && !Object.prototype.hasOwnProperty.call(_INSPECT_SOBJECT, t.name)) ? own : null;
+    }
+    const spec = sftkMdDescribedSpec(t);
+    if (!spec) return null;
+    sftkMdDescribedRegister(spec);
+    if (!TYPE_CFG[spec.type]) {
+      const label = t.name.replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').replace(/([a-z0-9])([A-Z])/g, '$1 $2');
+      TYPE_CFG[spec.type] = { icon: '🩺', label: `${label} — named by Salesforce`, fixable: false, sev: 'blocker',
+        note: `Salesforce named this kind when it refused the delete, and these are the ones whose metadata writes the field’s name. 🔍 shows the XML with the field’s lines marked; ✎ Edit XML there takes the field out and keeps the ${spec.what}; 🗑 deletes the ${spec.what}. Each keeps a restore point.` };
+    }
+    return spec;
+  }
+  // One line of a refusal that names no component the list can hold: its kind is matched to the org's metadata
+  // types, the members of each type (the closest three) are listed and read, and every one that writes the field's
+  // name as a whole word is a row. A component that came with a package is a row too, marked and without buttons.
+  //   → { rows, covered (found, and the list had it already), kind, why (said on the row when nothing was found) }
+  const FC_ASK_CAP = 300;   // members read per type: 30 readMetadata calls at most
+  async function _askFind(scan, u) {
+    const obj = _selObj.api, field = _selField.api;
+    const kp = fcAskKindPhrase(u.line);
+    const res = { rows: [], covered: 0, kind: kp.kind, why: '' };
+    if (!kp.kind) { res.why = 'Salesforce gives a sentence here and no kind of component could be read out of it, so the org was not searched.'; return res; }
+    let types;
+    try { types = await _askDescribe(); }
+    catch (e) { res.why = `The org’s list of metadata types could not be read (${_feText(String((e && e.message) || e))}), so the org was not searched for this.`; return res; }
+    const cands = fcAskTypesFor(kp.kind, types).slice(0, 3);
+    if (!cands.length) { res.why = `No metadata type of this org is called “${kp.kind}”, so the org could not be searched for it.`; return res; }
+    const say = text => { const b = eid('fcAskBox'); if (b && _lastScan === scan) b.innerHTML = `<div class="fc-ask-head">⏳ Salesforce names “${esc(kp.kind)}” — ${esc(text)} <span class="fc-ask-at">read only · nothing is changed</span></div>`; };
+    const notes = [];
+    for (const t of cands) {
+      const spec = _askSpecFor(t);
+      if (!spec) { notes.push(t.parent ? `${t.name} is a part of a ${t.parent} file and is not read as a component of its own here` : `${t.name} is not a kind this tool can read and put back as one file`); continue; }
+      say(`listing the org’s ${t.name} components…`);
+      const l = await bg({ type: 'SF_MD_LIST', orgUrl: _orgUrl, sid: _sid, mdType: t.name, _suppressError: true });
+      if (!l || l.error) { notes.push(`${t.name} could not be listed (${_feText((l && l.error) || 'no answer')})`); continue; }
+      const listed = sftkMdExtractListed(l.text), members = listed.slice(0, FC_ASK_CAP), per = sftkMdReadMax();
+      const cut = listed.length > members.length ? ` (the first ${FC_ASK_CAP} of ${listed.length}; the rest was not read)` : '';
+      let bad = '', found = 0;
+      for (let i = 0; i < members.length; i += per) {
+        say(`reading ${t.name} ${Math.min(i + per, members.length)} of ${members.length} for ${field}…`);
+        const r = await bg({ type: 'SF_MD_READ', orgUrl: _orgUrl, sid: _sid, mdType: t.name, fullNames: members.slice(i, i + per).map(x => x.fullName), _suppressError: true });
+        if (!r || r.error) { bad = `${t.name} could not be read (${_feText((r && r.error) || 'no answer')})`; break; }
+        // a package's component is a row too: fcAskRows sets _pkg, so it gets the pill, its own count and no button
+        for (const d of fcAskRows(spec, members, sftkMdExtractRecords(r.text).records, obj, field)) {
+          found++;
+          if (scan.deps.some(x => x.MetadataComponentType === spec.type && (x._fullName === d._fullName || x.MetadataComponentId === d._fullName))) { res.covered++; continue; }
+          res.rows.push(d);
+        }
+      }
+      if (bad) notes.push(bad);
+      else if (!found) notes.push(`${members.length} ${t.name} component${members.length === 1 ? '' : 's'} read${cut}, none writes ${field} as a word`);
+    }
+    if (!res.rows.length && !res.covered) res.why = `Searched here: ${notes.join('; ')}.`;
+    return res;
   }
   function _paintAsk(ask) {
     const box = eid('fcAskBox');
@@ -9932,6 +10139,35 @@ const FieldCleaner = (() => {
     panel.querySelector('.fc-xml-close')?.addEventListener('click', () => { panel.style.display = 'none'; if (inspBtn) inspBtn.classList.remove('fc-inspect-btn--open'); });
     _xmlEditorOpen(panel, { type, componentId, componentName, fullName, spec, xml: rd.rec.innerXml, inspBtn, back });
   }
+  // 🔍 on a kind found after Salesforce named it (_askFind): its XML as readMetadata returns it, the field's lines
+  // marked, and ✎ Edit XML — the same editor, restore point and undo as every other kind. No ✂ / ⇄ preview: what
+  // may leave a kind this tool has never seen is not known here, so the edit is the owner's own. A package's
+  // component is shown read-only, with what can be done instead.
+  async function _askInspect(type, componentId, componentName, panel, inspBtn, note) {
+    const spec = sftkMdDeleteSpec(type);
+    if (!spec || !spec.described) throw new Error('this kind has no XML read here');
+    const fullName = await _deleteFullName(type, componentId, spec);
+    const rd = await _mdReadOne(type, fullName, spec.mdType);
+    if (rd.error) throw new Error(rd.error);
+    if (!rd.rec) throw new Error(`"${componentName}" was not found in the org — re-scan`);
+    const xml = rd.rec.innerXml, marked = _xmlMarkedHtml(xml, _selField.api);
+    const pkgRow = _pkgOfRow(componentId);
+    const hint = pkgRow
+      ? `<div class="fc-xml-hint">📦 This ${esc(spec.what)} belongs to the package <b>${esc(pkgRow)}</b>, so it is shown read-only: it cannot be edited or deleted from this org. What you can do: ask the package’s vendor to take the field out of it, or uninstall the package if the org does not need it. Until then Salesforce refuses the delete of the field, and the field can be hidden from layouts and permissions instead.</div>`
+      : `<div class="fc-xml-hint">Salesforce named this kind when it refused the delete, and this ${esc(spec.what)} writes the field’s name. ✎ Edit XML takes the field out and keeps the ${esc(spec.what)}; 🗑 Delete on the row removes it whole. Both keep a restore point, and ↩ Undo in History puts it back.</div>`;
+    panel.innerHTML = `
+      <div class="fc-xml-hdr">
+        <span class="fc-xml-hdr-name">${esc(componentName)} <small class="fc-xml-src">· ${esc(spec.mdType)} ${esc(fullName)} · Metadata API</small></span>
+        <span class="fc-xml-badge ${marked.n ? 'fc-xml-badge--hit' : 'fc-xml-badge--miss'}">${marked.n ? `${marked.n} line${marked.n === 1 ? ' names' : 's name'} the field` : 'no line names the field'}</span>
+        <span class="fc-xml-hdr-actions">${pkgRow ? '<span class="fc-item-tag">read-only</span>' : '<button class="btn btn-secondary btn-sm fc-xml-edit-btn" title="Edit this XML and deploy it back — like an editor; a restore point is kept">✎ Edit XML</button>'}<button class="fc-xml-close" data-panelid="${esc(componentId)}">✕</button></span>
+      </div>
+      ${note ? `<div class="fc-xml-ed-ok fc-xml-ed-done">${esc(note)}</div>` : ''}
+      <div class="fc-xml-body">${hint}${marked.html}</div>`;
+    panel.querySelector('.fc-xml-close')?.addEventListener('click', () => { panel.style.display = 'none'; if (inspBtn) inspBtn.classList.remove('fc-inspect-btn--open'); });
+    const back = async n2 => { await _askInspect(type, componentId, componentName, panel, inspBtn, n2 || ''); };
+    panel.querySelector('.fc-xml-edit-btn')?.addEventListener('click', ev => { ev.currentTarget.disabled = true; _xmlEditorOpen(panel, { type, componentId, componentName, fullName, spec, xml, inspBtn, back }); });
+    panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
   async function _xmlInspectMd(type, componentId, componentName, panel, inspBtn, note) {
     const spec = type === 'LookupFilter' ? { type, mdType: 'CustomField', what: 'lookup filter', special: 'lookupFilter' } : sftkMdDeleteSpec(type);
     if (!spec) throw new Error('this kind has no XML read here');
@@ -10034,6 +10270,7 @@ const FieldCleaner = (() => {
     if (typeof sftkMdCodeWays === 'function' && sftkMdCodeWays(type)) return '⇄ replace · ✎ edit code · 🗑 delete';
     const w = typeof sftkMdEditWays === 'function' ? sftkMdEditWays(type) : null;
     const del = (typeof sftkMdDeleteSpec === 'function' && sftkMdDeleteSpec(type)) ? ' · 🗑 delete' : '';
+    if (_inspectsByDescribed(type)) return '✎ edit XML · 🗑 delete';
     if (w) return `${w.remove ? '✂ remove · ' : ''}⇄ replace · ✎ edit XML${del}`;
     return del ? '🗑 delete' : 'in Setup only';
   }
@@ -10457,6 +10694,7 @@ const FieldCleaner = (() => {
     }</div>`;
 
     try {
+      if (_inspectsByDescribed(type)) { await _askInspect(type, componentId, componentName, panel, inspBtn); return; }
       if (_inspectsByMd(type)) { await _xmlInspectMd(type, componentId, componentName, panel, inspBtn); return; }
       if (_inspectsByCode(type)) { await _codeInspect(type, componentId, componentName, panel, inspBtn); return; }
       if (type === 'EmailTemplate') { await _tplInspect(componentId, componentName, panel, inspBtn); return; }

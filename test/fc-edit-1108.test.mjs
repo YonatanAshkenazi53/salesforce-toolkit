@@ -182,7 +182,7 @@ describe('the wiring', () => {
     expect(FC).toContain('const rd = await _mdReadOne(type, fullName, spec.mdType);\n    if (!rd || rd.error) throw new Error(');
   });
   it('🔍 for every kind the engine edits: the XML from the Metadata API, the field’s lines marked, the ✂ and ⇄ previews', () => {
-    expect(FC).toContain("const canInsp = Object.prototype.hasOwnProperty.call(_INSPECT_SOBJECT, type) || _inspectsByMd(type) || _inspectsByCode(type) || type === 'EmailTemplate';");
+    expect(FC).toContain("const canInsp = Object.prototype.hasOwnProperty.call(_INSPECT_SOBJECT, type) || _inspectsByMd(type) || _inspectsByCode(type) || _inspectsByDescribed(type) || type === 'EmailTemplate';");   // 2026-12-14: + a kind found after Salesforce named it
     expect(FC).toContain('if (_inspectsByMd(type)) { await _xmlInspectMd(type, componentId, componentName, panel, inspBtn); return; }');
     expect(CSS).toContain('body.sftk-dark { --code-bg: #1A1D24; }');
   });

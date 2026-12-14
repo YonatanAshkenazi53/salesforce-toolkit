@@ -71,7 +71,7 @@ describe('the undo of a code edit is verified loosely (Salesforce may hand back 
 describe('the wiring in Field Cleaner', () => {
   it('code is inspected and edited through one read (_codeRead): 🔍, ⇄ (data-way="code"), ✎, and the 🗑 restore plan', () => {
     expect(FC).toContain("function _inspectsByCode(type) { const s = typeof sftkMdDeleteSpec === 'function' ? sftkMdDeleteSpec(type) : null; return !!(s && (s.code || s.bundle)); }");
-    expect(FC).toContain("const canInsp = Object.prototype.hasOwnProperty.call(_INSPECT_SOBJECT, type) || _inspectsByMd(type) || _inspectsByCode(type) || type === 'EmailTemplate';");
+    expect(FC).toContain("const canInsp = Object.prototype.hasOwnProperty.call(_INSPECT_SOBJECT, type) || _inspectsByMd(type) || _inspectsByCode(type) || _inspectsByDescribed(type) || type === 'EmailTemplate';");   // 2026-12-14: + a kind found after Salesforce named it
     expect(FC).not.toContain("ApexClass: 'ApexClass', ApexTrigger: 'ApexTrigger',");   // Apex goes through the code inspector now
     expect(FC).toContain('if (_inspectsByCode(type)) { await _codeInspect(type, componentId, componentName, panel, inspBtn); return; }');
     expect(FC).toContain('data-swap="1" data-way="code" title="Rename ${esc(_selField.api)} to ${esc(_replField.api)} in every file of this');
