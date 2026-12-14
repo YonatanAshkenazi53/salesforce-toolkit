@@ -761,7 +761,9 @@ function fcLabelsNaming(rows, objApi, fieldApi, forms) {
   const f = String(fieldApi || '').trim(), o = String(objApi || '').trim();
   if (!f) return [];
   const re = (forms && forms.re) || new RegExp(`(?<![A-Za-z0-9_])${rx(f)}(?![A-Za-z0-9_])`, 'i');
-  const qual = (forms && forms.qualified) || new RegExp(`(?<![A-Za-z0-9_])${rx(o)}\\.${rx(f)}(?![A-Za-z0-9_])`, 'i');
+  // Object.Field in every spelling the match itself takes (Contact.Parent__r.Name names Contact.Parent__c)
+  const names = (forms && Array.isArray(forms.names) && forms.names.length) ? forms.names : [f];
+  const qual = new RegExp(`(?<![A-Za-z0-9_])${rx(o)}\\.(?:${names.map(rx).join('|')})(?![A-Za-z0-9_])`, 'i');
   const out = [];
   for (const r of (rows || [])) {
     const v = String((r && r.Value) || '');
@@ -9479,7 +9481,9 @@ const FieldCleaner = (() => {
     // A line that names a kind the list already shows is covered by that group. Anything else — words not seen
     // yet, a component that could not be found — is listed in Salesforce's own words, so the list is never short
     // of something Salesforce refuses over.
-    const labels = [...new Set(scan.deps.map(d => (TYPE_CFG[d.MetadataComponentType] || TYPE_CFG_DEFAULT).label))];
+    // …but never by a kind that cannot block (a custom label, what goes with the field): its long label holds
+    // everyday words ("custom … field", "record types … picklist's values") and would swallow a blocker's line.
+    const labels = [...new Set(scan.deps.map(d => TYPE_CFG[d.MetadataComponentType] || TYPE_CFG_DEFAULT).filter(c => !c.say).map(c => c.label))];
     for (const u of unresolved) {
       if (!u.type && fcAskKindListed(u.line, labels)) continue;
       const id = 'ask_' + u.line.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 60);

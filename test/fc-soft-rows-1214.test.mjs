@@ -42,6 +42,9 @@ describe('1. custom labels whose text names the field', () => {
     const rows = [{ Id: '101000000000009AAA', Name: 'Rel', Value: 'Contact.Parent__r.Name' }];
     expect(F.fcLabelsNaming(rows, 'Contact', 'Parent__c')).toEqual([]);
     expect(F.fcLabelsNaming(rows, 'Contact', 'Parent__c', S.sftkSweepForms('Contact', 'Parent__c', 'Lookup(Account)')).map(h => h.api)).toEqual(['Rel']);
+    // review 2026-12-14: Contact.Parent__r names the object too, so the row does not say "no object beside it"
+    expect(F.fcLabelsNaming(rows, 'Contact', 'Parent__c', S.sftkSweepForms('Contact', 'Parent__c', 'Lookup(Account)'))[0].qualified).toBe(true);
+    expect(F.fcLabelsNaming([{ Id: '2', Name: 'Bare', Value: 'Parent__r.Name' }], 'Contact', 'Parent__c', S.sftkSweepForms('Contact', 'Parent__c', 'Lookup(Account)'))[0].qualified).toBe(false);
   });
   it('case does not matter, as in Salesforce; no field, no rows', () => {
     expect(F.fcLabelsNaming([{ Id: '1', Name: 'L', Value: 'account.region__C' }], 'Account', 'Region__c')[0].qualified).toBe(true);
@@ -136,6 +139,17 @@ describe('3. the counts: what goes with the field is kept apart from every row t
     expect(FC).toMatch(/CustomLabel:\s+\{[^}]*What to do: open the label in Setup → Custom Labels/);
     expect(FC).toContain('${cfg.say && cfg.note ? `<div class="fc-group-note">${esc(cfg.note)}</div>` : \'\'}');
     for (const p of ["CustomLabel: '/lightning/setup/ExternalStrings/home'", 'RecordTypePicklist: `/lightning/setup/ObjectManager/${obj}/RecordTypes/view`']) expect(FC).toContain(p);
+  });
+});
+
+describe('3b. a kind that never blocks does not answer for a line of Salesforce’s refusal (review 2026-12-14)', () => {
+  const A = extractFunctions('field-cleaner.js', ['fcAskKindListed']);
+  const label = k => new RegExp(`\\n    ${k}:\\s+\\{[^\\n]*label: '([^']+)'`).exec(FC)[1];
+  it('the new groups’ long labels would swallow a kind-only line, so the join leaves them out', () => {
+    expect(A.fcAskKindListed('Custom Field', [label('CustomLabel')])).toBe(true);          // why the filter is needed
+    expect(A.fcAskKindListed('Record Types', [label('RecordTypePicklist')])).toBe(true);
+    expect(FC).toContain('const labels = [...new Set(scan.deps.map(d => TYPE_CFG[d.MetadataComponentType] || TYPE_CFG_DEFAULT).filter(c => !c.say).map(c => c.label))];');
+    for (const k of ['CustomLabel', 'RecordTypePicklist', 'FieldDependency']) expect(FC).toMatch(new RegExp(`\\n    ${k}:\\s+\\{[^\\n]*say: true`));
   });
 });
 
