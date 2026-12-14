@@ -30,7 +30,7 @@ describe('which rows of a scan came with a package', () => {
   });
   it('package rows are counted apart, kept out of the bulk button, and the list says once what can be done', () => {
     expect(src).toContain('- flowExtra - pbCards - pkgCards;');
-    expect(src).toContain('const manualCount = shownCount - autoCount - delCount - pkgCount;');
+    expect(src).toContain('const manualCount = shownCount - autoCount - delCount - pkgCount - goesCount;');   // 2026-12-14: what goes with the field has its own count
     expect(src).toContain('_flowCards.filter(c => !c.pb && !c.pkg).length : items.filter(d => !d._pkg).length');
     expect(src).toContain('from a package</span>');
     expect(src).toContain('cannot be changed or deleted from this org');

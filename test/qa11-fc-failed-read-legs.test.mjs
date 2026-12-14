@@ -55,7 +55,7 @@ describe('the four legs', () => {
   });
   it('search layouts and dependent picklists: the object’s metadata', () => {
     expect(scan).toContain("if (fcReadError(r)) throw new Error(fcReadError(r));\n      const rec = sftkMdExtractRecords(r.text).records.find(x => x.fullName === obj) || null;");
-    expect(scan).toContain("} catch (e) { miss('search layouts and dependent picklists', e); }");
+    expect(scan).toContain("} catch (e) { miss('search layouts, dependent picklists and record-type values', e); }");   // 2026-12-14: the same read lists what goes with the field
   });
   it('related lists: each parent layout that could not be opened', () => {
     expect(scan).toContain("if (fcReadError(g) || !g.Metadata) { miss('related lists on parent layouts (some could not be opened)',");
