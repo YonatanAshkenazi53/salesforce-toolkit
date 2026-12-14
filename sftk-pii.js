@@ -719,12 +719,15 @@ function sftkPiiClaimValue(reg, space, hex, make, srcValue) {
 // kept is dropped by sftkPiiClaim itself (sp.M !== M): its slots would read as other names.
 function sftkPiiRegPack(reg) {
   const spaces = {}, vals = {};
+  let people = null;
   for (const k of Object.keys(reg || {})) {
     const sp = reg[k]; if (!sp || !sp.own || !sp.own.size) continue;
+    // the people held by their e-mail address (see "THE SAME PERSON ON TWO OBJECTS" in sftkPiiMaskRows)
+    if (sp.ppl) { const flat = []; for (const [key, e] of sp.own) flat.push(key, e[0], e[1], e[2], e[3]); people = { objs: sp.objs || [], doms: sp.doms || [], own: flat }; continue; }
     const own = []; for (const [t, key] of sp.own) own.push(t, key);
     if (sp.vals) vals[k] = own; else spaces[k] = { M: sp.M, step: sp.step, n0: sp.n0, own };
   }
-  return { v: 1, spaces, vals };
+  return { v: 1, spaces, vals, ...(people ? { people } : {}) };
 }
 function sftkPiiRegUnpack(data, into) {
   const reg = into || {};
@@ -743,6 +746,12 @@ function sftkPiiRegUnpack(data, into) {
     const own = new Map();
     for (let i = 0; i < l.length; i += 2) own.set(String(l[i]), Number(l[i + 1]));
     reg[k] = { vals: true, own, full: 0, moved: 0 };
+  }
+  const pp = data && data.v === 1 && data.people && typeof data.people === 'object' ? data.people : null;
+  if (pp && Array.isArray(pp.own) && pp.own.length % 5 === 0 && Array.isArray(pp.objs) && Array.isArray(pp.doms)) {
+    const own = new Map();
+    for (let i = 0; i < pp.own.length; i += 5) own.set(Number(pp.own[i]), [Number(pp.own[i + 1]), Number(pp.own[i + 2]), Number(pp.own[i + 3]), Number(pp.own[i + 4])]);
+    reg.people = { ppl: true, own, objs: pp.objs.map(String), doms: pp.doms.map(String), joined: 0 };
   }
   return reg;
 }
@@ -766,8 +775,9 @@ function sftkPiiPersona(hex, hebrew, reg, avoid) {
   // lists, so two people with two Hebrew names never share an address
   const lat = hebrew ? sftkPiiNameAt(t, false) : me;
   const company = pick(L.company, 16);
+  // slot = the place this persona holds in the name space (sftkPiiNameAt reads the same names from it)
   return { first: me.first, last: me.last, firstLatin: lat.first, lastLatin: lat.last, company, gender: me.gender,
-    domain: company.toLowerCase().replace(/[^a-z0-9]+/g, '') + '.invalid' };
+    domain: company.toLowerCase().replace(/[^a-z0-9]+/g, '') + '.invalid', slot: t };
 }
 
 // What a record's persona hashes over: the name parts when the record has

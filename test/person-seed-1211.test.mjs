@@ -7,6 +7,8 @@
 //   - the e-mail's domain follows the Contact's Account and the Lead's Company, so the address differs after the @;
 //   - an object that holds the person in ONE field (a custom object's Name, "Dana Levi") has another seed, so another
 //     name. Making these agree would change values earlier runs already wrote, so it is not built.
+// 2026-12-14: a Contact and a Lead that hold the SAME e-mail address are now one person and the second takes the
+// first's e-mail domain too (test/person-link-1214); the first pin below now reads two different addresses.
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 
@@ -79,14 +81,17 @@ describe('the same person as a Contact and as a Lead, one salt', () => {
 });
 
 describe('what differs today (pinned as it stands; changing it would change values already written)', () => {
-  it('the e-mail: the same blended name before the @, the Account\'s domain for the Contact and the Company\'s for the Lead', async () => {
+  it('the e-mail of two records with one name and two addresses: the same blended name before the @, the Account\'s domain for the Contact and the Company\'s for the Lead', async () => {
     const reg = {};
     const [c] = await blend([contact(1, 'Dana', 'Levi', { AccountId: '001000000000001AAA' })], 'Contact', reg);
-    const [l] = await blend([lead(1, 'Dana', 'Levi', { Company: 'Acme' })], 'Lead', reg);
+    const [l] = await blend([lead(1, 'Dana', 'Levi', { Company: 'Acme', Email: 'dana@other.example' })], 'Lead', reg);
     const [cl, cd] = c.Email.value.split('@'), [ll, ld] = l.Email.value.split('@');
     expect(ll).toBe(cl);
     expect(cl).toBe(`${c.FirstName.value}.${c.LastName.value}`.toLowerCase().replace(/[^a-z0-9.]+/g, ''));
     expect(ld).not.toBe(cd);
+    // 2026-12-14: with the SAME address they are one person, and the Lead takes the Contact's domain too
+    const [l1] = await blend([lead(1, 'Dana', 'Levi', { Company: 'Acme' })], 'Lead', reg);
+    expect(l1.Email.value).toBe(c.Email.value);
     // with neither an Account nor a Company the whole address is the same
     const [c2] = await blend([contact(2, 'Omer', 'Katz')], 'Contact', reg);
     const [l2] = await blend([lead(2, 'Omer', 'Katz')], 'Lead', reg);
