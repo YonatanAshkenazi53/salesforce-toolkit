@@ -4578,8 +4578,12 @@ async function executeProfileTransferParts(profile, srcOrgUrl, srcSid, tgtOrgUrl
   const startedAt = new Date().toISOString();
   const summary = {}, lineLists = [], parts = [], lookupDups = [];
   let after = '', sent = 0, last = null, stop = '', k = 0;
+  // review 2026-12-14 — the part the run stopped at: whole = nothing of it was sent (it is counted with the parts
+  // after it, and the Id to go on from is the one BEFORE it); stopRest = sent in part, how many of it are not written
+  let whole = false, stopRest = 0, stopN = 0, stopFrom = '';
+  const cancelledNow = () => typeof _runCancelled !== 'undefined' && !!_runCancelled;
   for (;;) {
-    if (k > 0 && typeof _runCancelled !== 'undefined' && _runCancelled) { stop = 'stopped'; break; }
+    if (k > 0 && cancelledNow()) { stop = 'stopped'; whole = true; k++; break; }
     let partProfile, n, to;
     if (pickParts) {
       if (k >= pickParts.length) break;
@@ -4597,6 +4601,8 @@ async function executeProfileTransferParts(profile, srcOrgUrl, srcSid, tgtOrgUrl
       } catch (e) { stop = `the read of part ${k + 1} failed (${(e && e.message) || e})`; }
       if (stop) { if (k === 0) throw new Error(`${objType}: ${stop}. Nothing was written. Run again; if it repeats, export a 🐞 debug report.`); break; }
       if (!ids.length) break;
+      // a cancel that arrived while the Ids were read: the part is not started
+      if (k > 0 && cancelledNow()) { stop = 'stopped'; whole = true; k++; break; }
       n = ids.length; to = ids[n - 1];
       partProfile = { ...profile, tree: { ...root, where: sftkRunPartWhere(root.where, after, to), recordIds: null } };
     }
@@ -4610,9 +4616,23 @@ async function executeProfileTransferParts(profile, srcOrgUrl, srcSid, tgtOrgUrl
       break;
     }
     const s = (res && res.summary && res.summary[objType]) || {};
+    // review 2026-12-14: a part the engine stopped at before it sent ANY record of the object (a cancel or a pause
+    // before its read, a read or a describe that failed) is not a part that was worked through. It used to be
+    // counted as sent, and the line told the user to go on from the Id AFTER it: a whole part of records left out.
+    const answered = (Number(s.created) || 0) + (Number(s.failed) || 0) + (Number(s.personContactsSkipped) || 0);
+    const touched = answered + (Number(s.unconfirmed) || 0) + (Number(s.notProcessed) || 0) > 0;
+    const halted = !!(res && res.cancelled) || !!(s.error || s.writeError);
+    if (halted && !touched) {
+      if (!parts.length) return res;   // nothing of the object was written at all: the engine's own answer, as one call gives it
+      for (const [o, so] of Object.entries((res && res.summary) || {})) if (o !== objType) summary[o] = sftkRunPartsMergeObj(summary[o] || null, so);
+      lineLists.push((res && res.errors) || []);
+      last = res; whole = true; stop = res && res.cancelled ? 'stopped' : 'failed';
+      break;
+    }
     for (const [o, so] of Object.entries((res && res.summary) || {})) summary[o] = sftkRunPartsMergeObj(summary[o] || null, so);
     lineLists.push((res && res.errors) || []);
     for (const d of ((res && res.lookupDups) || [])) if (lookupDups.length < 20) lookupDups.push(d);
+    if (halted) { stopRest = Math.max(0, n - answered); stopN = n; stopFrom = after; }
     parts.push({ part: k, records: n, lastId: to, created: Number(s.created) || 0, failed: Number(s.failed) || 0,
       ...(s.unconfirmed ? { unconfirmed: s.unconfirmed } : {}), ...(s.notProcessed ? { notProcessed: s.notProcessed } : {}),
       ...(s.error ? { error: String(s.error).slice(0, 300) } : {}), status: (res && res.status) || 'failed' });
@@ -4626,20 +4646,30 @@ async function executeProfileTransferParts(profile, srcOrgUrl, srcSid, tgtOrgUrl
   const head = [`ℹ ${objType}: ${N(sent)} record(s) worked through in ${parts.length} part(s) of up to ${N(SIZE)}, one after the other in Id order, so the browser holds one part at a time — ${parts.slice(0, 12).map(p => `part ${p.part}: ${N(p.created)} written${p.failed ? `, ${N(p.failed)} failed` : ''}${p.unconfirmed ? `, ${N(p.unconfirmed)} not confirmed` : ''}${p.notProcessed ? `, ${N(p.notProcessed)} not processed` : ''}`).join('; ')}${parts.length > 12 ? '; …' : ''}.`];
   const tail = [];
   const left = Math.max(0, all - sent);
-  if (stop && left > 0) {
+  if (stop && (left > 0 || stopRest > 0)) {
+    const of = Math.max(est, k);
+    const upsert = 'the write mode Upsert, so a record already written is not written twice';
     const how = pickParts
       ? 'press 🔄 Rescan and deploy again — the records already written are matched there, the rest are still listed under Insert'
-      : `run again for the rest with "Id > '${after}'" added to the record filter (or with the write mode Upsert, so a record already written is not written twice)`;
-    tail.push(`${objType}: the run stopped ${stop === 'stopped' || stop === 'failed' ? `in part ${k} of ${Math.max(est, k)}` : `after part ${k} of ${Math.max(est, k)} (${stop})`} — ${pickParts ? '' : 'about '}${N(left)} record(s) of the part(s) after it were not sent${after ? ` (the records with an Id after ${after})` : ''}. To write them: sort out what stopped the run (the ${objType} lines above), then ${how}.`);
+      : `run again for the rest with "Id > '${after}'" added to the record filter${stopRest > 0 ? `; for part ${k} itself, run again with "${sftkRunPartWhere('', stopFrom, after)}" added to the record filter and ${upsert}` : ` (or with ${upsert})`}`;
+    const where = whole ? `before part ${k} of ${of} was sent` : (stop === 'stopped' || stop === 'failed' ? `in part ${k} of ${of}` : `after part ${k} of ${of} (${stop})`);
+    const rest = left > 0
+      ? `${pickParts ? '' : 'about '}${N(left)} record(s) ${whole ? 'of that part and the part(s) after it' : 'of the part(s) after it'} were not sent${after ? ` (the records with an Id after ${after})` : ''}`
+      : 'no part was left after it';
+    const inPart = stopRest > 0 ? ` Part ${k} itself is not complete: ${pickParts ? '' : 'about '}${N(stopRest)} of its ${N(stopN)} record(s) were not written or not confirmed.` : '';
+    tail.push(`${objType}: the run stopped ${where} — ${rest}.${inPart} To write them: sort out what stopped the run (the ${objType} lines above), then ${how}.`);
   }
   if (own && led.lateRefs.length) for (const l of sftkRunPartsLateLines(led.lateRefs)) tail.push(l);
-  const merged = sftkRunPartsLines([head, ...lineLists, tail]);
+  // review 2026-12-14: the run's own lines (what was not sent and what to do, lookups left empty) go BEFORE the
+  // parts' failures — a result carries 50 lines, and after 20 or more different failures the stop line was cut off
+  const merged = sftkRunPartsLines([head, tail, ...lineLists]);
   return {
     profileId: profile.id, profileName: profile.name,
     startedAt, completedAt: new Date().toISOString(),
     sourceOrg: srcOrgUrl, targetOrg: tgtOrgUrl,
     status: merged.failures === 0 ? 'success' : (Object.values(summary).some(s => s && s.created > 0) ? 'partial' : 'failed'),
-    ...(last && last.cancelled ? { cancelled: true, stopped: last.stopped } : {}),
+    ...(last && last.cancelled ? { cancelled: true, stopped: last.stopped }
+      : (stop === 'stopped' ? { cancelled: true, stopped: typeof _runStopReason === 'function' ? _runStopReason() : 'cancel' } : {})),
     summary, errors: merged.lines,
     ...(lookupDups.length ? { lookupDups } : {}),
     parts

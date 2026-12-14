@@ -198,6 +198,9 @@ describe.skipIf(BIG)('one run in parts: the edges', () => {
     const linked = new Map(stats.updates.filter(u => u.ParentId).map(u => [u.Id, u.ParentId]));
     for (let i = 0; i < 5; i++) expect(linked.get(tgt.get(srcId(i))), 'Account ' + i).toBe(tgt.get(srcId(i + 1)));
     expect(result.summary.Account.lateLinked).toBe(5);
+    // review 2026-12-14: the title's second half was not asserted — Account 5 points at a record nobody wrote
+    expect(result.errors.filter(e => /^⚠ Account: 1 lookup value\(s\) left empty \(ParentId ×1\)/.test(e)).length).toBe(1);
+    expect(result.status).toBe('partial');
   });
   it('a part that fails stops the run: the earlier parts stand, the later ones are not sent, and the line says how many and from which Id', async () => {
     const { stats } = installWorld({ n: 3500, failJob: 2 });
@@ -243,6 +246,70 @@ describe.skipIf(BIG)('one run in parts: the edges', () => {
     expect(stats.jobs.length).toBe(2);
     expect(result.summary.Account.created + result.summary.Account.failed).toBe(2000);
     expect(result.errors.some(e => /1,500 record\(s\) of the part\(s\) after it were not sent/.test(e))).toBe(true);
+  });
+  // ── the independent review (2026-12-14) ──
+  it('review: the line that says what was not sent is not cut off by the failures of the parts (a result carries 50 lines)', async () => {
+    installWorld({ n: 300 });
+    let call = 0;
+    globalThis.sfCollectionsCreate = async (org, s, chunk) => {
+      if (++call === 2) throw new Error('HTTP 500: the simulated target is down');
+      return chunk.map((r, i) => i < 60 ? { success: false, errors: [{ message: 'refusal number ' + i, statusCode: 'X' }] } : { success: true, id: '001U0' + pad(i) + 'AAA' });
+    };
+    const result = await run({ id: 'v', name: 'V', tree: { objectType: 'Account', recordIds: Array.from({ length: 300 }, (_, i) => srcId(i)), children: [] } }, 100);
+    expect(result.errors.length).toBe(50);                                   // more failures than a result carries
+    const line = result.errors.find(e => /the run stopped in part 2 of 3/.test(e));
+    expect(line, 'the stop line is among the 50').toBeTruthy();
+    expect(line).toContain('100 record(s) of the part(s) after it were not sent');
+    // the part the run stopped in is said too: its records were sent and never confirmed
+    expect(line).toContain('Part 2 itself is not complete: 100 of its 100 record(s) were not written or not confirmed.');
+    expect(result.summary.Account.created).toBe(40); expect(result.summary.Account.failed).toBe(60); expect(result.summary.Account.unconfirmed).toBe(100);
+  });
+  it('review: a part stopped before any of its records was sent is not counted as sent, and the Id to go on from is the one before it', async () => {
+    // a cancel that arrives while the Ids of part 2 are read (a filtered object): part 2 is not started
+    const w = installWorld({ n: 3500 });
+    const q0 = globalThis.sfQueryAll; let idReads = 0;
+    globalThis.sfQueryAll = async (org, s, q) => { if (/^SELECT Id FROM Account.* LIMIT \d+$/.test(q) && ++idReads === 2) globalThis._runCancelled = true; return q0(org, s, q); };
+    const r = await run({ id: 'v', name: 'V', bulkThreshold: 500, tree: { objectType: 'Account', where: '', children: [] } }, 1000);
+    expect(w.stats.jobs.length).toBe(1);
+    expect(r.parts.length).toBe(1); expect(r.cancelled).toBe(true);
+    expect(r.errors[0]).toMatch(/^ℹ Account: 1,000 record\(s\) worked through in 1 part\(s\)/);
+    const l = r.errors.find(e => /the run stopped before part 2 of 4 was sent/.test(e));
+    expect(l).toContain(`about 2,500 record(s) of that part and the part(s) after it were not sent (the records with an Id after ${srcId(999)})`);
+    expect(l).toContain(`"Id > '${srcId(999)}'" added to the record filter`);
+    expect(l).not.toContain(srcId(1999));
+    // the read of part 2's records fails (the object errors with nothing written): the same, and the run's summary keeps part 1's counts
+    const w2 = installWorld({ n: 3500 });
+    const down = async () => { throw new Error('HTTP 503: the simulated source is down'); };
+    const qa = globalThis.sfQueryAll, qb = globalThis.sfBulkQuery;
+    const part2 = q => /Id > '/.test(q) && !/^SELECT Id FROM/.test(q);
+    globalThis.sfQueryAll = async (org, s, q) => (part2(q) ? down() : qa(org, s, q));
+    globalThis.sfBulkQuery = async (org, s, q) => (part2(q) ? down() : qb(org, s, q));
+    const r2 = await run({ id: 'v', name: 'V', bulkThreshold: 500, tree: { objectType: 'Account', where: '', children: [] } }, 1000);
+    expect(w2.stats.jobs.length).toBe(1); expect(r2.parts.length).toBe(1);
+    expect(r2.summary.Account.created).toBe(999); expect(r2.summary.Account.error).toBeUndefined();
+    expect(r2.errors.some(e => /HTTP 503: the simulated source is down/.test(e))).toBe(true);
+    const l2 = r2.errors.find(e => /the run stopped before part 2 of 4 was sent/.test(e));
+    expect(l2).toContain(`about 2,500 record(s) of that part and the part(s) after it were not sent (the records with an Id after ${srcId(999)})`);
+    expect(r2.status).toBe('partial');
+    // a part cut short by a failed upload: the filter for that part alone is said, with Upsert
+    const w3 = installWorld({ n: 3500, failJob: 2 });
+    const r3 = await run({ id: 'v', name: 'V', bulkThreshold: 500, tree: { objectType: 'Account', where: '', children: [] } }, 1000);
+    const l3 = r3.errors.find(e => /the run stopped in part 2 of 4/.test(e));
+    expect(l3).toContain('Part 2 itself is not complete: about 1,000 of its 1,000 record(s) were not written or not confirmed.');
+    expect(l3).toContain(`for part 2 itself, run again with "Id > '${srcId(999)}' AND Id <= '${srcId(1999)}'" added to the record filter and the write mode Upsert`);
+    expect(w3.stats.jobs.length).toBe(1);
+  });
+  it('review: when the very first part sends nothing, the answer is the engine\'s own — never a second try in one piece', async () => {
+    const w = installWorld({ n: 3500 });
+    const down = async () => { throw new Error('HTTP 503: the simulated source is down'); };
+    const qa = globalThis.sfQueryAll;
+    globalThis.sfQueryAll = async (org, s, q) => (/^SELECT Id,/.test(q) || /^SELECT [A-Z][a-z]+,/.test(q) ? down() : qa(org, s, q));
+    globalThis.sfBulkQuery = down;
+    const r = await run({ id: 'v', name: 'V', bulkThreshold: 500, tree: { objectType: 'Account', where: '', children: [] } }, 1000);
+    expect(r.parts).toBeUndefined();
+    expect(w.stats.jobs.length).toBe(0);
+    expect(r.summary.Account.error).toMatch(/HTTP 503/);
+    expect(r.status).toBe('failed');
   });
   it('a multi-step run hands its own ledger over: the parts write into the run\'s id map and leave waiting lookups to it', async () => {
     installWorld({ n: 7, parentOf: i => i + 1 });
