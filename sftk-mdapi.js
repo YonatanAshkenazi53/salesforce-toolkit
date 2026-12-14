@@ -641,7 +641,33 @@ function _sftkMdDeleteTable() {
 // lead mapping are parts of something else and are edited, not deleted).
 function sftkMdDeleteSpec(type) {
   const s = _sftkMdDeleteTable()[type];
-  return s ? { type, mdType: s.mdType || type, ...s } : null;
+  if (s) return { type, mdType: s.mdType || type, ...s };
+  // a kind the table does not hold, whose spec was built from the org's describeMetadata (sftkMdDescribedSpec)
+  const d = (typeof globalThis !== 'undefined' && globalThis.__sftkMdDescribed) ? globalThis.__sftkMdDescribed[type] : null;
+  return d ? { ...d } : null;
+}
+// A spec for a kind the table above does not hold, built from what describeMetadata says of it (owner 2026-11-11:
+// what Salesforce names in a refused field delete and the scan did not find is found and removed here, not in
+// Setup). PURE. Only a kind that is ONE FILE OF ITS OWN is given one, because the restore point of a delete is that
+// file as readMetadata returned it:
+//   a part of another file (a child type), a kind kept in folders, a kind with a content file beside its -meta.xml
+//   and a container of other kinds (deleting "Workflow.Account" would delete every rule of the object) get null.
+//   d: { name, directoryName, suffix, inFolder, metaFile, parent, container }
+//   → { type: 'AskMd_<Name>', mdType, folder, suffix, what, described: true } | null
+function sftkMdDescribedSpec(d) {
+  const name = String((d && d.name) || '');
+  if (!/^[A-Za-z][A-Za-z0-9]*$/.test(name) || d.parent || d.inFolder || d.metaFile || d.container) return null;
+  const folder = String(d.directoryName || ''), suffix = String(d.suffix || '');
+  if (!/^[A-Za-z0-9_]+$/.test(folder) || !/^[A-Za-z0-9_.-]+$/.test(suffix)) return null;
+  const what = name.replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase();
+  return { type: `AskMd_${name}`, mdType: name, folder, suffix, what, described: true };
+}
+// The delete engine asks sftkMdDeleteSpec by the row's kind: a described spec is kept for the page's life.
+function sftkMdDescribedRegister(spec) {
+  if (!spec || !spec.described || typeof globalThis === 'undefined') return false;
+  if (_sftkMdDeleteTable()[spec.type]) return false;
+  (globalThis.__sftkMdDescribed = globalThis.__sftkMdDescribed || {})[spec.type] = { ...spec };
+  return true;
 }
 function _sftkPkgXml(items) {
   const byType = new Map();
@@ -807,6 +833,8 @@ function sftkMdLookupFilterRemove(innerXml) {
 
 if (typeof globalThis !== 'undefined') {
   globalThis.sftkMdDeleteSpec       = sftkMdDeleteSpec;
+  globalThis.sftkMdDescribedSpec    = sftkMdDescribedSpec;
+  globalThis.sftkMdDescribedRegister = sftkMdDescribedRegister;
   globalThis.sftkMdDestructiveFiles = sftkMdDestructiveFiles;
   globalThis.sftkMdPackageFiles     = sftkMdPackageFiles;
   globalThis.sftkMdCodeFiles        = sftkMdCodeFiles;

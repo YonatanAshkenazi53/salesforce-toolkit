@@ -9,8 +9,11 @@ const read = f => readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
 const FC = read('field-cleaner.js'), CSS = read('styles.css');
 
 describe('↗ Setup on every row', () => {
-  it('a row with an action, a row without one and a flow card all draw it — never behind a condition', () => {
+  // 2026-12-14: one condition since — a kind found after Salesforce named it (a spec built from describeMetadata) has
+  // 🔍 / ✎ / 🗑 here and no Setup page the tool knows by name, so its row draws no link (test/fc-leftovers-1214)
+  it('a row with an action, a row without one and a flow card all draw it', () => {
     expect(FC.split('class="btn btn-sm fc-setup-btn"').length - 1).toBe(3);
+    expect(FC).toContain('const ownWay = canDel && _inspectsByDescribed(type);');
     expect(FC).not.toMatch(/canDel \? `<button class="btn btn-sm fc-setup-btn"/);
     expect(FC).toContain(`data-type="\${c.pb ? 'ProcessBuilder' : 'Flow'}" title="Open this kind in Salesforce Setup, in a new tab">↗ Setup</button>`);
   });

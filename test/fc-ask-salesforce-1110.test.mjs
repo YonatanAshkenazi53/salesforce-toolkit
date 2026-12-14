@@ -100,7 +100,8 @@ describe('the check rides every scan, and what it names joins the list', () => {
     expect(FC).toContain("if (_lastScan.ask) { _paintAsk(_lastScan.ask); return; }");
     expect(FC).toContain("if (fcScopeNorm(_lastScan.scope) === 'mentions') return;");
     expect(FC).toContain("scan.deps.push({ MetadataComponentType: type, MetadataComponentId: row.Id,");
-    expect(FC).toContain("scan.deps.push({ MetadataComponentType: 'AskNamed', MetadataComponentId: id, MetadataComponentName: u.line });");
+    // 2026-12-14: the org is searched for it first (test/fc-leftovers-1214); what is left carries the way out on its row
+    expect(FC).toContain("scan.deps.push({ MetadataComponentType: 'AskNamed', MetadataComponentId: id, MetadataComponentName: u.line, _how: fcAskHow(f.kind, objField, f.why) });");
     expect(FC).toContain("for (const id of ['fcDelBtn', 'fcDelFreeBtn']) { const d = eid(id); if (d) d.disabled = true; }");
     expect(FC).toContain("let now = 2 + (fcScopeNorm(scope) === 'mentions' ? 0 : 2) + [L.flexiPages,");
   });
