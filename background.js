@@ -2126,6 +2126,60 @@ function sftkProbeParseRound(subs, resp) {
   return out;
 }
 
+// PURE. The records a duplicate rule names in its refusal (2026-12-14: the fix offers of a refusal card). A Collections
+// call answers DUPLICATES_DETECTED with the rule's message alone; the answer for ONE record (POST /sobjects/<object>)
+// carries the rule's own result, under "duplicateResut" as Salesforce spells it there, or "duplicateResult".
+// errors: the error list of one record. obj: the object written; a named record of another object (a Lead taken for a
+// Contact) is counted in `other`, never listed: the record cannot be paired with it.
+// → { ids: [target ids, at most 10], allowSave: true (the rule alerts) | false (it blocks) | null (not said), rule, other }
+function sftkDupNamed(errors, obj) {
+  const out = { ids: [], allowSave: null, rule: '', other: 0 };
+  const idOk = id => /^[a-zA-Z0-9]{15}(?:[a-zA-Z0-9]{3})?$/.test(String(id || ''));
+  for (const e of (Array.isArray(errors) ? errors : [])) {
+    const d = e && (e.duplicateResult || e.duplicateResut);
+    if (!d || typeof d !== 'object' || (e.statusCode || e.errorCode) !== 'DUPLICATES_DETECTED') continue;
+    // two rules on one record: one that blocks decides
+    if (typeof d.allowSave === 'boolean') out.allowSave = (out.allowSave === false || d.allowSave === false) ? false : true;
+    if (!out.rule && d.duplicateRule) out.rule = String(d.duplicateRule);
+    for (const m of (Array.isArray(d.matchResults) ? d.matchResults : [])) {
+      for (const r of ((m && Array.isArray(m.matchRecords)) ? m.matchRecords : [])) {
+        const rec = r && r.record, id = rec && rec.Id;
+        if (!idOk(id)) continue;
+        const type = String((rec.attributes && rec.attributes.type) || m.entityType || '');
+        if (obj && type && type !== obj) { out.other++; continue; }
+        if (!out.ids.includes(String(id)) && out.ids.length < 10) out.ids.push(String(id));
+      }
+    }
+  }
+  return out;
+}
+// PURE. The question "which record does the duplicate rule take this one for?": the record alone, as a plain insert,
+// with the record that always fails after it, so nothing is kept. bypass: the run sends the duplicate-rule header for
+// this object, so the question carries it too and the answer is the one the run gets. No rule is touched.
+function sftkProbeDupAskBody(objType, payload, apiVersion, bypass) {
+  return { allOrNone: true, compositeRequest: [
+    { method: 'POST', url: `/services/data/${apiVersion}/sobjects/${objType}`, referenceId: 'ask',
+      ...(bypass === true ? { httpHeaders: { 'Sforce-Duplicate-Rule-Header': 'allowSave=true' } } : {}), body: { ...(payload || {}) } },
+    { method: 'POST', url: `/services/data/${apiVersion}/sobjects/Account`, referenceId: 'poison', body: sftkProbePoison() },
+  ] };
+}
+// PURE. Its answer → { named: sftkDupNamed(...) | null (Salesforce named nothing), persisted: [{ objType, id }] }.
+// persisted: the record that always fails was accepted, so the call was not rolled back; the caller's check of the
+// org deletes what it lists.
+function sftkProbeDupAskParse(resp, objType) {
+  const items = (resp && Array.isArray(resp.compositeResponse)) ? resp.compositeResponse : [];
+  const of = ref => items.find(it => it && it.referenceId === ref);
+  const ok = it => !!it && it.httpStatusCode >= 200 && it.httpStatusCode < 300;
+  const ask = of('ask'), poison = of('poison');
+  const out = { named: null, persisted: [] };
+  if (ask && Array.isArray(ask.body)) { const n = sftkDupNamed(ask.body, objType); if (n.ids.length || n.other || n.allowSave !== null) out.named = n; }
+  if (ok(poison) && poison.body && poison.body.id) out.persisted.push({ objType: 'Account', id: poison.body.id, srcId: null, poison: true });
+  // an id answered for the record itself is handed over whatever the poison says, as a round does (sftkProbeParseRound):
+  // the check of the org re-reads it, and deletes it only when it is there
+  if (ok(ask) && ask.body && ask.body.id && !/^@/.test(String(ask.body.id))) out.persisted.push({ objType, id: ask.body.id, srcId: null });
+  return out;
+}
+
 // Rows that reference a removed row (by token) are removed too, transitively —
 // a child whose parent would be refused is never written in a real run either
 // ("nothing is inserted without its parent"). Mutates subs[].rows; returns the
@@ -4304,6 +4358,32 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
             diagnostics.push(`🧪 ${s.objType}: ${used.length} record(s) that passed were sent again in calls that stand for the real run's batches (${realBulk ? 'Bulk API — Salesforce works in chunks of 200' : `batch size ${realBatch}`}) — ${newly.length ? `${newly.length} would be refused as a duplicate of another record of this same run` : 'none duplicates another record of this run'}${left > 0 ? `; ${left} more were not compared this way` : ''}.`);
           }
         }
+        // ── which record a duplicate rule names (sftkProbeDupAskBody, 2026-12-14) ── a Collections answer does not
+        // say it, so each record a duplicate rule refused is asked about alone, in a call that is rolled back: the
+        // first 10 of an object. Its card then offers the pairing with the record Salesforce names.
+        if (!_runCancelled && typeof sftkProbeDupAskBody === 'function' && typeof sftkDupNamed === 'function') {
+          for (const s of probeSubs) {
+            if (s.upsertField) continue;   // an upsert finds its record by the external id: nothing to pair
+            const vm = verdict.get(s.ref);
+            let asked = 0, named = 0, notAsked = 0;
+            for (const row of s.rows) {
+              if (_runCancelled) break;
+              const v = vm.get(row.srcId);
+              if (!v || v.state !== 'refused' || v.inRun || !(v.errors || []).some(e => e && e.statusCode === 'DUPLICATES_DETECTED')) continue;
+              const own = sftkDupNamed(v.errors, s.objType);   // an answer that names the record itself needs no question
+              if (own.ids.length || own.allowSave !== null) { v.dup = own; continue; }
+              // a record under a parent this run would create cannot be sent alone
+              if (asked >= 10 || Object.values(row.payload || {}).some(x => sftkProbeParseToken(x))) { notAsked++; continue; }
+              asked++;
+              try {
+                const a = sftkProbeDupAskParse(await sfProbeComposite(tgtOrgUrl, tgtSid, sftkProbeDupAskBody(s.objType, row.payload, API_VERSION, _runDupBypassFor(s.objType) === true)), s.objType);
+                if (a.persisted.length) probeResult.persisted.push(...a.persisted);
+                if (a.named) { v.dup = a.named; if (a.named.ids.length) named++; }
+              } catch (_) { /* no answer for this record: its card keeps the general advice */ }
+            }
+            if (asked || notAsked) diagnostics.push(`🧪 ${s.objType}: Salesforce was asked which record each of ${asked} record(s) refused by a duplicate rule is taken for, one rolled-back call a record — it named a record for ${named}${notAsked ? `; ${notAsked} more were not asked (the first 10 of an object are, and a record under a parent this run would create cannot be sent alone). Fix the ones named, then press 🧪 Dry run again: the next ones are asked then` : ''}.`);
+          }
+        }
       } catch (e) {
         errors.push(`🧪 dry run stopped: ${(e && e.message) || e}`);
       }
@@ -4367,7 +4447,7 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
             const named = [];
             for (const e of (v.errors || [])) for (const fn of (Array.isArray(e.fields) ? e.fields : [])) if (fn && !named.includes(fn)) named.push(fn);
             const notes = named.slice(0, 5).map(fn => Object.prototype.hasOwnProperty.call(row.payload, fn) ? { field: fn, sent: sftkTruncValue(row.payload[fn], 120) } : { field: fn, absent: true });
-            if (fails.length < 2000) fails.push({ id: row.srcId, error: msg, label: row.label || row.srcId, ...(((v.errors || [])[0] || {}).statusCode ? { code: String(v.errors[0].statusCode) } : {}), ...(notes.length ? { fields: notes } : {}), ...(noLink ? { note: noLink } : {}) });
+            if (fails.length < 2000) fails.push({ id: row.srcId, error: msg, label: row.label || row.srcId, ...(((v.errors || [])[0] || {}).statusCode ? { code: String(v.errors[0].statusCode) } : {}), ...(notes.length ? { fields: notes } : {}), ...(noLink ? { note: noLink } : {}), ...(v.dup ? { dup: v.dup } : {}) });
           }
           else if (v.state === 'cascade') agg.cascade++;
           else if (v.state === 'deep') agg.deep = (agg.deep || 0) + 1;

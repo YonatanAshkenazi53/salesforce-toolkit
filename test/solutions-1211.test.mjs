@@ -258,6 +258,19 @@ const LIST = [
   [DP, 'cannot be asked for the parent by it', 'Pick a text field as the first field'],
   [RC, 'the objects left ticked held only the new parents of records of the unticked objects', 'Press Dry run again and leave the child object ticked.'],
   [RC, 'No object is ticked, so the dry run was not started', 'Press Dry run again and leave at least one object ticked.'],
+  // 2026-12-14: the fix offers of a duplicate rule's refusal card
+  [BG, 'Salesforce was asked which record each of', 'Fix the ones named, then press 🧪 Dry run again'],
+  [DP, 'A run is in progress, so nothing was changed', 'Wait for the run to finish, then press the button again.'],
+  [DP, 'Nothing was changed: the deployment of this run is not open on this page', 'Open it on the Deploy page and press 🧪 Dry run again.'],
+  [DP, 'has no duplicate rule in the Automation list of this run, so nothing was ticked', 'Press Rescan to read the list again.'],
+  [DP, 'The bypass could not be ticked', 'Tick “bypass duplicate rules” in the Automation panel yourself.'],
+  [DP, 'Nothing was paired: this deployment is not a saved one', 'Save the deployment, press 🧪 Dry run again, and pair from its card.'],
+  [DP, 'pairing(s) could not be taken back', 'Press the button again; if it stays, reload this page.'],
+  [DP, "'Nothing was paired. ' + takenTxt", 'Press 🧪 Dry run again and pair from its card.'],
+  [DP, 'The pairing could not be remembered, so nothing changed', 'Press the button again; if it stays, reload this page and press 🧪 Dry run again.'],
+  [DP, 'paired with the record Salesforce names, and both orgs were read again', 'Tick what you deploy and press 🧪 Dry run again'],
+  [DP, 'could not be read again, so the lists on this page are the old ones', 'Open both orgs in Chrome tabs and press Rescan'],
+  [DP, 'still under Insert after both orgs were read again', 'in the Insert list so no second record is sent'],
 ];
 
 // The statements that put a line in front of the user, per file.

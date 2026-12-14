@@ -382,6 +382,127 @@ if (typeof document !== 'undefined' && document.addEventListener) document.addEv
   const b = e.target && e.target.closest && e.target.closest('[data-lkdup-merge]');
   if (b && !b.disabled) { e.preventDefault(); _depLookupDupMerge(b); }
 });
+// 2026-12-14 (owner 2026-11-27, on a DUPLICATES_DETECTED card of a dry run: "why we dont offer to fix this duplication
+// issue?"): the card of a duplicate rule (sftkDupFixHtml) offers the pairing with the record Salesforce names and,
+// where the rule only alerts, the bypass. The pairing is the deployment's own memory (sftkLearnPairs, what ⚠ Needs a
+// decision writes); the bypass is the tick of the Automation panel. No duplicate rule is switched off or edited.
+// PURE. Which of the pairs can be remembered. A target record that the scan, or the memory, already pairs with
+// ANOTHER source record is taken: one record there can be only one record here.
+//   pairs: [[srcId, tgtId]] · scan: the scan of the object · mem: { srcId: tgtId } → { learn: [[s, t]], taken: [{ srcId, tgtId, otherSrc }] }
+function sftkDupPairPlan(pairs, scan, mem) {
+  const k = id => String(id || '').slice(0, 15);
+  const owner = new Map();   // target record → the source record it is paired with
+  for (const bucket of ['changed', 'identical', 'linkMismatch']) for (const r of ((scan && scan[bucket]) || [])) if (r && r.sourceId && r.targetId) owner.set(k(r.targetId), String(r.sourceId));
+  for (const [sId, t] of Object.entries(mem || {})) if (typeof t === 'string' && t && !owner.has(k(t))) owner.set(k(t), sId);
+  const learn = [], taken = [];
+  for (const p of (Array.isArray(pairs) ? pairs : [])) {
+    if (!Array.isArray(p) || !p[0] || !p[1]) continue;
+    const o = owner.get(k(p[1]));
+    if (o && k(o) !== k(p[0])) taken.push({ srcId: String(p[0]), tgtId: String(p[1]), otherSrc: o }); else learn.push([String(p[0]), String(p[1])]);
+  }
+  return { learn, taken };
+}
+// PURE. After the pairing and the re-read: which of the paired source records the scan STILL lists under Insert
+// (review 2026-12-14: the toast said "under Changed or Synced now" without looking). scan: the object's scan.
+function sftkDupPairLeft(scan, srcIds) {
+  const k = id => String(id || '').slice(0, 15);
+  const ins = new Set(((scan && scan.missingInTarget) || []).map(r => k(r && r.sourceId)));
+  return (Array.isArray(srcIds) ? srcIds : []).filter(sId => sId && ins.has(k(sId))).map(String);
+}
+// PURE. What "Take the pairing back" does with each record: an answer the memory held BEFORE the pairing (another
+// record, or "insert as new") is put back, the others are forgotten. prev: "srcId:value,…" as the button keeps it.
+function sftkDupUnpairPlan(srcIds, prev) {
+  const was = new Map(String(prev || '').split(',').map(x => x.split(':')).filter(x => x.length === 2 && x[0] && x[1]).map(x => [x[0], x[1]]));
+  const relearn = [], forget = [];
+  for (const sId of (Array.isArray(srcIds) ? srcIds : [])) { if (was.has(sId)) relearn.push([sId, was.get(sId)]); else forget.push(sId); }
+  return { relearn, forget };
+}
+// the last run's log is kept as HTML across a repaint (_depLastRunLog): what a card says now is kept with it
+function _depDupFixKeep(b) {
+  const host = b && b.closest && b.closest('.ds-dep-lastlog .ds-rec-progress');
+  if (host && _depLastRunLog) _depLastRunLog.html = host.innerHTML;
+}
+async function _depDupFix(b) {
+  const p = (typeof _reconcileProfile !== 'undefined' && _reconcileProfile) || null;
+  const full = (p && p._full) || p;
+  const kind = b.dataset.dupfix, obj = b.dataset.dupfixObj || '';
+  if (window._sftkRunActive) { showToast('A run is in progress, so nothing was changed. Wait for the run to finish, then press the button again.', 'warning', 7000); return; }
+  if (!full) { showToast('Nothing was changed: the deployment of this run is not open on this page. Open it on the Deploy page and press 🧪 Dry run again.', 'warning', 9000); return; }
+  const or = b.parentElement && b.parentElement.querySelector('.ds-refuse-or');
+  if (kind === 'bypass') {
+    const key = 'dupe:' + obj, keys = _depDupeKeys(), label = b.textContent;
+    if (keys.length && !keys.includes(key)) { showToast(`${obj} has no duplicate rule in the Automation list of this run, so nothing was ticked. Press Rescan to read the list again. If the rule is still not listed, tick “bypass duplicate rules” beside the pause boxes: it covers every object of the run.`, 'warning', 11000); return; }
+    b.disabled = true; b.textContent = keys.length ? `Duplicate rules on ${obj} will be bypassed in the run` : 'Duplicate rules of every object will be bypassed in the run';
+    if (or) or.textContent = 'ticked in the Automation panel; untick it there to respect the rules again';
+    _depDupFixKeep(b);
+    try {
+      if (keys.length) await _depDupeTick(p, () => { _depPauseSkip.delete(key); });
+      else { await sftkRecSetEngine(p, 'duplicateRules', 'bypass'); renderDeploy(); }   // the rules were not listed: the box itself, every object
+    } catch (err) { if (b.isConnected) { b.disabled = false; b.textContent = label; } showToast(`The bypass could not be ticked: ${(err && err.message) || err}. Tick “bypass duplicate rules” in the Automation panel yourself.`, 'error', 9000); return; }
+    showToast(`“bypass duplicate rules” is ticked for ${keys.length ? obj : 'every object of the run'}: the run tells Salesforce to save a record although a rule alerts on it. No rule is switched off or edited, and a rule set to Block still refuses. Press 🧪 Dry run again: it sends the same header.`, 'success', 11000);
+    return;
+  }
+  const memNow = () => ((_profiles.find(x => x.id === full.id) || full).matchMemory || {})[_orgKey(full.targetOrg || '')] || {};
+  if (full.ephemeral || !_profiles.find(x => x.id === full.id)) { showToast('Nothing was paired: this deployment is not a saved one, so it has no memory to keep a pairing in. Save the deployment, press 🧪 Dry run again, and pair from its card.', 'error', 10000); return; }
+  if (kind === 'unpair') {
+    const srcIds = String(b.dataset.dupfixSrc || '').split(',').filter(Boolean);
+    if (!srcIds.length) return;
+    b.disabled = true;
+    const back = sftkDupUnpairPlan(srcIds, b.dataset.dupfixPrev);
+    if (back.forget.length) await window.sftkForgetPairs?.(full.id, full.targetOrg, back.forget);
+    if (back.relearn.length) await window.sftkLearnPairs?.(full.id, full.targetOrg, back.relearn);
+    const left = back.forget.filter(sId => memNow()[sId]).length + back.relearn.filter(([sId, v]) => memNow()[sId] !== v).length;
+    if (left) { if (b.isConnected) b.disabled = false; showToast(`${left.toLocaleString('en-US')} pairing(s) could not be taken back. Press the button again; if it stays, reload this page.`, 'error', 9000); return; }
+    const pairBtn = b.parentElement && b.parentElement.querySelector('[data-dupfix="pair"]');
+    if (pairBtn) { pairBtn.disabled = false; pairBtn.textContent = pairBtn.dataset.dupfixLabel || 'Pair with the record Salesforce names'; }
+    if (or) or.textContent = 'the pairing was taken back; both orgs are read again';
+    b.remove(); if (pairBtn) _depDupFixKeep(pairBtn);
+    await _depRescan(p);
+    showToast(`The pairing was taken back and both orgs were read again: ${srcIds.length === 1 ? 'the record is' : 'the records are'} listed as before the pairing${back.relearn.length ? ' (an answer this deployment remembered before it is remembered again)' : ', under Insert'}.`, 'success', 9000);
+    return;
+  }
+  if (kind !== 'pair') return;
+  const idOk = id => /^[a-zA-Z0-9]{15}(?:[a-zA-Z0-9]{3})?$/.test(String(id || ''));
+  const pairs = String(b.dataset.dupfixPairs || '').split(',').map(x => x.split(':')).filter(x => x.length === 2 && idOk(x[0]) && idOk(x[1]));
+  const at = sftkRunNodeOf(full.tree, obj);
+  const scan = at ? (at.pathKey === '' ? full.lastScan : (full.lastScan && full.lastScan.children && full.lastScan.children[at.pathKey])) : null;
+  const plan = sftkDupPairPlan(pairs, scan, memNow());
+  const takenTxt = plan.taken.length ? `${plan.taken.length.toLocaleString('en-US')} not paired: the record Salesforce names is already paired with another ${orgLabel(full.sourceOrg || '')} record of this deployment, and one record in ${orgLabel(full.targetOrg || '')} can be only one record here. The refused record is then a copy inside the source: untick it in the Insert list to leave it out, or merge the two in the source and press Rescan.` : '';
+  if (!plan.learn.length) { showToast(takenTxt ? 'Nothing was paired. ' + takenTxt : 'Nothing was paired: the card names no record any more. Press 🧪 Dry run again and pair from its card.', 'warning', 12000); return; }
+  b.disabled = true;
+  const before = memNow();   // what the memory held for these records, so taking the pairing back puts it back
+  const prev = plan.learn.filter(([sId, t]) => typeof before[sId] === 'string' && before[sId] && before[sId] !== t && !/[,:]/.test(before[sId])).map(([sId]) => sId + ':' + before[sId]);
+  await window.sftkLearnPairs?.(full.id, full.targetOrg, plan.learn);
+  // read the memory back: a pairing that was not kept is counted, never assumed
+  const now = memNow(), kept = plan.learn.filter(([sId, t]) => now[sId] === t);
+  if (!kept.length) { if (b.isConnected) b.disabled = false; showToast('The pairing could not be remembered, so nothing changed. Press the button again; if it stays, reload this page and press 🧪 Dry run again.', 'error', 10000); return; }
+  b.dataset.dupfixLabel = b.textContent;
+  b.textContent = `Paired: ${kept.length.toLocaleString('en-US')} ${kept.length === 1 ? 'record' : 'records'}`;
+  if (or) or.textContent = 'remembered for this deployment; nothing was written to Salesforce';
+  const un = document.createElement('button');
+  un.type = 'button'; un.className = 'ds-btn ds-btn-xs'; un.dataset.dupfix = 'unpair'; un.dataset.dupfixObj = obj; un.dataset.dupfixSrc = kept.map(x => x[0]).join(',');
+  if (prev.length) un.dataset.dupfixPrev = prev.filter(x => kept.some(kp => x.startsWith(kp[0] + ':'))).join(',');
+  un.textContent = 'Take the pairing back'; un.title = 'Forgets the pairing made from this card and reads both orgs again: the records are under Insert again, as before. Nothing is written to Salesforce.';
+  b.after(un);
+  _depDupFixKeep(b);
+  const scanNow = () => { const fp = _profiles.find(x => x.id === full.id) || full; return at ? (at.pathKey === '' ? fp.lastScan : (fp.lastScan && fp.lastScan.children && fp.lastScan.children[at.pathKey])) : null; };
+  const readAt = (scanNow() || {}).runAt || '';
+  await _depRescan(p);
+  // look, never assume: a re-read that did not happen, or a scan that still lists the record under Insert, is said
+  const after = scanNow(), reread = !!after && !!after.runAt && after.runAt !== readAt && (after.status || 'success') === 'success';
+  const still = sftkDupPairLeft(after, kept.map(x => x[0]));
+  if (!reread || still.length) {
+    showToast(!reread
+      ? `${kept.length.toLocaleString('en-US')} ${kept.length === 1 ? 'pairing is' : 'pairings are'} remembered, but ${obj} could not be read again, so the lists on this page are the old ones. Open both orgs in Chrome tabs and press Rescan; do not run before it: the old Insert list would still send ${kept.length === 1 ? 'the record' : 'the records'} as new.${takenTxt ? ' ' + takenTxt : ''}`
+      : `${still.length.toLocaleString('en-US')} of the ${kept.length.toLocaleString('en-US')} paired ${kept.length === 1 ? 'record is' : 'records are'} still under Insert after both orgs were read again: the scan did not find the record Salesforce names (it was deleted, or the scan does not read it), or another record is already paired with it. Untick ${still.length === 1 ? 'it' : 'them'} in the Insert list so no second record is sent, or press “Take the pairing back” on the card and pair by hand in Match Review.${takenTxt ? ' ' + takenTxt : ''}`, 'warning', 16000);
+    return;
+  }
+  showToast(`${kept.length.toLocaleString('en-US')} ${kept.length === 1 ? 'record is' : 'records are'} paired with the record Salesforce names, and both orgs were read again: ${kept.length === 1 ? 'it is' : 'they are'} under Changed, Synced or Link differs now, not under Insert. Tick what you deploy and press 🧪 Dry run again: no second record is sent for ${kept.length === 1 ? 'it' : 'them'}.${takenTxt ? ' ' + takenTxt : ''}`, takenTxt ? 'warning' : 'success', 14000);
+}
+if (typeof document !== 'undefined' && document.addEventListener) document.addEventListener('click', e => {
+  const b = e.target && e.target.closest && e.target.closest('[data-dupfix]');
+  if (b && !b.disabled) { e.preventDefault(); _depDupFix(b); }
+});
 // PURE. The few words a note above a record list is folded into (owner 2026-12-04, "do all ur suggestions": the
 // warnings above the list as short chips that open their explanation). text: the note's own words.
 function sftkDepNoteLabel(text) {

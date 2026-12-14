@@ -82,7 +82,7 @@ describe('the run log', () => {
     expect(REC).toContain('<details class="ds-run-drawer${d.failed ? \' ds-run-drawer-bad\' : \'\'}">');
     expect(REC).not.toContain('<details class="ds-run-drawer" open');
     expect(REC).toContain('/lightning/r/${esc(obj)}/${esc(r.id)}/view" target="_blank" rel="noopener"');
-    expect(REC).toContain("sftkOpenValueEditor(prof, obj, at.node, [srcId], tgtId || null, btn.dataset.runLabel || srcId, tgtId ? 'chg' : 'ins', null);");
+    expect(REC).toContain("sftkOpenValueEditor(prof, obj, at.node, [srcId], tgtId || null, btn.dataset.runLabel || srcId, tgtId ? 'chg' : 'ins', null, btn.dataset.runFocus ? { focus: btn.dataset.runFocus } : undefined);");   // 2026-12-14: a card of a required field opens the window on that field
   });
   it('a refusal told on a card is not told again as an error line', () => {
     expect(REC).toContain("const tail = errs[i].replace(/^[^:]{1,80}:\\s*/, ''); if (tail && told.includes(tail)) errs.splice(i, 1);");
