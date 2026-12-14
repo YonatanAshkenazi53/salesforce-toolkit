@@ -44,7 +44,7 @@ export default async function (h) {
   await h.waitFor("!document.querySelector('#fcScanBtn')?.disabled", 600000, 1000); await h.sleep(1500);
   const rows = await h.eval(`[...document.querySelectorAll('.fc-inspect-btn[data-id]')].map(b => ({ id: b.dataset.id, type: b.dataset.type || b.closest('[data-type]')?.dataset.type || '', name: b.dataset.name || b.closest('[data-name]')?.dataset.name || '' }))`);
   h.log('rows with 🔍:', JSON.stringify(rows.reduce((m, r) => { m[r.type] = (m[r.type] || 0) + 1; return m; }, {})));
-  h.log('✎ on a flow is not offered:', await h.eval("typeof sftkMdJsonKindEditSpec === 'function' && sftkMdJsonKindEditSpec('Flow') === null"));
+  h.log('✎ on a flow is offered since 2026-12-14 (its own version plan, not exercised by this script):', await h.eval("typeof sftkMdJsonKindEditSpec === 'function' && !!sftkMdJsonKindEditSpec('Flow')"));
   for (const kind of KINDS) {
     const row = rows.find(r => r.type === kind);
     if (!row) { h.log(`── ${kind}: no row of this kind uses ${OBJ}.${FIELD} — skipped`); continue; }

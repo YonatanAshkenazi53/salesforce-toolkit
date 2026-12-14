@@ -1,5 +1,6 @@
 // backlog 2026-11-08: "✎ Edit for the Tooling Metadata JSON kinds (flows, layouts, Lightning pages)". A page layout
-// and a Lightning page get ✎ Edit XML in the 🔍 (the editor every other kind has); a flow does not, on purpose.
+// and a Lightning page get ✎ Edit XML in the 🔍 (the editor every other kind has). A flow got it on 2026-12-14, with
+// its own version plan: test/fc-flow-xml-edit-1214.test.mjs.
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { extractFunctions } from './extract.mjs';
@@ -8,10 +9,10 @@ const { sftkMdJsonKindEditSpec: spec, sftkMdEditFiles: files } = extractFunction
   ['sftkMdJsonKindEditSpec', 'sftkMdEditFiles', 'sftkMdPackageFiles', 'sftkMdDeleteSpec', '_sftkMdDeleteTable', '_sftkPkgXml', 'sftkMdRecordFileXml', 'sftkMdFindElement', 'sftkMdEscape']);
 
 describe('which kinds', () => {
-  it('a page layout and a Lightning page; a flow is edited in Flow Builder', () => {
+  it('a page layout, a Lightning page and (2026-12-14) a flow', () => {
     expect(spec('Layout')).toEqual({ type: 'Layout', mdType: 'Layout', what: 'page layout', folder: 'layouts', suffix: 'layout' });
     expect(spec('FlexiPage').what).toBe('Lightning page');
-    expect(spec('Flow')).toBe(null); expect(spec('ValidationRule')).toBe(null);
+    expect(spec('Flow')).toEqual({ type: 'Flow', mdType: 'Flow', what: 'flow', folder: 'flows', suffix: 'flow' }); expect(spec('ValidationRule')).toBe(null);
   });
 });
 
@@ -44,8 +45,8 @@ describe('the 🔍 of a layout or a Lightning page', () => {
   it('the editor is the one every kind has: the XML read through the Metadata API, its files from sftkMdEditFiles', () => {
     const at = FC.indexOf('async function _jsonKindEditorOpen(');
     const body = FC.slice(at, FC.indexOf('async function _xmlInspectMd(', at));
-    expect(body).toContain('const rd = await _mdReadOne(type, fullName, spec.mdType);');
-    expect(body).toContain('_xmlEditorOpen(panel, { type, componentId, componentName, fullName, spec, xml: rd.rec.innerXml, inspBtn, back });');
+    expect(body).toContain(': await _mdReadOne(type, fullName, spec.mdType);');   // 2026-12-14: a flow's text is read by its version id instead
+    expect(body).toContain('_xmlEditorOpen(panel, { type, componentId, componentName, fullName, spec, xml: rd.rec.innerXml, inspBtn, back, flow });');
     expect(FC.split('sftkMdEditFiles(').length).toBe(4);   // ✓ Validate, the restore point's files, the deploy's files
     expect(FC).not.toContain("sftkMdPackageFiles(ctx.type === 'LookupFilter'");
   });

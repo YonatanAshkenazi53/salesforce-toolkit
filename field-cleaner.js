@@ -1931,7 +1931,10 @@ const FieldCleaner = (() => {
   // validation rule, all we can do it turn it on and off, no?") — the 🔍 panel of such a row is read-only.
   function _pkgOfRow(componentId) {
     const d = ((_lastScan && _lastScan.deps) || []).find(x => x && x._pkg && String(x.MetadataComponentId) === String(componentId));
-    return d ? String(d._pkg) : '';
+    if (d) return String(d._pkg);
+    // a flow's package is read with its versions and sits on its card (2026-12-14): its 🔍 is read-only too
+    const c = _flowCards.find(x => x && x.pkg && x.versions.some(v => String(v.id) === String(componentId)));
+    return c ? String(c.pkg) : '';
   }
   function _replOn() { return !!(_selField && _replField && _replCompat && _replCompat.ok); }
   function _replReadOnly() { const d = _replField && _replField.desc; return !!(d && (d.calculated || d.updateable === false)); }
@@ -10101,6 +10104,8 @@ const FieldCleaner = (() => {
   function _xmlEdPrecheck(ctx, text) {
     const bad = _xmlWellFormed(text);
     if (bad) return `the XML is not well-formed: ${esc(bad)}`;
+    // a flow's file holds no <fullName>; what is checked is its <status> and its versions (sftkFlowEditPlan)
+    if (ctx.flow) return esc(sftkFlowEditPlan(ctx.flow.versions, ctx.flow.versionId, sftkFlowXmlStatus(text)).refuse);
     const wantName = _RULE_CONTAINERS[ctx.type] ? ctx.fullName.slice(ctx.fullName.indexOf('.') + 1) : ctx.fullName;
     if (sftkMdChildText(text, 'fullName') !== wantName) return `the <code>&lt;fullName&gt;</code> must stay “${esc(wantName)}” (it names the ${esc(ctx.spec.what)}; renaming is not done here)`;
     return '';
@@ -10111,7 +10116,8 @@ const FieldCleaner = (() => {
     const orig = sftkMdPretty(ctx.xml);
     box.innerHTML = `
       <div class="fc-xml-editor">
-        <div class="fc-xml-ed-hint">✎ Edit the XML and deploy it back — exactly this text is sent (as the ${esc(ctx.spec.what)} “${esc(ctx.fullName)}”). The <code>&lt;fullName&gt;</code> line names it and stays as it is. A restore point is kept; ↩ Undo in History deploys the original back.</div>
+        ${ctx.flow ? '<div class="fc-xml-ed-hint">✎ Edit the XML of this flow version and save it back — exactly this text is sent. A flow is saved as a VERSION: what the save does is said here and follows the <code>&lt;status&gt;</code> line (near the end of the text) as you type it. Restore points are kept first.</div><div class="fc-xml-ed-flow"></div>' : ''}
+        <div class="fc-xml-ed-hint"${ctx.flow ? ' hidden' : ''}>✎ Edit the XML and deploy it back — exactly this text is sent (as the ${esc(ctx.spec.what)} “${esc(ctx.fullName)}”). The <code>&lt;fullName&gt;</code> line names it and stays as it is. A restore point is kept; ↩ Undo in History deploys the original back.</div>
         <textarea class="fc-xml-ta" spellcheck="false" wrap="off" aria-label="The XML of ${esc(ctx.componentName)}"></textarea>
         <div class="fc-xml-ed-bar">
           <span class="fc-xml-ed-state">No change yet</span>
@@ -10125,6 +10131,7 @@ const FieldCleaner = (() => {
     const ta = box.querySelector('.fc-xml-ta'), state = box.querySelector('.fc-xml-ed-state');
     const go = box.querySelector('.fc-xml-ed-deploy'), reset = box.querySelector('.fc-xml-ed-reset'), out = box.querySelector('.fc-xml-ed-out');
     const val = box.querySelector('.fc-xml-ed-validate');
+    const flowBox = box.querySelector('.fc-xml-ed-flow');
     ta.value = orig;
     ta.rows = Math.min(28, Math.max(8, orig.split('\n').length + 1));
     const sync = () => {
@@ -10133,6 +10140,11 @@ const FieldCleaner = (() => {
       state.textContent = ta.value === orig ? 'No change yet' : bad ? `⚠ Not well-formed XML — ${bad.slice(0, 160)}` : `${d} line${d === 1 ? '' : 's'} changed`;
       state.classList.toggle('fc-xml-ed-bad', !!bad);
       go.disabled = ta.value === orig || !!bad;
+      if (flowBox) {   // a flow: which version, what the save does, whether it runs — from the text as it is now
+        const fp = sftkFlowEditPlan(ctx.flow.versions, ctx.flow.versionId, sftkFlowXmlStatus(ta.value));
+        flowBox.innerHTML = _flowEditRowsHtml(sftkFlowEditLines(fp));
+        if (fp.refuse) go.disabled = true;
+      }
       val.disabled = go.disabled;
       reset.disabled = ta.value === orig;
     };
@@ -10165,6 +10177,7 @@ const FieldCleaner = (() => {
       else if (r === 'deployed') await _xmlInspectMd(ctx.type, ctx.componentId, ctx.componentName, panel, ctx.inspBtn, doneNote);
       else sync();
     });
+    if (flowBox) sync();   // a flow: the plan is on screen before the first keystroke
     ta.focus();
   }
   async function _xmlEditorDeploy(ctx, text, out) {
@@ -10174,9 +10187,10 @@ const FieldCleaner = (() => {
     if (bad) { say('fc-xml-ed-err', `❌ Not deployed — the XML is not well-formed: ${esc(bad)}`); return 'bad'; }
     const inBox = !!_RULE_CONTAINERS[type];
     const wantName = inBox ? fullName.slice(fullName.indexOf('.') + 1) : fullName;
-    const gotName = sftkMdChildText(text, 'fullName');
+    const gotName = ctx.flow ? wantName : sftkMdChildText(text, 'fullName');   // a flow's file holds no <fullName>: its checks are in _flowEditDeploy
     if (gotName !== wantName) { say('fc-xml-ed-err', `❌ Not deployed — the <code>&lt;fullName&gt;</code> must stay “${esc(wantName)}” (it names the ${esc(spec.what)}; renaming is not done here).`); return 'bad'; }
     const files = sftkMdEditFiles(type, fullName, ctx.xml), deployFiles = sftkMdEditFiles(type, fullName, text);
+    if (ctx.flow) return _flowEditDeploy(ctx, text, out, deployFiles);   // a flow is saved as a version: its own plan, read-back and undo
     const diff = sftkMdLineDiff(sftkMdPretty(ctx.xml), sftkMdPretty(text));
     const added = diff.filter(x => x.op === '+').map(x => x.line.trim()).filter(Boolean);
     const firstOld = (diff.find(x => x.op === '-') || {}).line;
@@ -10238,16 +10252,201 @@ const FieldCleaner = (() => {
         : { none: 'nothing was accepted by Salesforce, so there is nothing to undo' } });
     }
   }
-  // ✎ Edit XML for the two kinds the 🔍 shows as Tooling JSON (sftkMdJsonKindEditSpec). The panel becomes the
+  // ── ✎ Edit XML on a FLOW (owner 2026-12-14) ─────────────────────────────────────────────────────────────────
+  // The same editor; the save is a flow's own. A flow deploy makes a new VERSION, or lands on a draft newer than
+  // the active version (whose content goes), and the <status> in the text decides whether the saved version runs.
+  // So: the text is ONE version's XML read by that version's id (reading "the flow" hands back the active one);
+  // the plan (sftkFlowEditPlan, on the ✂ fix's version arithmetic) is said in the editor and again in the confirm;
+  // every version whose content or role may go gets a restore point first; the result is read back from the
+  // version that was WRITTEN; ↩ Undo puts back what the save changed (the version that ran, a draft's content,
+  // or takes the added draft out). A package's flow and a Process Builder process are not edited here.
+  async function _flowEditVersions(defId) {
+    const r = await bg({ type: 'SF_QUERY_ALL', orgUrl: _orgUrl, sid: _sid, tooling: true, _suppressError: true,
+      query: `SELECT Id, VersionNumber, Status FROM Flow WHERE DefinitionId = '${defId}' ORDER BY VersionNumber DESC` });
+    return (!r || r.error || r.incomplete) ? null : (r.records || []);
+  }
+  function _flowEditXmlOf(rec) {
+    const md = JSON.parse(JSON.stringify(rec.Metadata)); delete md.fullName;
+    if (!md.status && rec.Status) md.status = rec.Status;   // the status is always a line of the text
+    return sftkFlowXmlInner(buildFlowXml(md));
+  }
+  //   → { versionId, defId, versions, api, rec (the Tooling record of the version), xml (its text for the editor) }
+  async function _flowEditRead(versionId, flowName) {
+    const { defId, versions } = await _flowVersionsOf(versionId);
+    const rec = await bg({ type: 'SF_TOOLING_GET', orgUrl: _orgUrl, sid: _sid, sobject: 'Flow', id: versionId, _suppressError: true });
+    if (!rec || rec.error || !rec.Metadata) throw new Error(`this version of “${flowName}” could not be read${rec && rec.error ? ` (${_feText(rec.error)})` : ''} — nothing was changed. Press 🔍 on the flow again in a moment`);
+    const no = sftkFlowEditRefusal(rec);
+    if (no) throw new Error(no);
+    const api = String(rec.FullName || '').replace(/-\d+$/, '');
+    if (!api) throw new Error('Salesforce gave no API name for this flow — press 🔍 Re-scan and try again');
+    return { versionId: String(versionId), defId, versions, api, rec, xml: _flowEditXmlOf(rec) };
+  }
+  function _flowEditRowsHtml(rows) {
+    return `<div class="sftk-cf-plan"><ol class="sftk-cf-rows">${(rows || []).map(r => `<li><b>${esc(r.k)}</b><span>${r.warn ? '⚠ ' : ''}${esc(r.text)}</span></li>`).join('')}</ol></div>`;
+  }
+  // The undo of a flow edit, as data, from what the save DID (sftkFlowEditResult), not from what was planned.
+  function _flowEditUndo(name, api, res, recs, wr) {
+    if (!wr || !(wr.accepted || (wr.raw && wr.raw.submitted))) return { none: 'nothing was accepted by Salesforce, so there is nothing to undo' };
+    const kept = 'the versions as they were before the edit are kept under ↩ Restore points in History';
+    if (!res || !res.written) return { none: `the version this save wrote could not be found on re-reading the flow, so no automatic undo is offered; ${kept}` };
+    const w = res.written, ab = res.activeBefore, lost = res.lost;
+    const safeApi = api.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    const zipOf = (id, status) => { const md = JSON.parse(JSON.stringify(recs[id].Metadata)); delete md.fullName; md.status = status; return buildFlowZip(api, md); };
+    if (res.undo === 'reactivate' && recs[ab.id]) {
+      return {
+        steps: [{
+          describe: `${name}: put v${ab.num}, the version that ran before the edit, back as the active version`,
+          // verified-by: sftkHistoryUndo runs this step through sftkWriteVerified with the re-read below
+          msg: { type: 'SF_METADATA_DEPLOY', zipBase64: zipOf(ab.id, 'Active') },
+          verify: { query: `SELECT Id, Status, VersionNumber FROM Flow WHERE Definition.DeveloperName = '${safeApi}' AND Status = 'Active'${res.activeAfter ? ` AND Id != '${res.activeAfter.id}'` : ''}`,
+            tooling: true, count: 1, retries: 4,
+            text: { ok: `${name}: the version that ran before the edit is back and active — verified by re-reading the org`,
+                    bad: `${name}: the deploy was accepted, but the org shows no new active version yet` } },
+        }],
+        // the undo's result prints this after "Not restored —": it opens with what stays out
+        note: `the edited v${w.num} is not taken out (it stays as an inactive version, or is saved over if it is a draft)${lost ? `; what the draft v${lost.num} held before the edit, kept under ↩ Restore points in History` : ''}. What comes back: v${ab.num} as the active version (Salesforce numbers it anew)`,
+      };
+    }
+    if (res.undo === 'draft-back' && lost && recs[lost.id]) {
+      return { steps: [{
+        describe: `${name}: put back what the draft v${lost.num} held before the edit`,
+        // verified-by: sftkHistoryUndo runs this step through sftkWriteVerified with the re-read below
+        msg: { type: 'SF_METADATA_DEPLOY', zipBase64: zipOf(lost.id, 'Draft') },
+        // the proof: Salesforce saves a deploy over a draft as a NEW record under the same number (live 2026-10-04)
+        verify: { query: `SELECT Id, Status, VersionNumber FROM Flow WHERE Definition.DeveloperName = '${safeApi}' AND VersionNumber = ${Number(w.num)} AND Status != 'Active' AND Id != '${w.id}'`,
+          tooling: true, count: 1, retries: 4,
+          text: { ok: `${name}: v${w.num} holds what it held before the edit — saved over the edited draft, verified by re-reading the org`,
+                  bad: `${name}: the deploy was accepted, but the org still shows the edited draft as v${w.num} — open it in Flow Builder to check; its earlier content is under ↩ Restore points in History` } },
+      }] };
+    }
+    if (res.undo === 'delete-new') {
+      return { steps: [{
+        describe: `${name}: delete v${w.num}, the version the edit added (it does not run)`,
+        // verified-by: sftkHistoryUndo runs this step through sftkWriteVerified with the re-read below
+        msg: { type: 'SF_TOOLING_DELETE', sobject: 'Flow', id: w.id },
+        verify: { query: `SELECT Id FROM Flow WHERE Id = '${w.id}'`, tooling: true, absent: true, retries: 3,
+          text: { ok: `${name}: v${w.num} is deleted — the flow has the versions it had before the edit, verified by re-reading the org`,
+                  bad: `${name}: the delete was accepted, but v${w.num} still shows in the org` } },
+      }] };
+    }
+    if (res.undo === 'switch-off') return { none: `no version of this flow ran before the edit and v${w.num} runs now; taking that back means switching the flow off, which is yours to decide — use ⏻ Switches on the Flows page, or Flow Builder; ${kept}` };
+    return { none: `the version to put back could not be read before the save; ${kept}` };
+  }
+  //   → 'bad' | 'cancel' | 'deployed' | 'odd' | 'submitted' | 'refused'   (ctx.flow.done holds the read-back for 'deployed')
+  async function _flowEditDeploy(ctx, text, out, deployFiles) {
+    const f = ctx.flow, name = ctx.componentName;
+    const say = (cls, html) => { out.innerHTML = `<div class="${cls}">${html}</div>`; };
+    const getVer = id => bg({ type: 'SF_TOOLING_GET', orgUrl: _orgUrl, sid: _sid, sobject: 'Flow', id, _suppressError: true });
+    // the flow as it is NOW, not as it was when the editor opened: the plan is made from this read
+    let now;
+    try { now = await _flowEditRead(f.versionId, name); }
+    catch (e) { say('fc-xml-ed-err', `❌ Not saved — ${esc(_feText((e && e.message) || e))}. Nothing was changed.`); return 'bad'; }
+    if (now.xml !== f.xml) { say('fc-xml-ed-err', '❌ Not saved — this version changed in the org after the editor opened, so your text was written on an older copy. Nothing was changed. Copy your edit, press Cancel, open ✎ Edit XML again and make the edit on the version as it is now.'); return 'bad'; }
+    const plan = sftkFlowEditPlan(now.versions, f.versionId, sftkFlowXmlStatus(text));
+    if (plan.refuse) { say('fc-xml-ed-err', `❌ Not saved — ${esc(plan.refuse)}.`); return 'bad'; }
+    // every version whose content or role may go is read whole first: no restore point, no save
+    const recs = { [plan.edited.id]: now.rec };
+    const numOf = id => (now.versions.find(v => v.Id === id) || {}).VersionNumber;
+    for (const id of plan.restore) {
+      if (recs[id]) continue;
+      const g = await getVer(id);
+      if (!g || g.error || !g.Metadata) { say('fc-xml-ed-err', `❌ Not saved — v${esc(numOf(id))} could not be read for its restore point${g && g.error ? ` (${esc(_feText(g.error))})` : ''}. Nothing was changed. Press ⬆ Deploy again in a moment.`); return 'bad'; }
+      recs[id] = g;
+    }
+    const diff = sftkMdLineDiff(sftkMdPretty(f.xml), sftkMdPretty(text));
+    // the status is judged from the written version's own record, not as a line of text
+    const added = diff.filter(x => x.op === '+').map(x => x.line.trim()).filter(l => l && !/^<status>/.test(l));
+    const gate = await sftkOrgWriteGate(_orgUrl);
+    const sure = await sftkConfirmDestructive({
+      title: `Save your XML — flow “${name}”`,
+      icon: '⬆',
+      items: [{ label: name, sub: `flow · v${plan.edited.num} (${plan.edited.status})` }],
+      revOverride: { html: `⬆ <strong>Your edited XML is saved as a version of this flow</strong> — ${diff.filter(x => x.op !== ' ').length} line(s) differ from v${plan.edited.num} as the org holds it now. A restore point of every version named below is kept first.${_flowEditRowsHtml(sftkFlowEditLines(plan))}`, needsCheckbox: false, cls: 'sftk-rev-newver' },
+      undoHint: 'Undo in History',
+      extraHtml: `<div class="fc-xml-diff-hd">The XML of v${plan.edited.num} — <span class="xd-del">− as it is</span> · <span class="xd-add">+ as you wrote it</span></div>${_xmlDiffHtml(f.xml, text)}`,
+      confirmLabel: '⬆ Save',
+      production: gate.production ? { label: gate.label } : null,
+    });
+    if (!sure) { say('fc-xml-ed-note', 'Not saved — cancelled. Your text is still in the box.'); return 'cancel'; }
+    try { for (const id of plan.restore) await _snapshotFix('Flow', id, `${name} v${numOf(id)}`, recs[id].FullName, recs[id].Metadata); }
+    catch (e) { say('fc-xml-ed-err', `❌ Not saved — ${esc((e && e.message) || String(e))}`); return 'bad'; }
+    say('fc-xml-ed-note', '⏳ Saving…');
+    const zipNew = _zipOf(deployFiles);
+    const j = sftkHistoryBegin({ tool: 'Field Cleaner', title: `✎ XML edited — flow "${name}" v${plan.edited.num}`, orgUrl: _orgUrl });
+    let wr, res = null;
+    f.done = null;
+    try {
+      // confirmed-by: the sftkConfirmDestructive right above
+      // The write discipline (sftk-write.js): the deploy is the write; the verify re-reads the flow's versions,
+      // finds the one that was written (not there before) and reads THAT version back — never the active one.
+      wr = await sftkWriteVerified({
+        describe: `"${name}" flow — XML edited`,
+        journal: j,
+        write: async () => {
+          const r = await bg({ type: 'SF_METADATA_DEPLOY', orgUrl: _orgUrl, sid: _sid, zipBase64: zipNew, _suppressError: true });
+          return (r && r.success) ? r : { error: (r && r.error) || 'the deploy was not accepted', ...(r && r.submitted ? { submitted: true, jobId: r.jobId || null } : {}) };
+        },
+        verify: async () => {
+          for (let i = 0; i < 4; i++) {
+            const after = await _flowEditVersions(now.defId);
+            res = after ? sftkFlowEditResult(now.versions, after, plan) : null;
+            const g = res && res.written ? await getVer(res.written.id) : null;
+            if (g && !g.error && g.Metadata) {
+              const xml = _flowEditXmlOf(g);
+              const has = new Set(sftkMdPretty(xml).split('\n').map(l => l.trim()));
+              f.done = { res, xml, missing: added.filter(l => !has.has(l)) };
+              return { ok: true, text: null };
+            }
+            await new Promise(r => setTimeout(r, 1200));
+          }
+          return { ok: false, text: null };
+        },
+      });
+      if (wr.accepted && wr.ok) { say('fc-xml-ed-ok', '✅ Saved — the version that was written is read back below.'); return 'deployed'; }
+      if (wr.accepted) { say('fc-xml-ed-err', '⚠ Salesforce accepted the save, but the version it wrote could not be read back, so what the flow holds now is not confirmed. Open the flow in Flow Builder (↗ Setup on the row) to see its versions; the versions as they were are under ↩ Restore points in History.'); return 'odd'; }
+      if (!wr.accepted && wr.raw && wr.raw.submitted) { say('fc-xml-ed-err', `⚠ The save was sent and its end could not be followed — it is not refused, and the flow does not show a new version yet. Check Setup → Deployment Status, then press 🔍 Re-scan to see the flow’s versions. The restore points are kept. Its words: <span class="fc-xml-ed-raw">${esc(String((wr.raw && wr.raw.error) || ''))}</span>`); return 'submitted'; }
+      // a refusal changes nothing — said only after the flow's versions were read again and are as they were
+      const sig = arr => JSON.stringify((arr || []).map(v => `${v.Id}:${v.Status}`).sort());
+      const still = await _flowEditVersions(now.defId);
+      const same = !!still && sig(still) === sig(now.versions);
+      say('fc-xml-ed-err', `❌ Salesforce refused the save — ${same
+        ? 'nothing was changed: the flow’s versions were read again and are as they were (none added, none saved over, the same one active)'
+        : 'a refused deploy changes nothing, but the flow’s versions could not be confirmed as they were on re-read: check the flow in Flow Builder (↗ Setup on the row)'}. Its words: <span class="fc-xml-ed-raw">${esc(String((wr.raw && wr.raw.error) || 'refused'))}</span>What to do: correct the text above and press ✓ Validate, which asks Salesforce and writes nothing; or press ↺ Start over. The flow can also be edited in Flow Builder.`);
+      return 'refused';
+    } finally {
+      const undo = _flowEditUndo(name, now.api, res, recs, wr);
+      if (f.done) f.done.undo = !!undo.steps;
+      await sftkHistoryEnd(j, { undo });
+    }
+  }
+  // After a save: the panel shows the version that was WRITTEN, read back from the org, with what happened.
+  function _flowEditShowDone(panel, flowName, f, inspBtn) {
+    const d = f.done, w = d.res.written;
+    const lines = sftkFlowEditDoneLines(d.res, d.missing);
+    panel.innerHTML = `
+      <div class="fc-xml-hdr">
+        <span class="fc-xml-hdr-name">${esc(flowName)} <small class="fc-xml-src">· Flow ${esc(f.api)} · v${esc(w.num)} (${esc(w.status)}) · the version this save wrote, read back from the org</small></span>
+        <span class="fc-xml-hdr-actions"><button class="fc-xml-close">✕</button></span>
+      </div>
+      ${lines.map(l => `<div class="${l.warn ? 'fc-xml-ed-err' : 'fc-xml-ed-ok'} fc-xml-ed-done">${esc(l.icon)} ${esc(l.text)}</div>`).join('')}
+      <div class="fc-xml-hint">${d.undo ? '↩ Undo for this save is in History. ' : ''}The list above still shows this flow as the scan found it — press 🔍 Re-scan to see its versions as they are now.</div>
+      <div class="fc-xml-body">${_xmlMarkedHtml(d.xml, _selField && _selField.api).html}</div>`;
+    panel.querySelector('.fc-xml-close')?.addEventListener('click', () => { panel.style.display = 'none'; if (inspBtn) inspBtn.classList.remove('fc-inspect-btn--open'); });
+  }
+  // ✎ Edit XML for the kinds the 🔍 shows as Tooling JSON (sftkMdJsonKindEditSpec). The panel becomes the
   // editor; Cancel and a finished deploy open the 🔍 again, read fresh from the org.
   async function _jsonKindEditorOpen(type, componentId, componentName, fieldId, fullName, panel, inspBtn) {
     const spec = sftkMdJsonKindEditSpec(type);
     if (!spec) throw new Error('this kind is not edited as XML here');
+    // a flow: ONE version's XML, read by the id of the version the 🔍 shows, with the flow's versions as they are now
+    const flow = type === 'Flow' ? await _flowEditRead(componentId, componentName) : null;
+    if (flow) fullName = flow.api;
     if (!fullName) throw new Error('Salesforce gave no full name for it — re-scan');
-    const rd = await _mdReadOne(type, fullName, spec.mdType);
+    const rd = flow ? { rec: { innerXml: flow.xml } } : await _mdReadOne(type, fullName, spec.mdType);
     if (rd.error) throw new Error(rd.error);
     if (!rd.rec) throw new Error('it was not found in the org — re-scan');
     const back = async note => {
+      if (flow && note && flow.done) { _flowEditShowDone(panel, componentName, flow, inspBtn); return; }   // a saved flow: the version that was written
       panel.style.display = 'none';
       if (inspBtn) inspBtn.classList.remove('fc-inspect-btn--open');
       await toggleXmlInspector(type, componentId, componentName, fieldId);
@@ -10261,12 +10460,12 @@ const FieldCleaner = (() => {
     };
     panel.innerHTML = `
       <div class="fc-xml-hdr">
-        <span class="fc-xml-hdr-name">${esc(componentName)} <small class="fc-xml-src">· ${esc(spec.mdType)} ${esc(fullName)} · Metadata API</small></span>
+        <span class="fc-xml-hdr-name">${esc(componentName)} <small class="fc-xml-src">· ${esc(spec.mdType)} ${esc(fullName)} · ${flow ? `v${esc(flow.rec.VersionNumber)} (${esc(flow.rec.Status)}) · this version, read by its id` : 'Metadata API'}</small></span>
         <span class="fc-xml-hdr-actions"><button class="fc-xml-close" data-panelid="${esc(componentId)}">✕</button></span>
       </div>
       <div class="fc-xml-body"></div>`;
     panel.querySelector('.fc-xml-close')?.addEventListener('click', () => { panel.style.display = 'none'; if (inspBtn) inspBtn.classList.remove('fc-inspect-btn--open'); });
-    _xmlEditorOpen(panel, { type, componentId, componentName, fullName, spec, xml: rd.rec.innerXml, inspBtn, back });
+    _xmlEditorOpen(panel, { type, componentId, componentName, fullName, spec, xml: rd.rec.innerXml, inspBtn, back, flow });
   }
   // 🔍 on a kind found after Salesforce named it (_askFind): its XML as readMetadata returns it, the field's lines
   // marked, and ✎ Edit XML — the same editor, restore point and undo as every other kind. No ✂ / ⇄ preview: what
@@ -10835,7 +11034,8 @@ const FieldCleaner = (() => {
       if (res.error) throw new Error(res.error);
 
       const cfg     = TYPE_CFG[type] || TYPE_CFG_DEFAULT;
-      const pkgRow = _pkgOfRow(componentId);   // a package's own layout: read-only
+      const pkgRow = _pkgOfRow(componentId);   // a package's own layout or flow: read-only
+      const pbRow = type === 'Flow' && _flowCards.some(c => c.pb && c.versions.some(v => String(v.id) === String(componentId)));   // a Process Builder process is never rewritten here
       const fixable = cfg.fixable && !pkgRow;
       let bodyHtml, refCount, delCount = 0, meta = null;
 
@@ -10851,7 +11051,7 @@ const FieldCleaner = (() => {
         if (!meta) throw new Error('No Metadata returned by the API.');
         // Flows render with per-block checkboxes so the user can trim only
         // the blocks they choose. Other types keep the all-or-nothing fix.
-        const selectable = type === 'Flow';
+        const selectable = type === 'Flow' && !pkgRow;   // a package's flow: shown, nothing to tick
         ({ html: bodyHtml, count: refCount, delCount } =
           _xiRenderTree(meta, type, 0, isDeletableFn, { idx: 0 }, selectable));
         bodyHtml = `<pre class="fc-xml-pre"><code>${bodyHtml}</code></pre>`;
@@ -10876,7 +11076,9 @@ const FieldCleaner = (() => {
       if (stillNamed && !refCount) badgeTxt = 'named inside a longer value — not settled';
       if (delCount > 0) badgeTxt += ` · ${delCount} block${delCount !== 1 ? 's' : ''} to remove`;
 
-      const hintHtml = pkgRow
+      const hintHtml = pkgRow && type === 'Flow'
+        ? `<div class="fc-xml-hint">📦 This flow belongs to the package <b>${esc(pkgRow)}</b>, so it is shown read-only: Salesforce refuses every change to a package’s flow from this org, and there is no ✂ or ✎ here. What you can do: switch it off in Setup where the package allows it (↗ Setup on the row) — that stops it and does not take the field out of it. What the flow holds can only change with the package: ask its vendor.</div>`
+        : pkgRow
         ? `<div class="fc-xml-hint">📦 This belongs to the package <b>${esc(pkgRow)}</b>, so it is shown read-only. To take the field off a package layout, edit the layout in Setup (↗ Setup on the row) — a package upgrade may put it back.</div>`
         : _XI_HINT[type]
         ? `<div class="fc-xml-hint">${_XI_HINT[type]}</div>`
@@ -10895,7 +11097,7 @@ const FieldCleaner = (() => {
                            data-id="${esc(componentId)}" data-name="${esc(componentName)}"
                            data-type="${esc(type)}">✂ Remove</button>`
                 : ''}
-            ${pkgRow ? '<span class="fc-item-tag">read-only</span>' : sftkMdJsonKindEditSpec(type) ? `<button class="btn btn-secondary btn-sm fc-xml-edit-btn" title="Edit this ${esc(sftkMdJsonKindEditSpec(type).what)}’s XML and deploy it back — like an editor; a restore point is kept">✎ Edit XML</button>` : ''}
+            ${pkgRow ? '<span class="fc-item-tag">read-only</span>' : pbRow ? '' : sftkMdJsonKindEditSpec(type) ? `<button class="btn btn-secondary btn-sm fc-xml-edit-btn" title="Edit this ${esc(sftkMdJsonKindEditSpec(type).what)}’s XML and deploy it back — like an editor; a restore point is kept">✎ Edit XML</button>` : ''}
             <button class="fc-xml-close" data-panelid="${esc(componentId)}">✕</button>
           </span>
         </div>

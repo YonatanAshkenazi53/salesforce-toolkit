@@ -706,9 +706,11 @@ function sftkMdPackageFiles(type, fullName, innerXml) {
 }
 // ✎ Edit XML on a page layout or a Lightning page (2026-11-21). The two are read and fixed as Tooling JSON, so they
 // are not in the delete table; the editor works on the XML readMetadata hands back and deploys that file.
-//   → { type, mdType, what, folder, suffix } or null (a flow is not here: a flow deploy makes or overwrites a
-//     VERSION, and needs the version plan the ✂ fix has — it is edited in Flow Builder)
+//   → { type, mdType, what, folder, suffix } or null
+// A flow too (owner 2026-12-14). Its deploy makes or overwrites a VERSION, so its text is one version's own XML,
+// read by that version's id, and the save goes by sftkFlowEditPlan (sftk-flowsurgery.js), not by this table alone.
 function sftkMdJsonKindEditSpec(type) {
+  if (type === 'Flow') return { type, mdType: 'Flow', what: 'flow', folder: 'flows', suffix: 'flow' };
   if (type === 'Layout') return { type, mdType: 'Layout', what: 'page layout', folder: 'layouts', suffix: 'layout' };
   if (type === 'FlexiPage') return { type, mdType: 'FlexiPage', what: 'Lightning page', folder: 'flexipages', suffix: 'flexipage' };
   return null;

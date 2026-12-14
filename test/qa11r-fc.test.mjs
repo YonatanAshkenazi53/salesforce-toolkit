@@ -25,10 +25,10 @@ const REFUSED = { error: 'INVALID_CROSS_REFERENCE_KEY: no such field' };
 describe('finding 9 — a submitted deploy is not a refusal', () => {
   it('every write that passes submitted through has a reader of it', () => {
     // eight deploy writes pass the flag on; two (the delete and the code edit) read wr.raw.submitted themselves
-    expect(count("...(r && r.submitted ? { submitted: true, jobId: r.jobId || null } : {})")).toBe(8);
+    expect(count("...(r && r.submitted ? { submitted: true, jobId: r.jobId || null } : {})")).toBe(9);   // 2026-12-14: + the flow's ✎ Edit XML save
     // (the test is written out at each place: tests load fixReportType by name, with no helper of the file in scope)
     expect(count('if (wr.raw && wr.raw.submitted) throw new Error(')).toBe(2);
-    expect(count('if (!wr.accepted && wr.raw && wr.raw.submitted) ')).toBe(6);
+    expect(count('if (!wr.accepted && wr.raw && wr.raw.submitted) ')).toBe(7);   // + the flow save (its undo is built by _flowEditUndo, which keeps it for a submitted deploy too)
     expect(count('undo: wr && (wr.accepted || (wr.raw && wr.raw.submitted))')).toBe(6);   // the two restores are themselves the undo
   });
   it('the two expressions, on the three answers: submitted keeps the undo and is not a refusal', () => {
