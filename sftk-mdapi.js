@@ -1084,6 +1084,32 @@ function sftkDependentPicklists(objectInnerXml, fieldApi) {
     .filter(c => String(sftkMdChildText(c.innerXml, 'controllingField') || '').trim().toLowerCase() === f)
     .map(c => c.fullName);
 }
+// What GOES WITH THE FIELD (owner 2026-12-14: these are listed, so the user knows what disappears; nothing blocks
+// and Salesforce clears them itself). Both are read from the object's own metadata, the read the search layouts use.
+// The record types that keep their own list of this picklist's values (<recordTypes><picklistValues><picklist>):
+// [{ recordType, values }], values = how many the record type offers. A record type that came with a package is
+// written ns__Name. PURE.
+function sftkRecordTypeValueLists(objectInnerXml, fieldApi) {
+  const f = String(fieldApi || '').trim().toLowerCase();
+  if (!f) return [];
+  const out = [];
+  for (const rt of sftkMdChildren(objectInnerXml, 'recordTypes')) {
+    for (const pv of sftkMdChildren(rt.innerXml, 'picklistValues')) {
+      if (String(sftkMdChildText(pv.innerXml, 'picklist') || '').trim().toLowerCase() !== f) continue;
+      out.push({ recordType: rt.fullName, values: sftkMdChildren(pv.innerXml, 'values').length });
+      break;
+    }
+  }
+  return out;
+}
+// The field that CONTROLS this picklist's values ('' when it depends on none): the field's own <controllingField>.
+// The dependency is deleted with the field; the controlling field itself is not changed. PURE.
+function sftkControllingFieldOf(objectInnerXml, fieldApi) {
+  const f = String(fieldApi || '').trim().toLowerCase();
+  if (!f) return '';
+  const me = sftkMdChildren(objectInnerXml, 'fields').find(c => String(c.fullName || '').toLowerCase() === f);
+  return me ? String(sftkMdChildText(me.innerXml, 'controllingField') || '').trim() : '';
+}
 // ✂ / ⇄ on one search layout (2026-11-10). The field's entry in <tag> goes (✂) or names newField (⇄; when the new
 // field is already listed there, the old entry just goes — a column appears once). Returns the <searchLayouts>
 // element before and after, and the object FILE to deploy: a standard object takes its search layouts alone, a
@@ -1888,6 +1914,8 @@ if (typeof globalThis !== 'undefined') {
   globalThis.sftkSearchLayoutHits = sftkSearchLayoutHits;
   globalThis.sftkSearchLayoutEdit = sftkSearchLayoutEdit;
   globalThis.sftkDependentPicklists = sftkDependentPicklists;
+  globalThis.sftkRecordTypeValueLists = sftkRecordTypeValueLists;
+  globalThis.sftkControllingFieldOf = sftkControllingFieldOf;
   globalThis.sftkMdEditWays  = sftkMdEditWays;
   globalThis.sftkMdPretty    = sftkMdPretty;
   globalThis.sftkMdLineDiff  = sftkMdLineDiff;

@@ -29,7 +29,7 @@ describe('the scope', () => {
   });
   it('which legs run (live-tested 2026-11-06): a Lightning page BLOCKS, so its leg runs in every scope; the cheap scan skips every read that can only find a mention; the mentions scan skips every blocker read', () => {
     const B = { matchingRules: true, workflowFieldUpdates: true, workflow: true, approvals: true, sharingRules: true, duplicateRules: true, lwc: true, aura: true, customMetadata: true, promptTemplates: true };   // +promptTemplates 2026-11-19: a prompt template that merges the field BLOCKS (live)
-    const M = { reportTypes: true, listViews: true, compactLayouts: true, quickActions: true, paths: true, validationRulesOff: true, emailTemplates: true, searchLayouts: true, customSettings: true, lwcText: true, apexText: true, relatedLists: true, childListViews: true };   // +lwcText 2026-11-18: an LWC that only names the field breaks later   // +validationRulesOff 2026-11-07: an inactive rule is a mention the index never returns
+    const M = { reportTypes: true, listViews: true, compactLayouts: true, quickActions: true, paths: true, validationRulesOff: true, emailTemplates: true, searchLayouts: true, customSettings: true, lwcText: true, apexText: true, relatedLists: true, childListViews: true, customLabels: true };   // +lwcText 2026-11-18: an LWC that only names the field breaks later   // +validationRulesOff 2026-11-07: an inactive rule is a mention the index never returns
     const off = o => Object.fromEntries(Object.keys(o).map(k => [k, false]));
     expect(F.fcScopeLegs('both')).toEqual({ flexiPages: true, ...B, leadMapping: false, objectRules: false, entitlements: false, ...M });
     expect(F.fcScopeLegs('blockers')).toEqual({ flexiPages: true, ...B, leadMapping: false, objectRules: false, entitlements: false, ...off(M) });
@@ -49,10 +49,10 @@ describe('the scope', () => {
     const CSF = 'custom setting in the org (the first 30)';   // 2026-11-11: custom-setting records are read for the field's name (👀)
     // QA 1.1 findings 24 and 22: the legs that open one call per item (or per ten) and were counted as one call each
     const CH = '10 child objects of this object', VR = 'inactive validation rule on this object', PA = 'Path on this object', PT = '10 prompt templates in the org', CL = '10 compact layouts on this object', FU = 'workflow field update on this object';
-    expect(F.fcEstimateScanCalls(null)).toEqual({ now: 30, known: false, moreIf: [...FAN, CSF, 'page layout of a parent object', CH, VR, PA, PT, CL, FU] });   // +1 on 2026-11-10: every email template's text is read; +1: the object's search layouts
+    expect(F.fcEstimateScanCalls(null)).toEqual({ now: 31, known: false, moreIf: [...FAN, CSF, 'page layout of a parent object', CH, VR, PA, PT, CL, FU] });   // +1 on 2026-11-10: every email template's text is read; +1: the object's search layouts
     expect(F.fcEstimateScanCalls(null, 'blockers')).toEqual({ now: 17, known: false, moreIf: [...FAN.filter(w => !/list view|quick action|report types/.test(w)), PT, FU] });
-    expect(F.fcEstimateScanCalls(null, 'mentions')).toEqual({ now: 17, known: false, moreIf: [...FAN.slice(0, 4), CSF, 'page layout of a parent object', CH, VR, PA, CL] });
-    expect(F.fcEstimateScanCalls({ flexiPages: 40, listViews: 6, quickActions: 3, reportTypes: 2, customSettings: 0, parentLayouts: 0, childObjects: 0, validationRulesOff: 0, paths: 0, compactLayoutBatches: 0 }, 'mentions')).toEqual({ now: 68, known: true, moreIf: [] });
+    expect(F.fcEstimateScanCalls(null, 'mentions')).toEqual({ now: 18, known: false, moreIf: [...FAN.slice(0, 4), CSF, 'page layout of a parent object', CH, VR, PA, CL] });
+    expect(F.fcEstimateScanCalls({ flexiPages: 40, listViews: 6, quickActions: 3, reportTypes: 2, customSettings: 0, parentLayouts: 0, childObjects: 0, validationRulesOff: 0, paths: 0, compactLayoutBatches: 0 }, 'mentions')).toEqual({ now: 69, known: true, moreIf: [] });
     expect(F.fcEstimateScanCalls({ flexiPages: 40, listViews: 6, quickActions: 3, reportTypes: 2, workflowRules: 2, approvals: 1, duplicateRules: 1, customMetadata: 0, promptTemplateBatches: 0, fieldUpdates: 0 }, 'blockers')).toEqual({ now: 61, known: true, moreIf: [] });   // 13 + 40 pages + 2 + 1 + 1
     // the lead mapping and the Lead/Case rules are read only for those objects: +1 and +3 fixed calls
     expect(F.fcEstimateScanCalls(null, 'blockers', 'Account').now).toBe(18);

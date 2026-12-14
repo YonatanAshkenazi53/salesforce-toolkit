@@ -749,6 +749,54 @@ function fcListViewPkg(viewNs, orgNs) {
   const v = String(viewNs || '').trim(), o = String(orgNs || '').trim();
   return v && v.toLowerCase() !== o.toLowerCase() ? v : '';
 }
+// ── Rows that never block (owner 2026-12-14): custom labels, and what goes with the field ────────────────
+// PURE. The custom labels whose TEXT names the field. rows = Tooling ExternalString records { Id, Name, Value,
+// NamespacePrefix }. The match is the 🧭 text scan's own (forms = sftkSweepForms(...): the API name as a whole
+// word, with its __r / __pc spellings); without forms, the API name as a whole word. `qualified` says whether the
+// text names Object.Field — a bare name can be another object's field of the same name, and the row says so.
+// → [{ id, api, ns, qualified }]; ns = the label's own namespace ('' = none), which fcListViewPkg turns into the
+// package it came with.
+function fcLabelsNaming(rows, objApi, fieldApi, forms) {
+  const rx = s => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const f = String(fieldApi || '').trim(), o = String(objApi || '').trim();
+  if (!f) return [];
+  const re = (forms && forms.re) || new RegExp(`(?<![A-Za-z0-9_])${rx(f)}(?![A-Za-z0-9_])`, 'i');
+  const qual = (forms && forms.qualified) || new RegExp(`(?<![A-Za-z0-9_])${rx(o)}\\.${rx(f)}(?![A-Za-z0-9_])`, 'i');
+  const out = [];
+  for (const r of (rows || [])) {
+    const v = String((r && r.Value) || '');
+    if (!r || !r.Id || !re.test(v)) continue;
+    const ns = String(r.NamespacePrefix || '');
+    out.push({ id: r.Id, api: (ns ? `${ns}__` : '') + (r.Name || r.MasterLabel || r.Id), ns, qualified: !!o && qual.test(v) });
+  }
+  return out;
+}
+// PURE. The row of one such label: its API name and what its text names.
+function fcLabelRowName(x, objApi, fieldApi) {
+  return x.qualified ? `${x.api} — its text names ${objApi}.${fieldApi}`
+    : `${x.api} — its text names ${fieldApi} with no object beside it (it may be another object’s field of the same name: read the label)`;
+}
+// PURE. The namespace a developer name starts with ('' = none): "dlrs__Standard" → "dlrs". A record type's own name
+// holds no double underscore, so one in front of it is a namespace.
+function fcNsOfDevName(name) {
+  const m = /^([A-Za-z](?:[A-Za-z0-9]|_(?!_))*)__[A-Za-z0-9]/.exec(String(name || '').trim());
+  return m ? m[1] : '';
+}
+// PURE. The kinds Salesforce clears by itself when the field is deleted: listed so the user knows what disappears,
+// counted apart from every row that needs a hand, and never a blocker.
+function fcGoesKind(type) { return type === 'RecordTypePicklist' || type === 'FieldDependency'; }
+// PURE. How many rows of a scan go with the field. groups = { type: [rows] }; a package's row is counted with the
+// package's rows (the 📦 count), not here.
+function fcGoesCount(groups) {
+  let n = 0;
+  for (const [t, arr] of Object.entries(groups || {})) if (fcGoesKind(t)) n += (arr || []).filter(d => d && !d._pkg).length;
+  return n;
+}
+// PURE. The header badge and the gate's sentence for those rows ('' when there are none).
+function fcGoesBadge(n) { return n > 0 ? `🍃 ${n} go${n === 1 ? 'es' : ''} with the field` : ''; }
+function fcGoesSentence(n) {
+  return n > 0 ? `🍃 ${n} more go${n === 1 ? 'es' : ''} with the field: Salesforce removes ${n === 1 ? 'it' : 'them'} together with it, so there is nothing to do. ${n === 1 ? 'It is' : 'They are'} listed below so you know what disappears.` : '';
+}
 // PURE. The words on the page while the status reads of a deploy get no answer (2026-12-11; the owner's run of
 // 2026-12-02: an item sat two minutes and the page only showed a longer wait). m = the background's
 // SF_DEPLOY_STATUS_MISS { misses (in a row; 0 = it answers again), waitSec }. '' takes the note off. The sixth
@@ -929,6 +977,8 @@ function fcScopeLegs(scope, objApi) {
     // WorkOrder only; custom-setting RECORDS are data that can hold the field's name as text (👀)
     entitlements: blockers && (o === 'case' || o === 'workorder'),
     customSettings: mentions,
+    // owner 2026-12-14: a custom label whose text names the field joins the regular scan (one Tooling query; 👀, never a blocker)
+    customLabels: mentions,
     searchLayouts: mentions,    // the object's search layouts: one metadata read of the object (2026-11-10)   // every template's text is read — Salesforce's index lists few of them (2026-11-10)
   };
 }
@@ -976,7 +1026,7 @@ function fcEstimateScanCalls(counts, scope, objApi) {
   // the fixed legs of this scope: field id + the index always; then one list or query per leg that runs
   // + the check-only delete (🩺 Ask Salesforce, every scan that looks for blockers): the deploy and its status read
   let now = 2 + (fcScopeNorm(scope) === 'mentions' ? 0 : 2) + [L.flexiPages, L.listViews, L.compactLayouts, L.quickActions, L.matchingRules, L.workflowFieldUpdates, L.reportTypes,
-    L.approvals, L.sharingRules, L.duplicateRules, (L.lwc || L.lwcText), L.apexText, L.apexText, L.relatedLists, L.childListViews, L.promptTemplates, L.aura, L.customMetadata, L.leadMapping, L.paths, L.validationRulesOff, L.emailTemplates, L.searchLayouts, L.entitlements, L.customSettings].filter(Boolean).length
+    L.approvals, L.sharingRules, L.duplicateRules, (L.lwc || L.lwcText), L.apexText, L.apexText, L.relatedLists, L.childListViews, L.promptTemplates, L.aura, L.customMetadata, L.leadMapping, L.paths, L.validationRulesOff, L.emailTemplates, L.searchLayouts, L.entitlements, L.customSettings, L.customLabels].filter(Boolean).length
     + (L.workflow ? 3 : 0) + (L.objectRules ? 3 : 0);
   const moreIf = [];
   for (const l of legs) {
@@ -2334,7 +2384,7 @@ const FieldCleaner = (() => {
       ['compactLayouts', 'compact layouts', 2], ['quickActions', 'quick actions', 3], ['matchingRules', 'matching rules', 1], ['workflowFieldUpdates', 'workflow field updates', 1],
       ['workflow', 'workflow rules', 2], ['approvals', 'approval processes', 2], ['sharingRules', 'sharing rules', 1], ['duplicateRules', 'duplicate rules', 1],
       ['lwc', 'Lightning web components', 2], ['customMetadata', 'custom metadata records', 2], ['leadMapping', 'lead field mappings', 1], ['objectRules', 'assignment, auto-response and escalation rules', 1],
-      ['paths', 'Paths', 1], ['validationRulesOff', 'inactive validation rules', 1], ['emailTemplates', 'email templates', 2], ['searchLayouts', 'search layouts', 1],
+      ['paths', 'Paths', 1], ['validationRulesOff', 'inactive validation rules', 1], ['emailTemplates', 'email templates', 2], ['searchLayouts', 'search layouts', 1], ['customLabels', 'custom labels', 1],
       ['entitlements', 'entitlement processes', 1], ['customSettings', 'custom settings', 2],
     ];
     return all.filter(([k]) => k === 'index' || L[k]).map(([key, label, weight]) => ({ key, label, weight }));
@@ -2710,6 +2760,13 @@ const FieldCleaner = (() => {
     };
     const mentions = xml => sftkMdMentionsField(xml, obj, _selField.api);
     const offTag = xml => (sftkMdChildText(xml, 'active') || '') === 'false' ? ' (inactive)' : '';
+    // The org's own namespace, read once and only when a row carries one ('' in an org that has none, and when the
+    // read fails: a namespaced row is then marked as a package's, which it is in every org but a packaging org).
+    let _ownNs = null;
+    const ownNs = async () => {
+      if (_ownNs === null) try { _ownNs = String((((await sfQ('SELECT NamespacePrefix FROM Organization LIMIT 1', false)).records || [])[0] || {}).NamespacePrefix || ''); } catch (_) { _ownNs = ''; }
+      return _ownNs;
+    };
     // One Tooling read per record (Metadata comes back only one record at a time).
     const eachMetadata = async (sobject, rows, test, type, nameOf, what) => {
       const BATCH = 5;
@@ -3251,7 +3308,23 @@ const FieldCleaner = (() => {
       // the same read holds the object's picklists: the ones this field controls (live 2026-11-10: the delete goes
       // through and they silently lose their dependency)
       for (const n of sftkDependentPicklists(rec ? rec.innerXml : '', _selField.api)) add('DependentPicklist', `dp_${obj}_${n}`, `${n} — its values depend on this field`);
-    } catch (e) { miss('search layouts and dependent picklists', e); }
+      // …and what GOES WITH THE FIELD (owner 2026-12-14: listed, so the user knows what disappears): each record
+      // type's own list of this picklist's values, and the dependency on the field that controls it. No call of
+      // their own. A record type or a controlling field that came with a package carries its namespace in its name:
+      // it gets the package pill, and one query for the org's own namespace is spent only then.
+      const goes = [];   // [type, id, name, namespace]
+      if (typeof sftkRecordTypeValueLists === 'function') for (const h of sftkRecordTypeValueLists(rec ? rec.innerXml : '', _selField.api))
+        goes.push(['RecordTypePicklist', `rtv_${obj}_${h.recordType}`, `${h.recordType} — its list of this picklist’s values (${h.values} value${h.values === 1 ? '' : 's'}): goes with the field - nothing to do`, typeof fcNsOfDevName === 'function' ? fcNsOfDevName(h.recordType) : '']);
+      const ctl = typeof sftkControllingFieldOf === 'function' ? sftkControllingFieldOf(rec ? rec.innerXml : '', _selField.api) : '';
+      if (ctl) goes.push(['FieldDependency', `fd_${obj}_${ctl}`, `${ctl} controls which values this field offers: the dependency goes with the field - nothing to do (${ctl} itself is not changed)`, typeof fcFieldNamespace === 'function' ? fcFieldNamespace(ctl) : '']);
+      if (goes.length) {
+        const own = goes.some(g => g[3]) ? await ownNs() : '';
+        for (const [type, id, name, ns] of goes) {
+          const pk = (ns && typeof fcListViewPkg === 'function') ? fcListViewPkg(ns, own) : '';
+          add(type, id, name, pk ? { _pkg: pk, _tag: `package ${pk}` } : null);
+        }
+      }
+    } catch (e) { miss('search layouts, dependent picklists and record-type values', e); }
 
     if (L.validationRulesOff) try {
       msg('Scanning inactive validation rules…');
@@ -3259,6 +3332,22 @@ const FieldCleaner = (() => {
       await eachMetadata('ValidationRule', rows, m => re.test(String(m.errorConditionFormula || '')) || sameField(m.errorDisplayField),
         'ValidationRuleInactive', r => `${r.ValidationName} (inactive)`, 'inactive validation rules');
     } catch (e) { miss('inactive validation rules', e); }
+
+    // Custom labels whose TEXT names the field (owner 2026-12-14: they join the regular scan). A label never blocks
+    // the delete and Salesforce leaves its text as it is, so it is a 👀 row. One Tooling query reads every label the
+    // org can see — its own and the unprotected ones of a package; the match is the 🧭 text scan's (sftkSweepForms).
+    // A package's label is listed with the package pill: its text cannot be edited from this org.
+    if (L.customLabels && typeof fcLabelsNaming === 'function') try {
+      msg('Scanning custom labels…');
+      const rows = (await sfQ('SELECT Id, Name, MasterLabel, Value, NamespacePrefix FROM ExternalString', true))?.records || [];
+      const forms = typeof sftkSweepForms === 'function' ? sftkSweepForms(obj, _selField.api, _selField.type) : null;
+      const found = fcLabelsNaming(rows, obj, _selField.api, forms);
+      const own = found.some(x => x.ns) ? await ownNs() : '';
+      for (const x of found) {
+        const pk = (x.ns && typeof fcListViewPkg === 'function') ? fcListViewPkg(x.ns, own) : '';
+        add('CustomLabel', x.id, fcLabelRowName(x, obj, _selField.api), pk ? { _pkg: pk, _tag: `package ${pk}` } : null);
+      }
+    } catch (e) { miss('custom labels (they never block the delete)', e); }
 
     // What a PACKAGE put on this object and the org can read: its validation rules and its page layouts (read live
     // 2026-11-30 on npc: the rule dlrs Not_42 and the layout dlrs "Lookup Parent Layout" both name dlrs__Total__c,
@@ -3618,6 +3707,14 @@ const FieldCleaner = (() => {
                       replNote: '{new} takes the field’s place in the layout (when it is already a column there, the old one just goes).' },
     DependentPicklist: { icon: '🔗', label: 'Dependent Picklists', fixable: false, sev: 'silent',
                       note: 'This field controls which values the picklist offers. The delete goes through (live-tested): the picklist is left with no controlling field and offers every value, with no warning. Decide what should control it first — Object Manager → Fields & Relationships → Field Dependencies.' },
+    // owner 2026-12-14: listed in the regular scan. `say`: the group shows its note, since these rows have no button
+    // that would say it; `goes`: Salesforce clears the row itself with the field (fcGoesKind).
+    CustomLabel:    { icon: '🏷', label: 'Custom Labels (the text names the field)', fixable: false, sev: 'silent', say: true,
+                      note: 'The label’s text holds the field’s name. A label never blocks the delete and Salesforce does not change it: after the delete the text still carries a name that no longer exists, and whatever reads a field name out of the label (Apex, a flow, a formula) looks for a field that is gone. What to do: open the label in Setup → Custom Labels and take the name out of its text, or write the replacement field’s name there; a label that only mentions the name in a sentence for people can stay. A label marked “package” cannot be edited from this org: leave it, or ask the package’s vendor what reads it.' },
+    RecordTypePicklist: { icon: '🗂', label: 'Record types (their list of this picklist’s values)', fixable: false, sev: 'silent', say: true, goes: true,
+                      note: 'Each record type keeps its own list of the values this picklist offers. Salesforce deletes that list together with the field: goes with the field - nothing to do. It is listed so you know what disappears. This holds for a record type marked “package” too.' },
+    FieldDependency: { icon: '🔗', label: 'Field dependency (this field’s values depend on another field)', fixable: false, sev: 'silent', say: true, goes: true,
+                      note: 'Another field controls which values this picklist offers. Salesforce deletes the dependency together with the field: goes with the field - nothing to do. The controlling field keeps its values and is not changed, whether it is this org’s or a package’s.' },
     WorkflowOutboundMessage: { icon: '📡', label: 'Outbound Messages', fixable: false, sev: 'blocker',
                       note: 'The message sends this field. Take it out of the message’s fields in Setup (Workflow Actions → Outbound Messages) or delete the message.' },
     SharingCriteriaRule: { icon: '🔐', label: 'Sharing Rules (criteria)', fixable: false, sev: 'blocker',
@@ -3744,9 +3841,8 @@ const FieldCleaner = (() => {
         so a report that uses this field can be missing here. Before deleting, press 📊 Scan the reports below (it reads every report itself),
         or open the field in Setup and press “Where is this used?” — that page lists reports.
         <strong>Not read, and not a blocker</strong> (the delete goes through; these break or lose the field quietly):
-        the list of a picklist’s values that each record type keeps (it goes with the field), and dashboards,
-        Experience Cloud pages, custom labels and text static resources that hold the field’s name — the 🧭 full
-        metadata text scan below reads all five.
+        dashboards, Experience Cloud pages and text static resources that hold the field’s name — the 🧭 full
+        metadata text scan below reads all three.
         <strong>Not readable</strong>: territory assignment rules and managed-package components.
       </div>`;
   }
@@ -3925,7 +4021,10 @@ const FieldCleaner = (() => {
     const delCount = Object.entries(_groups)
       .filter(([t]) => { const c = TYPE_CFG[t] || TYPE_CFG_DEFAULT; return c.sev === 'blocker' && !c.fixable && typeof sftkMdDeleteSpec === 'function' && !!sftkMdDeleteSpec(t); })
       .reduce((n, [,arr]) => n + arr.filter(d => !d._pkg).length, 0);
-    const manualCount = shownCount - autoCount - delCount - pkgCount;
+    // what goes with the field (owner 2026-12-14) is counted on its own: nothing to do there, by hand or otherwise
+    const goesCount = typeof fcGoesCount === 'function' ? fcGoesCount(_groups) : 0;
+    const manualCount = shownCount - autoCount - delCount - pkgCount - goesCount;
+    const goesBadge = goesCount > 0 ? `<span class="fc-badge-pkg" title="Salesforce removes these together with the field — nothing to do. They do not block the delete.">${esc(fcGoesBadge(goesCount))}</span>` : '';
     // the ⚡ row counts every item with a way right now: the fixable kinds, and the blockers with ✂ / ⇄ (code: ⇄ only)
     const everyCount = autoCount + Object.entries(_groups)
       .filter(([t]) => { const c = TYPE_CFG[t] || TYPE_CFG_DEFAULT; if (c.fixable || c.sev !== 'blocker') return false; const w = typeof sftkMdEditWays === 'function' ? sftkMdEditWays(t) : null; const cd = typeof sftkMdCodeWays === 'function' ? sftkMdCodeWays(t) : null; return (w && (w.remove || _replOn())) || (cd && _replOn()); })
@@ -3940,7 +4039,7 @@ const FieldCleaner = (() => {
             ${autoCount   > 0 ? `<span class="fc-badge-auto">${autoCount} fixable here</span>`  : ''}
             ${delCount > 0 ? `<span class="fc-badge-del" title="Blockers this tool can edit (✂ / ⇄ inside them, where their kind allows) or delete as a whole — each with a restore point">${delCount} to edit or delete here</span>` : ''}
             ${manualCount > 0 ? `<span class="fc-badge-manual">${manualCount} by hand</span>` : ''}
-            ${pkgCount > 0 ? `<span class="fc-badge-pkg" title="They came with an installed package and are read-only in this org">📦 ${pkgCount} from a package</span>` : ''}
+            ${pkgCount > 0 ? `<span class="fc-badge-pkg" title="They came with an installed package and are read-only in this org">📦 ${pkgCount} from a package</span>` : ''}${goesBadge}
           </span>
         </div>
         ${_foldHtml('data', '📈', 'The field’s data', 'how much is stored, who sees it, and what moves with a replace', `
@@ -3966,7 +4065,7 @@ const FieldCleaner = (() => {
           <div class="fc-group-hdr">
             <span class="fc-group-icon">${cfg.icon}</span>
             <span class="fc-group-label">${esc(cfg.label)}</span>
-            <span class="fc-group-sev fc-group-sev-${sev}" title="${sev === 'must' ? 'Salesforce refuses the delete while any of these still references the field' : 'Salesforce lets the delete through — these lose the field or stop working afterwards'}">${sev === 'must' ? '🔒 must fix' : '👀 might break'}</span>
+            ${cfg.goes ? '<span class="fc-group-sev fc-group-sev-later" title="Salesforce removes these together with the field — nothing to do">🍃 goes with the field</span>' : `<span class="fc-group-sev fc-group-sev-${sev}" title="${sev === 'must' ? 'Salesforce refuses the delete while any of these still references the field' : 'Salesforce lets the delete through — these lose the field or stop working afterwards'}">${sev === 'must' ? '🔒 must fix' : '👀 might break'}</span>`}
             <span class="fc-group-count"${type === 'Flow' ? ` title="${items.length} version${items.length === 1 ? '' : 's'} of ${nItems === 1 ? 'this flow' : 'these flows'} mention the field"` : ''}>${nItems}</span>
             <span class="fc-group-sp"></span>
             ${type === 'Flow'
@@ -3978,6 +4077,7 @@ const FieldCleaner = (() => {
               ? `<span class="fc-fix-allbox" data-type="${esc(type)}" data-n="${nFix}" data-label="${esc(cfg.label)}">${_fixAllHtml(type, nFix, cfg.label)}</span>`
               : ''}
           </div>
+          ${cfg.say && cfg.note ? `<div class="fc-group-note">${esc(cfg.note)}</div>` : ''}
           <div class="fc-group-items">
             ${type === 'Flow' ? _flowCards.map(renderFlowCard).join('') : items.map(d => renderItem(d, cfg.fixable, type)).join('')}
           </div>
@@ -4020,7 +4120,7 @@ const FieldCleaner = (() => {
     if (pbCards) _manualBlockers.push({ type: 'ProcessBuilder', label: `Process Builder process${pbCards === 1 ? '' : 'es'} (listed under Flows)`, count: pbCards });
     const blockerTotal = _manualBlockers.reduce((n, b) => n + b.count, 0);
     const silentManual = Object.entries(_groups)
-      .filter(([t]) => { const c = TYPE_CFG[t] || TYPE_CFG_DEFAULT; return c.sev === 'silent' && !c.fixable; })
+      .filter(([t]) => { const c = TYPE_CFG[t] || TYPE_CFG_DEFAULT; return c.sev === 'silent' && !c.fixable && !c.goes; })   // what goes with the field has its own sentence
       .reduce((n, [, arr]) => n + arr.length, 0);
     const unread = (_lastScan && _lastScan.unread) || [];
     const delDisabled = autoCount > 0 || blockerTotal > 0 || unread.length > 0;   // unread: until Salesforce's own check accepts (_paintAsk)
@@ -4036,12 +4136,15 @@ const FieldCleaner = (() => {
       </div>` : '';
     const silentNote = silentManual > 0 ? `
       <div class="fc-silent-note">👀 ${silentManual} more ${silentManual === 1 ? 'was' : 'were'} read too — list views, quick actions and the like. Salesforce lets the delete through with ${silentManual === 1 ? 'it' : 'them'}, then ${silentManual === 1 ? 'it loses' : 'they lose'} the field or ${silentManual === 1 ? 'stops' : 'stop'} working. Fix ${silentManual === 1 ? 'it' : 'them'} under 👀 Might break.</div>` : '';
+    const goesNote = goesCount > 0 ? `
+      <div class="fc-silent-note fc-goes-note">${esc(fcGoesSentence(goesCount))}</div>` : '';
 
     const gateHtml = `
       <div class="fc-delete-zone" id="fcDeleteZone">
         ${blockerBlock}
         ${unreadBlock}
         ${silentNote}
+        ${goesNote}
         <div class="fc-delete-note" id="fcDeleteNote">
           ${autoCount > 0
             ? `⚠ Fix the <span title="the flows, layouts, Lightning pages and reports the tool rewrites itself — the blockers above have ✂ ⇄ ✎ 🗑 of their own">${autoCount} fixable item${autoCount === 1 ? '' : 's'}</span> below first.`
@@ -9085,6 +9188,9 @@ const FieldCleaner = (() => {
       AuraDefinitionBundle: '/lightning/setup/LightningComponentBundles/home',
       EmailAlertViaTemplate: '/lightning/setup/WorkflowEmails/home',
       DependentPicklist: `/lightning/setup/ObjectManager/${obj}/FieldsAndRelationships/view`,
+      CustomLabel: '/lightning/setup/ExternalStrings/home',
+      RecordTypePicklist: `/lightning/setup/ObjectManager/${obj}/RecordTypes/view`,
+      FieldDependency: `/lightning/setup/ObjectManager/${obj}/FieldsAndRelationships/view`,
     };
     const url = _orgUrl.replace(/\/$/, '') + (paths[type] || '/lightning/setup/SetupOneHome/home');
     chrome.tabs.create({ url });

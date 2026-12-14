@@ -144,8 +144,11 @@ describe('the note under the list says what is read today', () => {
   });
   it('what is left names where it is read: the full metadata text scan', () => {
     const said = note.replace(/\s+/g, ' ');
-    expect(said).toContain('the list of a picklist’s values that each record type keeps (it goes with the field), and dashboards, Experience Cloud pages, custom labels and text static resources');
-    expect(said).toContain('the 🧭 full metadata text scan below reads all five');
+    // 2026-12-14: record-type value lists and custom labels joined the regular scan, so the note no longer calls them unread
+    expect(said).toContain('dashboards, Experience Cloud pages and text static resources that hold the field’s name');
+    expect(said).toContain('the 🧭 full metadata text scan below reads all three');
+    expect(said).not.toMatch(/custom labels|each record type keeps/);
+    for (const leg of ["add('CustomLabel', x.id,", "goes.push(['RecordTypePicklist',", 'customLabels: mentions,']) expect(FC, leg).toContain(leg);
     const SW = readFileSync(new URL('../sftk-sweep.js', import.meta.url), 'utf8');
     for (const k of ['RecordTypePicklist:', 'Dashboard:', 'ExperienceBundle:', 'CustomLabel:', 'StaticResource:', "case 'recordTypes': return K('RecordTypePicklist',"]) expect(SW, k).toContain(k);
   });

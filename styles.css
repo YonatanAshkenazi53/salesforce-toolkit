@@ -6122,6 +6122,7 @@ body.sftk-dark .fc-badge-del { background: #4a1b1f; color: #ffb4b0; border-color
 .fc-code-ed-file .fc-code-file-hd { margin-top: 0; }
 .fc-code-ta { min-height: 110px; }
 .fc-silent-note  { margin: 0 0 8px; font-size: 11.5px; color: var(--warning); }
+.fc-goes-note    { color: var(--subtext); }   /* what goes with the field: a fact, not a warning */
 /* one list with a filter (2026-11-08): All · 🔒 Must fix · 👀 Might break; each group tagged */
 .fc-filter { display: inline-flex; gap: 4px; margin-left: 6px; }
 .fc-filter-btn { font: inherit; font-size: 11px; line-height: 1.3; padding: 2px 9px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface2); color: var(--subtext); cursor: pointer; }
