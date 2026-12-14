@@ -19,3 +19,4 @@ _preview_*.html
 # outputs of the demo fixture builders (scripts/dev/live/demo): regenerated on every run
 scripts/dev/live/demo/live*/
 scripts/dev/live/demo/live4-report.json
+.claude/worktrees/
