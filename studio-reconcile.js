@@ -2892,6 +2892,16 @@ async function runReconcile(profile, objType, buckets, opts) {
     : { root: _recSel, child: _recChildSel, left: [] };
   const pushIds   = [..._pSel.root.push];
   const ovwIds    = [..._pSel.root.overwrite];
+  // 2026-12-15 — the Changed pairs a scan above 100,000 carries past its list (scan.moreChanged): a run pairs a
+  // selected one with its target record exactly as it pairs a listed row (reconcileOverwrite reads sourceId, targetId)
+  const _driftRows = (() => {
+    const base = buckets.drift || [];
+    const more = (typeof sftkScanMoreChangedPairs === 'function' && ovwIds.length > 0) ? sftkScanMoreChangedPairs(profile.lastScan) : [];
+    if (!more.length) return base;
+    const want = new Set(ovwIds);
+    const add = more.filter(r => want.has(r.sourceId));
+    return add.length ? base.concat(add) : base;
+  })();
   const updSrcIds = [..._recSel.updSrc];
   const delIds    = [..._recSel.del];
   const pullIds   = [..._recSel.pull];
@@ -4222,7 +4232,7 @@ async function runReconcile(profile, objType, buckets, opts) {
   // a transaction Salesforce rolls back (reconcileOverwrite's probe). One transaction per object, after the inserts.
   if (PROBE && !busyLine) {
     const jobs = [];
-    if (ovwIds.length) jobs.push({ obj: objType, ids: ovwIds, rows: buckets.drift, prof: profile });
+    if (ovwIds.length) jobs.push({ obj: objType, ids: ovwIds, rows: _driftRows, prof: profile });
     for (const a of childActs) {
       if (!a.ovwIds.length) continue;
       const obj = a.node.objectType || a.node.childSObject;
@@ -4282,7 +4292,7 @@ async function runReconcile(profile, objType, buckets, opts) {
     if (!busyLine && halted(`the update of ${fmtN(ovwIds.length)} drifted ${objType} in the target`)) break stepOvw;   // busyLine: another tab's run is on — this step does not start (see legCheck)
     if (!busyLine) log('✏', `Updating ${ovwIds.length} drifted record(s) in target…`);
     if (!busyLine) try {
-      const result = await reconcileOverwrite(profile, objType, ovwIds, buckets.drift, srcSess, tgtSess, _dupFields);
+      const result = await reconcileOverwrite(profile, objType, ovwIds, _driftRows, srcSess, tgtSess, _dupFields);
       counts.updated += (result.ok || 0); counts.updatedFailed += (result.failed || 0);
       for (const x of (result.updatedRecords || [])) rootTargets.push(x);
       for (const x of (result.failedRecords || [])) rootFailedUpdates.push(x);

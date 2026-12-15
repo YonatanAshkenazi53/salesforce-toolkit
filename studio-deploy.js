@@ -79,6 +79,22 @@ function sftkDepMoreInsertLine(listed, more, moreSelected, filtered, obj) {
   return `ℹ ${N(total)}${o} records are not in the target. This list shows the first ${N(listed)}; the other ${N(more)} are not listed one by one. `
     + (filtered ? 'Clear the filter to select them: ' : '') + `✓ All selects the listed records and the other ${N(more)} together, ✗ None clears them, and one run writes whatever is selected. ${now}.`;
 }
+// PURE. The same note under a Changed list whose scan carries more pairs than it lists.
+function sftkDepMoreChangedLine(listed, more, moreSelected, filtered, obj) {
+  const N = v => Number(v || 0).toLocaleString('en-US'), o = obj ? ` ${obj}` : '';
+  const total = Number(listed || 0) + Number(more || 0);
+  const now = moreSelected >= more ? `All ${N(more)} of them are selected` : moreSelected > 0 ? `${N(moreSelected)} of them are selected` : 'None of them is selected';
+  return `ℹ ${N(total)}${o} records differ between the orgs. This list shows the first ${N(listed)}; the other ${N(more)} are not listed one by one, so which fields differ is not shown for them. `
+    + (filtered ? 'Clear the filter to select them: ' : '') + `→ all selects the listed records and the other ${N(more)} together for an update of the target, ✗ None clears them, and one run updates whatever is selected. ${now}.`;
+}
+// The Changed source Ids past a root scan's list, unpacked once a scan.
+let _depMoreChgKey = null, _depMoreChgIds = [];
+function _depMoreChanged(scan) {
+  const s = scan || {};
+  const k = `${s.runAt || ''}|${typeof s.moreChanged === 'string' ? s.moreChanged.length : 0}`;
+  if (k !== _depMoreChgKey) { _depMoreChgKey = k; _depMoreChgIds = sftkScanMoreChangedPairs(s).map(p => p.sourceId); }
+  return _depMoreChgIds;
+}
 // The Insert Ids past a root scan's list, unpacked once a scan.
 let _depMoreKey = null, _depMoreIds = [];
 function _depMoreInsert(scan) {
@@ -1067,7 +1083,9 @@ async function renderDeploy() {
   const every = sftkDeployRetryPicks(scan, sftkDeployEveryInsert(scan), sftkRecChildRowState);
   // the first object's Insert records past its list ride with "every insert" too (2026-12-15)
   { const m = typeof sftkScanMoreInsertIds === 'function' ? _depMoreInsert(scan) : []; if (m.length) every.picks[''] = (every.picks[''] || []).concat(m); }
-  const everyChg = sftkDeployEveryChanged(scan), everyChgN = Object.values(everyChg).reduce((n, l) => n + l.length, 0);
+  const everyChg = sftkDeployEveryChanged(scan);
+  { const m = typeof sftkScanMoreChangedPairs === 'function' ? _depMoreChanged(scan) : []; if (m.length) everyChg[''] = (everyChg[''] || []).concat(m); }
+  const everyChgN = Object.values(everyChg).reduce((n, l) => n + l.length, 0);
   const nf = n => Number(n || 0).toLocaleString('en-US');
   const cell = (r, k) => r.cells[k]
     ? `<td class="ds-dep-num${r.cells[k].n ? ` ds-dep-n-${k}` : ' ds-dep-muted'}" data-dep-obj="${esc(r.pathKey)}" data-dep-tab="${k}" title="${r.cells[k].capped ? `${Number(r.cells[k].n || 0).toLocaleString('en-US')} in total — the list shows the first ${Number(r.cells[k].shown || 0).toLocaleString('en-US')} of them` : 'Show these records'}">${esc(r.cells[k].text)}</td>`
@@ -3027,14 +3045,16 @@ function _depPaintList(p, scan, cur, s, tabDef, opts) {
   // 2026-12-15 — the Insert records past this list (a root scan above 100,000 carries their Ids): ✓ All and ✗ None
   // take them too, the count says them, and a note says they are not listed one by one. Not under a name filter:
   // a filter reads the listed rows.
-  const moreAll = (isRoot && tabDef.k === 'ins' && typeof sftkScanMoreInsertIds === 'function') ? _depMoreInsert(s) : [];
+  const moreAll = (isRoot && tabDef.k === 'ins' && typeof sftkScanMoreInsertIds === 'function') ? _depMoreInsert(s)
+    : (isRoot && tabDef.k === 'chg' && typeof sftkScanMoreChangedPairs === 'function') ? _depMoreChanged(s) : [];
+  const moreSet = tabDef.k === 'chg' ? _recSel.overwrite : _recSel.push;
   const more = q ? [] : moreAll;
-  const moreOn = moreAll.length ? moreAll.reduce((n, id) => n + (_recSel.push.has(id) ? 1 : 0), 0) : 0;
+  const moreOn = moreAll.length ? moreAll.reduce((n, id) => n + (moreSet.has(id) ? 1 : 0), 0) : 0;
   const nAll = (rows.length + more.length).toLocaleString('en-US');
   // the bulk editor writes ONE value to every ticked record — the button says so, with the count, and sleeps at zero (user 2026-10-31)
   const nSel = (tabDef.k === 'chg' ? (isRoot ? _recSel.overwrite : sel.overwrite) : (isRoot ? _recSel.push : sel.push)).size;
   const bulk = tabDef.k === 'ins' ? `<button class="ds-btn ds-btn-xs" data-dep-bulk="all" title="Select every ${nAll} record(s) ${more.length ? `to insert — the ${rows.length.toLocaleString('en-US')} listed and the ${more.length.toLocaleString('en-US')} after them` : 'in this list'}${rows.length > shown.length ? ` — including the ${(rows.length - shown.length).toLocaleString('en-US')} not shown yet (Show all lists them)` : ''}">✓ All ${nAll}</button><button class="ds-btn ds-btn-xs" data-dep-bulk="none">✗ None</button><button class="ds-btn ds-btn-xs" data-dep-vals-many="1" ${nSel ? '' : 'disabled '}title="One value for every ticked record of this list: type it once, it is written on each of them — the same value on each">✏ Set one value on the ${nSel.toLocaleString('en-US')} selected</button>`
-    : tabDef.k === 'chg' ? `<button class="ds-btn ds-btn-xs" data-dep-bulk="all" title="Overwrite every ${nAll} changed record(s) in this list with the source's values">→ all ${nAll}</button><button class="ds-btn ds-btn-xs" data-dep-bulk="none">✗ None</button><button class="ds-btn ds-btn-xs" data-dep-vals-many="1" ${nSel ? '' : 'disabled '}title="One value for every ticked record of this list: type it once, it is written on each of them — the same value on each">✏ Set one value on the ${nSel.toLocaleString('en-US')} selected</button>`
+    : tabDef.k === 'chg' ? `<button class="ds-btn ds-btn-xs" data-dep-bulk="all" title="Overwrite every ${nAll} changed record(s) ${more.length ? `— the ${rows.length.toLocaleString('en-US')} listed and the ${more.length.toLocaleString('en-US')} after them —` : 'in this list'} with the source's values">→ all ${nAll}</button><button class="ds-btn ds-btn-xs" data-dep-bulk="none">✗ None</button><button class="ds-btn ds-btn-xs" data-dep-vals-many="1" ${nSel ? '' : 'disabled '}title="One value for every ticked record of this list: type it once, it is written on each of them — the same value on each">✏ Set one value on the ${nSel.toLocaleString('en-US')} selected</button>`
     : tabDef.k === 'ext' ? `<button class="ds-btn ds-btn-xs" data-dep-bulk="all" title="Select every ${nAll} record(s) in this list for deletion">🗑 all ${nAll}${!isRoot ? ' (no orphans)' : ''}</button><button class="ds-btn ds-btn-xs" data-dep-bulk="none">✗ None</button>`
     : tabDef.k === 'link' ? `<button class="ds-btn ds-btn-xs" data-dep-bulk="all" ${relinkBlocked ? 'disabled' : ''}>⇄ all ${nAll}</button><button class="ds-btn ds-btn-xs" data-dep-bulk="none">✗ None</button>`
     : ambRoot && sftkAmbMergeAllPlan(rows, key).length ? (n => `<button class="ds-btn ds-btn-xs" data-dep-amb-mergeall="1" title="Every name whose org holds more than one copy, one merge at a time: each opens its own picker and confirmation; Cancel stops the walk; both orgs are read again once at the end.">🔀 Merge all — ${n} merge${n === 1 ? '' : 's'}, one by one</button>`)(sftkAmbMergeAllPlan(rows, key).length) : '';
@@ -3054,6 +3074,8 @@ function _depPaintList(p, scan, cur, s, tabDef, opts) {
     ${tabDef.k === 'chg' ? (t => t ? `<div class="ds-dep-note ds-dep-chgwhy">🎭 ${esc(t)}</div>` : '')(sftkDepChangedSummary(all.map(r => chgWhy(r).kind), orgLabel(p.targetOrg))) : ''}
     ${isRoot && tabDef.k === 'ins' && info.capped && typeof sftkScanMoreInsertIds === 'function' && _depMoreInsert(s).length >= info.total - info.shown
       ? `<div class="ds-dep-note ds-dep-more" id="dsDepMoreNote">${esc(sftkDepMoreInsertLine(info.shown, _depMoreInsert(s).length, moreOn, !!q, cur.obj))}</div>`
+      : isRoot && tabDef.k === 'chg' && info.capped && typeof sftkScanMoreChangedPairs === 'function' && _depMoreChanged(s).length >= info.total - info.shown
+      ? `<div class="ds-dep-note ds-dep-more" id="dsDepMoreNote">${esc(sftkDepMoreChangedLine(info.shown, _depMoreChanged(s).length, moreOn, !!q, cur.obj))}</div>`
       : info.capped ? `<div class="ds-dep-note">⚠ This list is truncated — ${tabDef.k === 'same'
       ? `${info.shown.toLocaleString('en-US')} of the synced records are listed; the rest exist and are in sync, they were just not loaded into this result.`
       : `only the ${info.shown.toLocaleString('en-US')} listed record(s) exist in this result, so “all listed” means those, not every record. Run what is listed, 🔄 Refresh state, and repeat — or narrow the deployment.`}</div>` : ''}
@@ -3239,7 +3261,7 @@ function _depPaintList(p, scan, cur, s, tabDef, opts) {
       else if (tabDef.k === 'ext') { if (on && r.orphan) continue; const set = isRoot ? _recSel.del : sel.del; on ? set.add(r.targetId) : set.delete(r.targetId); if (isRoot) _recSel.pull.delete(r.targetId); }
       else if (tabDef.k === 'link') { on ? sel.relink.add(r.targetId) : sel.relink.delete(r.targetId); }
     }
-    for (const id of more) { if (on) _recSel.push.add(id); else _recSel.push.delete(id); }   // the Insert records past the list
+    for (const id of more) { if (on) moreSet.add(id); else moreSet.delete(id); }   // the Insert (or Changed) records past the list
     touched();
     repaint();
   }));

@@ -9,9 +9,10 @@ import { loadScan, installWorld, rootProfile, SRC_ORG, TGT_ORG } from './scan-wo
 
 const SC = readFileSync(new URL('../studio-scan.js', import.meta.url), 'utf8');
 const DEP = readFileSync(new URL('../studio-deploy.js', import.meta.url), 'utf8');
-const { sftkScanMoreInsertIds, sftkScanMoreMax, sftkBucketCapNote, sftkCappedWriteNote } = extractFunctions('studio-scan.js',
-  ['sftkScanMoreInsertIds', 'sftkScanMoreMax', 'sftkBucketCapNote', 'sftkCappedWriteNote', 'sftkScanBucketInfo', 'sftkBucketCapShipped', 'sftkBucketCountLabel']);
-const { sftkDepMoreInsertLine } = extractFunctions('studio-deploy.js', ['sftkDepMoreInsertLine']);
+const { sftkScanMoreInsertIds, sftkScanMoreChangedPairs, sftkScanMoreMax, sftkBucketCapNote, sftkCappedWriteNote } = extractFunctions('studio-scan.js',
+  ['sftkScanMoreChangedPairs', 'sftkScanMoreInsertIds', 'sftkScanMoreMax', 'sftkBucketCapNote', 'sftkCappedWriteNote', 'sftkScanBucketInfo', 'sftkBucketCapShipped', 'sftkBucketCountLabel']);
+const { sftkDepMoreInsertLine, sftkDepMoreChangedLine } = extractFunctions('studio-deploy.js', ['sftkDepMoreInsertLine', 'sftkDepMoreChangedLine']);
+const REC = readFileSync(new URL('../studio-reconcile.js', import.meta.url), 'utf8');
 const { sftkDepSelRestore, sftkDepSelPack } = extractFunctions('sftk-depsel.js', ['sftkDepSelRestore', 'sftkDepSelPack', 'sftkDepSelKinds', 'sftkDepSelCount']);
 
 const id = i => 'a0S' + String(i).padStart(12, '0') + 'AAA';
@@ -91,7 +92,6 @@ describe('the Deploy page', () => {
   });
   it('✓ All and ✗ None take the carried records, "every insert" takes them, and a name filter leaves them alone', () => {
     expect(DEP).toContain("const more = q ? [] : moreAll;");
-    expect(DEP).toContain("for (const id of more) { if (on) _recSel.push.add(id); else _recSel.push.delete(id); }   // the Insert records past the list");
     expect(DEP).toContain("if (m.length) every.picks[''] = (every.picks[''] || []).concat(m); }");
     expect(DEP).toContain("const nAll = (rows.length + more.length).toLocaleString('en-US');");
   });
@@ -116,5 +116,54 @@ describe('found on the live 120,000 run', () => {
   it('the Deploy page says "blended", never "masked", of a field with no treatment', () => {
     expect(DEP).toContain("'no field is blended yet'");
     expect(DEP).not.toContain('is masked yet');
+  });
+});
+
+// THE CHANGED LIST PAST 100,000 — the same carrying, as pairs (an update needs the target record too).
+describe('the Changed pairs a scan carries past its list', () => {
+  const tid = i => 'a0T' + String(i).padStart(12, '0') + 'AAA';
+  const chgScan = (listed, more) => {
+    const s = scanWith(0, 0);
+    s.changed = Array.from({ length: listed }, (_, i) => ({ matchKey: 'C' + i, sourceId: id(i), targetId: tid(i), fields: ['Note__c'] }));
+    s.bucketCaps.changed = { shown: listed, total: listed + more, capped: more > 0, cap: listed };
+    if (more) s.moreChanged = Array.from({ length: more }, (_, i) => id(listed + i) + tid(listed + i)).join('');
+    return s;
+  };
+  it('are unpacked as the rows a run pairs by; text that is not whole pairs gives none', () => {
+    expect(sftkScanMoreChangedPairs(chgScan(2, 2))).toEqual([{ sourceId: id(2), targetId: tid(2) }, { sourceId: id(3), targetId: tid(3) }]);
+    expect(sftkScanMoreChangedPairs({ moreChanged: 'x'.repeat(18) })).toEqual([]);
+    expect(sftkScanMoreChangedPairs(chgScan(2, 0))).toEqual([]);
+  });
+  it('the scan writes them for a root scan only, and only when both Ids of every pair pack', () => {
+    expect(SC).toContain("if (!scope && changed.length > BUCKET_CAP) {");
+    expect(SC).toContain("if (rest.every(r => r && ok(r.sourceId) && ok(r.targetId))) _moreChanged = rest.map(r => r.sourceId + r.targetId).join('');");
+    expect(SC).toContain("...(_moreChanged ? { moreChanged: _moreChanged } : {}),");
+  });
+  it('an update of the target is not "picked from a truncated list"; an update of the SOURCE from that list still is', () => {
+    const s = chgScan(5, 7);
+    expect(sftkBucketCapNote(s, 'Vol__c')).toBe('');
+    expect(sftkCappedWriteNote(s, ['overwrite'], 'Vol__c').text).toBe('');
+    expect(sftkCappedWriteNote(s, ['updSrc'], 'Vol__c').lines.length).toBe(1);
+    delete s.moreChanged;
+    expect(sftkBucketCapNote(s, 'Vol__c')).toMatch(/TRUNCATED — changed 5 of 12/);
+    expect(sftkCappedWriteNote(s, ['overwrite'], 'Vol__c').lines.length).toBe(1);
+  });
+  it('the note says what is listed, what is not, that the differing fields are not shown for those, and how they are selected', () => {
+    expect(sftkDepMoreChangedLine(100000, 20000, 20000, false, 'Account')).toBe('ℹ 120,000 Account records differ between the orgs. This list shows the first 100,000; the other 20,000 are not listed one by one, so which fields differ is not shown for them. → all selects the listed records and the other 20,000 together for an update of the target, ✗ None clears them, and one run updates whatever is selected. All 20,000 of them are selected.');
+  });
+  it('the Deploy page selects them into the update set, "tick all" takes them, and a run pairs the selected ones', () => {
+    expect(DEP).toContain("const moreSet = tabDef.k === 'chg' ? _recSel.overwrite : _recSel.push;");
+    expect(DEP).toContain("for (const id of more) { if (on) moreSet.add(id); else moreSet.delete(id); }");
+    expect(DEP).toContain("if (m.length) everyChg[''] = (everyChg[''] || []).concat(m); }");
+    expect(REC).toContain("const add = more.filter(r => want.has(r.sourceId));");
+    expect(REC).toContain("await reconcileOverwrite(profile, objType, ovwIds, _driftRows, srcSess, tgtSess, _dupFields);");
+    expect(REC).toContain("jobs.push({ obj: objType, ids: ovwIds, rows: _driftRows, prof: profile });");
+  });
+  it('a saved update selection of carried records comes back', () => {
+    const s = chgScan(3, 4);
+    const packed = sftkDepSelPack({ push: new Set(), overwrite: new Set([id(1), id(5), id(77)]), updSrc: new Set(), del: new Set(), pull: new Set() }, {});
+    const r = sftkDepSelRestore(packed, s);
+    expect([...r.recSel.overwrite].sort()).toEqual([id(1), id(5)]);
+    expect(r.dropped).toBe(1);
   });
 });

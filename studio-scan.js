@@ -484,6 +484,7 @@ function sftkBucketCapNote(scan, objType) {
     if (!i.capped) continue;
     // 2026-12-15: the records past the Insert list are carried as Ids (scan.moreInsert) and a run writes them
     if (n === 'missingInTarget' && typeof s.moreInsert === 'string' && s.moreInsert.length % 18 === 0 && s.moreInsert.length / 18 >= i.total - i.shown) continue;
+    if (n === 'changed' && typeof s.moreChanged === 'string' && s.moreChanged.length % 36 === 0 && s.moreChanged.length / 36 >= i.total - i.shown) continue;
     hits.push(`${human[n]} ${sftkBucketCountLabel(i.shown, i.total, i.capped, i.totalIsFloor)}`);
   }
   if (!hits.length) return '';
@@ -523,6 +524,8 @@ function sftkCappedWriteNote(scan, kinds, objType) {
     // 2026-12-15: the records past the Insert list are carried as Ids (scan.moreInsert) — whatever is selected of
     // them is written, so "Insert" was not picked from a cut list
     if (k === 'push' && typeof s.moreInsert === 'string' && s.moreInsert.length % 18 === 0 && s.moreInsert.length / 18 >= i.total - i.shown) continue;
+    // …and so are the Changed pairs, for an update of the target (not for an update of the source: that reads the rows)
+    if (k === 'overwrite' && typeof s.moreChanged === 'string' && s.moreChanged.length % 36 === 0 && s.moreChanged.length / 36 >= i.total - i.shown) continue;
     lines.push(`${m.verb} was picked from a TRUNCATED list: ${sftkBucketCountLabel(i.shown, i.total, i.capped, i.totalIsFloor)}${obj} "${m.what}" record(s) — only the ${sftkBucketCountLabel(i.shown, null, false, false)} listed could be selected.`);
   }
   if (!lines.length) return { lines: [], text: '' };
@@ -766,6 +769,16 @@ function sftkScanMoreInsertIds(scan) {
   if (!s || s.length % 18) return [];
   const out = new Array(s.length / 18);
   for (let i = 0; i < out.length; i++) out[i] = s.substr(i * 18, 18);
+  return out;
+}
+
+// PURE. The Changed pairs a root scan found past its list → [{ sourceId, targetId }] — the shape a run reads a
+// Changed row in ([] when there are none, or the stored text is not whole pairs).
+function sftkScanMoreChangedPairs(scan) {
+  const s = (scan && typeof scan.moreChanged === 'string') ? scan.moreChanged : '';
+  if (!s || s.length % 36) return [];
+  const out = new Array(s.length / 36);
+  for (let i = 0; i < out.length; i++) out[i] = { sourceId: s.substr(i * 36, 18), targetId: s.substr(i * 36 + 18, 18) };
   return out;
 }
 
@@ -2046,6 +2059,14 @@ async function runDiffScan(profile, node = null, scope = null, opts = null) {
     // an Id that is not 18 characters cannot be packed: the list stays cut, as it was, and says so
     if (rest.every(r => r && typeof r.sourceId === 'string' && r.sourceId.length === 18)) _moreInsert = rest.map(r => r.sourceId).join('');
   }
+  // …and THE CHANGED LIST PAST ITS CAP, the same way: source Id and target Id of each pair, 36 characters a pair
+  // (an update needs both). A run updates the ones selected; which fields differ is not carried for them.
+  let _moreChanged = '';
+  if (!scope && changed.length > BUCKET_CAP) {
+    const rest = changed.slice(BUCKET_CAP, BUCKET_CAP + sftkScanMoreMax());
+    const ok = v => typeof v === 'string' && v.length === 18;
+    if (rest.every(r => r && ok(r.sourceId) && ok(r.targetId))) _moreChanged = rest.map(r => r.sourceId + r.targetId).join('');
+  }
   return {
     runAt:         new Date().toISOString(),
     status:        'success',
@@ -2134,6 +2155,7 @@ async function runDiffScan(profile, node = null, scope = null, opts = null) {
     // many there are and selects them as a whole (studio-deploy.js). Child scans keep their cap: a child row
     // carries its parent, and the parents come from the lists of the scan above.
     ...(_moreInsert ? { moreInsert: _moreInsert } : {}),
+    ...(_moreChanged ? { moreChanged: _moreChanged } : {}),
     onlyInTarget:    onlyInTargetOut,
     changed:         changed.slice(0, BUCKET_CAP),
     identical:       identical.slice(0, BUCKET_CAP),
