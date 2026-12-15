@@ -84,17 +84,18 @@ describe('Known limits: the section', () => {
 describe('Known limits: every number is the one in the code', () => {
   it('a deployment', () => {
     const b = bullet('How many records — a deployment.');
-    expect(b).toContain(`One run writes up to ${fmt(C.list)} inserts and ${fmt(C.list)} updates of an object`);
+    expect(b).toContain(`The lists of the Deploy page show up to ${fmt(C.list)} inserts and ${fmt(C.list)} updates of an object`);
+    expect(b).toContain('The records past a list are carried by the scan and selected as a whole with All, so one run writes them too');
     expect(b).toContain(`Under ${fmt(C.bulkFrom)} records of an object go in synchronous calls of up to ${C.batchMax} records (the batch size, 1–${C.batchMax})`);
     expect(b).toContain(`From ${fmt(C.bulkFrom)} the run uses Bulk API 2.0, in uploads of ${C.uploadMb} MB each`);
-    expect(b).toContain(`A restore point is taken when the target object holds up to ${fmt(undo.sftkUndoMaxRows())} records, or up to ${fmt(undo.sftkUndoRowCap('insert'))} when the run only inserts into it`);
+    expect(b).toContain(`A restore point is taken when the target object holds up to ${fmt(undo.sftkUndoMaxRows())} records`);
     expect(undo.sftkUndoRowCap('update')).toBe(undo.sftkUndoMaxRows());
     // 2026-12-14: the engine's parts (executeProfileTransferParts), and what was measured of them (test/volume-parts-1214.test.mjs)
     expect(b).toContain(`The engine itself reads and writes an object in parts of ${fmt(sftkRunPartSize())} records, one after the other in Id order`);
     expect(b).toContain(`a simulated Salesforce: ${fmt(10 * sftkRunPartSize())} records in 10 parts`);
-    expect(b).toContain(`above ${fmt(C.list)} nothing was run against a real org`);
+    expect(b).toContain('Above 120,000 nothing was run against a real org');   // 2026-12-15: 120,000 inserted, updated and both rolled back, live
     // the measured figures of the 2026-11-30 volume test and the worked example
-    onlyThese(b, [C.list, C.bulkFrom, C.batchMax, C.uploadMb, undo.sftkUndoRowCap('insert'), 1, 2.0, 2, 0, 40, 8, 3, 6, 130000, sftkRunPartSize(), 10 * sftkRunPartSize(), 10]);
+    onlyThese(b, [C.list, C.bulkFrom, C.batchMax, C.uploadMb, undo.sftkUndoMaxRows(), 1, 2.0, 2, 0, 120000, 102, 3, 7, 12, 6, 300000, sftkRunPartSize(), 10 * sftkRunPartSize(), 10]);
   });
   it('a dry run', () => {
     const b = bullet('How many records — a dry run.');

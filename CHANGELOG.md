@@ -13,8 +13,9 @@ lives in `CHANGELOG_HISTORY.md` (repo only, never shipped — the packer only sh
 `CHANGELOG.md` itself; no leading underscore, Chrome refuses to load unpacked
 extensions containing root files that start with `_`).
 
-## 1.1.0 — 2026-12-14
+## 1.1.0 — 2026-12-15
 
+- **Deploy: one run passes 100,000 records, and can be rolled back** (2026-12-15). An object with more than 100,000 records to insert or update goes in one run: the scan compares both orgs in parts, the lists show the first 100,000, and All selects the rest with them. A restore point now covers an object of up to 250,000 records, so such a run can be rolled back from History. Run between two scratch orgs: 120,000 records inserted and rolled back, then 120,000 updated and rolled back, each verified by reading the org again. Above 250,000 records in the target a run asks before it updates, because it has no restore point; export the records first.
 - **A fix on a duplicate refusal** (2026-12-14). When a dry run reports that a duplicate rule would refuse a record, the card now offers two ways out. Pair with the record Salesforce names: the two become one record for the deployment, so the next run updates it or leaves it instead of inserting a second one, and the pairing can be taken back. Or, where the rule only alerts, bypass duplicate rules on that object for the run. No rule is switched off or edited.
 - **Custom labels in the Field Cleaner scan** (2026-12-14). A custom label whose text names the field is listed in its own group. It never blocks the delete; the group says what happens to the label and what to do.
 - **Dry run: choose which objects it checks** (2026-12-13). The dry run dialog lists every object of the run with a tick, all ticked. Untick one to leave its records out of this dry run; they stay selected for the real run, and the result names what was left out. A new parent is still sent with its ticked children, because Salesforce cannot check a child without the parent it points at.
@@ -481,26 +482,25 @@ Salesforce answered, it says that instead.
 - A rollback cannot undo automation that already ran; hard-deleted records cannot come
   back; a Draft flow rewritten in place by ⚙ API versions has no previous copy to restore.
 - Bulk API 2.0 cannot bypass duplicate rules, and no API passes a rule set to Block.
-- **How many records — a deployment.** One run writes up to 100,000 inserts and 100,000
-  updates of an object: what the lists of the scan hold. An object with more takes several
-  rounds (run, 🔄 Refresh state, run again) or a filter per part. Under 2,000 records of an
-  object go in synchronous calls of up to 200 records (the batch size, 1–200). From 2,000
-  the run uses Bulk API 2.0, in uploads of 50 MB each; the threshold can be changed per
-  deployment. All records of an object are held in the browser's memory while the run
-  works. The engine itself reads and writes an object in parts of 100,000 records, one after
-  the other in Id order, and the counts of a run are the sums of its parts; the Deploy page
-  hands it at most what its lists hold, so the limit of a run there is still the lists'.
-  Parts were measured without an org only (a simulated Salesforce: 1,000,000 records in 10
-  parts); above 100,000 nothing was run against a real org. What has been tested, between two scratch orgs, on a custom object of four fields
-  with no automation and no duplicate rule: a scan of 100,000 records (40 seconds), a dry
-  run of all of them (8 minutes), one run of 100,000 through Bulk in two uploads (under 3
-  minutes, none refused), and its rollback (6 minutes, verified). Not tested at that size:
-  child objects, updates, data blending, and an org with flows, triggers or duplicate rules.
-  A restore point is taken when the target object holds up to 100,000 records, or up to
-  250,000 when the run only inserts into it (only Ids are kept then); above that the run says
-  it cannot be rolled back for that object. Example: a run that updates Contacts in an org
-  holding 130,000 Contacts has no restore point for Contact: export them first, or run it in
-  a sandbox. Try a large deployment in a sandbox first.
+- **How many records — a deployment.** The lists of the Deploy page show up to 100,000
+  inserts and 100,000 updates of an object. The records past a list are carried by the scan
+  and selected as a whole with All, so one run writes them too. Under 2,000 records of an
+  object go in synchronous calls of up to 200 records (the batch size, 1–200). From 2,000 the
+  run uses Bulk API 2.0, in uploads of 50 MB each; the threshold can be changed per
+  deployment. All records of an object are held in the browser's memory while the run works.
+  The engine itself reads and writes an object in parts of 100,000 records, one after the
+  other in Id order, and the counts of a run are the sums of its parts. What has been tested,
+  between two scratch orgs, on a custom object of four fields with no automation and no
+  duplicate rule: a scan of 120,000 records against 120,000 (102 seconds), one run that
+  inserted 120,000 (under 3 minutes) and its rollback (7 minutes, verified), and one run that
+  updated 120,000 (12 minutes) and its rollback (6 minutes, verified). Above 120,000 nothing
+  was run against a real org; parts beyond that were measured without an org only (a simulated
+  Salesforce: 1,000,000 records in 10 parts). Not tested at that size: child objects, data
+  blending, and an org with flows, triggers or duplicate rules. A restore point is taken when
+  the target object holds up to 250,000 records; above that the run asks before it updates and
+  says it cannot be rolled back for that object. Example: a run that updates Contacts in an
+  org holding 300,000 Contacts has no restore point for Contact: export them first, or run it
+  in a sandbox. Try a large deployment in a sandbox first.
 - **How many records — a dry run.** Never Bulk. 200 records of an object in each rolled-back
   transaction. It checks the first 5,000 inserts and 5,000 updates of an object and says how
   many it left out, or, when you choose so in its dialog, every selected record up to 100,000.

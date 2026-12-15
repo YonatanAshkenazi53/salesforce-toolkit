@@ -79,7 +79,7 @@ describe('a restore point that does not read the target: taken, filled in, read 
     expect(a.status).toBe('none'); expect(a.skipped.Big__c).toMatch(/above the 250,000-row restore-point limit/); expect(a.createdOnly).toBeUndefined();
     const w2 = world({ Big__c: 5000000 });
     const b = await capture(w2, [{ objType: 'Big__c', depth: 0, mode: 'upsert' }], { createdList: true });
-    expect(b.status).toBe('none'); expect(b.skipped.Big__c).toMatch(/above the 100,000-row restore-point limit/);
+    expect(b.status).toBe('none'); expect(b.skipped.Big__c).toMatch(/above the 250,000-row restore-point limit/);
   });
   it('the end of the run: the engine\'s list goes into the stored restore point and out of the result', async () => {
     const w = world({ Big__c: CAP + 1 });

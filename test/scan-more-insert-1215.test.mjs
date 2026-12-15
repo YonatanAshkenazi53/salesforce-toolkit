@@ -172,9 +172,14 @@ describe('an update of more records than a restore point reads', () => {
   const { sftkBigUpdateNoRestoreLine } = extractFunctions('studio-reconcile.js', ['sftkBigUpdateNoRestoreLine']);
   it('is asked before the run writes, with what to do and an example', () => {
     expect(sftkBigUpdateNoRestoreLine('Account', 120000, 100000, 'UAT')).toBe('Account: this run updates 120,000 records in UAT — more than the 100,000 rows a restore point reads, so it cannot be rolled back from History. To keep a way back, export these records from UAT first (Setup → Data Export, or a report of the fields this deployment writes). For example, a field this run overwrites on all 120,000 records keeps its old values only in such an export.');
-    expect(REC).toContain("if (!PROBE && typeof sftkUndoMaxRows === 'function' && ovwIds.length > sftkUndoMaxRows()) {");
+    // what decides is how many records the target holds: a few updates of a large object are asked too
+    expect(sftkBigUpdateNoRestoreLine('Account', 500, 250000, 'UAT', 300000)).toContain('Account: UAT holds 300,000 Account records — more than the 250,000 rows a restore point reads, so the 500 updates of this run cannot be rolled back from History. To keep a way back, export these records from UAT first');
+    expect(sftkBigUpdateNoRestoreLine('Account', 1, 250000, 'UAT', 300000)).toContain('so the 1 update of this run cannot');
+    expect(sftkBigUpdateNoRestoreLine('Account', 300000, 250000, 'UAT', 300000)).toContain('Account: this run updates 300,000 records in UAT');
+    expect(REC).toContain("if (!PROBE && _undoCap && ovwIds.length && _tgtHeld > _undoCap) {");
+    expect(REC).toContain("const _tgtHeld = Math.max(ovwIds.length, Number(profile.lastScan && profile.lastScan.fetched && (profile.lastScan.fetched.tgtTotal || profile.lastScan.fetched.tgt)) || 0);");
     // its own block, title and banner: it is not a "truncated scan" notice, and the dialog must not promise a restore point
-    expect(REC).toContain("_noRestoreLine = sftkBigUpdateNoRestoreLine(objType, ovwIds.length, sftkUndoMaxRows(), orgLabel(profile.targetOrg));");
+    expect(REC).toContain("_noRestoreLine = sftkBigUpdateNoRestoreLine(objType, ovwIds.length, _undoCap, orgLabel(profile.targetOrg), _tgtHeld);");
     expect(REC).not.toContain('capWarnLines.push(sftkBigUpdateNoRestoreLine(');
     expect(REC).toContain("'⚠ Confirm the run — this update cannot be rolled back'");
     expect(REC).toContain('<strong>No restore point for ${esc(objType)}</strong>');

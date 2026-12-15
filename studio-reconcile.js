@@ -2833,9 +2833,14 @@ function _recRunBtnsLock(on) {
   for (const id of ['dsRecRunBtn', 'dsRecProbeBtn']) { const b = eid(id); if (b) b.disabled = !!on; }
 }
 // PURE. The line a run asks with before it updates more records of one object than a restore point reads.
-function sftkBigUpdateNoRestoreLine(obj, n, cap, tgtLabel) {
+function sftkBigUpdateNoRestoreLine(obj, n, cap, tgtLabel, held) {
   const N = v => Number(v || 0).toLocaleString('en-US');
-  return `${obj}: this run updates ${N(n)} records in ${tgtLabel} — more than the ${N(cap)} rows a restore point reads, so it cannot be rolled back from History. `
+  // held = the records of the object the scan read in the target. A restore point reads the whole object, so a few
+  // updates of a large object have no way back either (2026-12-15: 500 updates of 300,000 used to say so in the log only).
+  const lead = Number(held) > Number(n)
+    ? `${obj}: ${tgtLabel} holds ${N(held)} ${obj} records — more than the ${N(cap)} rows a restore point reads, so the ${N(n)} update${Number(n) === 1 ? '' : 's'} of this run cannot be rolled back from History. `
+    : `${obj}: this run updates ${N(n)} records in ${tgtLabel} — more than the ${N(cap)} rows a restore point reads, so it cannot be rolled back from History. `;
+  return lead
     + `To keep a way back, export these records from ${tgtLabel} first (Setup → Data Export, or a report of the fields this deployment writes). `
     + `For example, a field this run overwrites on all ${N(n)} records keeps its old values only in such an export.`;
 }
@@ -3074,8 +3079,13 @@ async function runReconcile(profile, objType, buckets, opts) {
   // 2026-12-15 (live, 120,000 updates in one run): more updates of one object than a restore point reads means the
   // target holds more rows than that too, so this run has no way back from History — asked BEFORE it writes, not
   // only said in the run's log. (A cut Changed list used to ask here; a scan now carries the pairs past its list.)
-  if (!PROBE && typeof sftkUndoMaxRows === 'function' && ovwIds.length > sftkUndoMaxRows()) {
-    _noRestoreLine = sftkBigUpdateNoRestoreLine(objType, ovwIds.length, sftkUndoMaxRows(), orgLabel(profile.targetOrg));
+  // Same day: the restore point reads the WHOLE object, so what decides is how many records the target holds, not
+  // how many this run updates — 500 updates of an object of 300,000 are asked too. The scan's own read of the target
+  // is the number used (no extra call); a filtered scan read fewer than the object holds, so it can still miss one.
+  const _undoCap = typeof sftkUndoMaxRows === 'function' ? sftkUndoMaxRows() : 0;
+  const _tgtHeld = Math.max(ovwIds.length, Number(profile.lastScan && profile.lastScan.fetched && (profile.lastScan.fetched.tgtTotal || profile.lastScan.fetched.tgt)) || 0);
+  if (!PROBE && _undoCap && ovwIds.length && _tgtHeld > _undoCap) {
+    _noRestoreLine = sftkBigUpdateNoRestoreLine(objType, ovwIds.length, _undoCap, orgLabel(profile.targetOrg), _tgtHeld);
   }
   let capWarnTail = '';
   try {

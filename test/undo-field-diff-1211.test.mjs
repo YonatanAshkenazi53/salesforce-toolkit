@@ -217,7 +217,7 @@ describe('in mass — one pass in memory, no call per record', () => {
   });
 
   it('100,000 records are decided without a call — the size a restore point holds', () => {
-    expect(F.sftkUndoMaxRows()).toBe(100000);
+    expect(F.sftkUndoMaxRows()).toBe(250000);   // 100,000 until 2026-12-15; the pass below is still run on 100,000
     const n = F.sftkUndoMaxRows();
     const beforeById = {}; const now = new Map(); const written = {}; const ids = [];
     for (let i = 0; i < n; i++) {

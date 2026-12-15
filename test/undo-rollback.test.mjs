@@ -222,7 +222,7 @@ describe('which objects a run can write — deepest first, mode per object', () 
     expect(F.sftkUndoFieldsForMode(['Name'], 'insert')).toEqual([]);
     expect(F.sftkUndoFieldsForMode(['Name'], 'upsert')).toEqual(['Name']);
     expect(F.sftkUndoRowCap('insert')).toBe(250000);
-    expect(F.sftkUndoRowCap('reconcile')).toBe(100000);
+    expect(F.sftkUndoRowCap('reconcile')).toBe(250000);   // 100,000 until 2026-12-15
     expect(F.sftkUndoReadQuote(4001)).toEqual({ rows: 4001, calls: 4 });
     expect(F.sftkUndoReadQuote(0)).toEqual({ rows: 0, calls: 1 });
   });
