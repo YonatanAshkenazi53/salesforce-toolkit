@@ -82,6 +82,9 @@ function sftkDepSelRestore(packed, scan, opts) {
     if (!ids || !ids.length) return;
     const [bucket, idField] = sftkDepSelKinds().from[k];
     const have = idsIn(list, bucket, idField);
+    // 2026-12-15: the Insert records a root scan carries past its list (scan.moreInsert, 18 characters an Id) are
+    // still in the scan — a tick on one of them comes back like a tick on a listed record
+    if (k === 'push' && list === scan && typeof scan.moreInsert === 'string' && scan.moreInsert.length % 18 === 0) for (let i = 0; i < scan.moreInsert.length; i += 18) have.add(scan.moreInsert.substr(i, 18));
     for (const id of ids) { if (have.has(id)) { into.add(id); kept++; } else dropped++; }
   };
   if (o.root !== false) for (const k of sftkDepSelKinds().root) take((packed.root || {})[k], scan, k, recSel[k]);

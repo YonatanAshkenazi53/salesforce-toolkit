@@ -482,6 +482,8 @@ function sftkBucketCapNote(scan, objType) {
     if (!Array.isArray(s[n])) continue;
     const i = sftkScanBucketInfo(s, n);
     if (!i.capped) continue;
+    // 2026-12-15: the records past the Insert list are carried as Ids (scan.moreInsert) and a run writes them
+    if (n === 'missingInTarget' && typeof s.moreInsert === 'string' && s.moreInsert.length % 18 === 0 && s.moreInsert.length / 18 >= i.total - i.shown) continue;
     hits.push(`${human[n]} ${sftkBucketCountLabel(i.shown, i.total, i.capped, i.totalIsFloor)}`);
   }
   if (!hits.length) return '';
@@ -518,6 +520,9 @@ function sftkCappedWriteNote(scan, kinds, objType) {
     seen[k] = true;
     const i = sftkScanBucketInfo(s, m.bucket);
     if (!i.capped) continue;
+    // 2026-12-15: the records past the Insert list are carried as Ids (scan.moreInsert) — whatever is selected of
+    // them is written, so "Insert" was not picked from a cut list
+    if (k === 'push' && typeof s.moreInsert === 'string' && s.moreInsert.length % 18 === 0 && s.moreInsert.length / 18 >= i.total - i.shown) continue;
     lines.push(`${m.verb} was picked from a TRUNCATED list: ${sftkBucketCountLabel(i.shown, i.total, i.capped, i.totalIsFloor)}${obj} "${m.what}" record(s) — only the ${sftkBucketCountLabel(i.shown, null, false, false)} listed could be selected.`);
   }
   if (!lines.length) return { lines: [], text: '' };
@@ -752,6 +757,18 @@ function sftkScanPiiBlindLine(objType, blind) {
   if (blind.filter.length) parts.push(`${blind.filter.join(', ')} — named in the record filter`);
   return `🎭 the PII policy disguises ${parts.join('; and ')}. ${blind.filter.length ? 'If records listed under Insert are ones this deployment already wrote, the filter may not find them in the target under their blended value' : 'Some records are left over in both orgs. If those in the target are ones this deployment wrote before, they are held under their blended value and this scan cannot recognise them'}: they are listed under Insert again, and deploying them again creates duplicates. ${blind.keys.length ? 'Create the 🪪 identity field (Identity… on the Deploy page) and stamp after deploying, or match by a field the policy leaves alone. ' : ''}${blind.filter.length ? 'Filter by a field the policy leaves alone.' : ''}`.trim();
 }
+// PURE. How many Insert records past its list a root scan carries as packed Ids (scan.moreInsert).
+function sftkScanMoreMax() { return 2000000; }
+// PURE. The source Ids of the Insert records a root scan found past its list → [id] ([] when there are none, or the
+// stored text is not whole Ids).
+function sftkScanMoreInsertIds(scan) {
+  const s = (scan && typeof scan.moreInsert === 'string') ? scan.moreInsert : '';
+  if (!s || s.length % 18) return [];
+  const out = new Array(s.length / 18);
+  for (let i = 0; i < out.length; i++) out[i] = s.substr(i * 18, 18);
+  return out;
+}
+
 // PURE. How many records of one side a scan reads WHOLE (every compared field of both orgs in the page at once).
 // 100,000 is what was run live (two scratch orgs, 2026-11-30); above it runDiffScan scans the object as a large
 // object — see "AN OBJECT ABOVE WHAT ONE WHOLE READ HOLDS" inside it.
@@ -2023,6 +2040,12 @@ async function runDiffScan(profile, node = null, scope = null, opts = null) {
                           bucketCaps: _bucketCaps }, objType)
     : '';
 
+  let _moreInsert = '';
+  if (!scope && missingInTarget.length > BUCKET_CAP) {
+    const rest = missingInTarget.slice(BUCKET_CAP, BUCKET_CAP + sftkScanMoreMax());
+    // an Id that is not 18 characters cannot be packed: the list stays cut, as it was, and says so
+    if (rest.every(r => r && typeof r.sourceId === 'string' && r.sourceId.length === 18)) _moreInsert = rest.map(r => r.sourceId).join('');
+  }
   return {
     runAt:         new Date().toISOString(),
     status:        'success',
@@ -2105,6 +2128,12 @@ async function runDiffScan(profile, node = null, scope = null, opts = null) {
     // picker only needs source IDs to badge rows, and "extras in target"
     // is just informational for now.
     missingInTarget: missingInTarget.slice(0, BUCKET_CAP),
+    // 2026-12-15 — THE INSERT LIST PAST ITS CAP (a root scan): the source Ids of the records after the listed ones,
+    // packed (18 characters an Id, no separator: 20,000 more records are 360 KB, where a row each would be 1.4 MB
+    // and every profile's scan is stored under one key). A run writes them like the listed ones; the page says how
+    // many there are and selects them as a whole (studio-deploy.js). Child scans keep their cap: a child row
+    // carries its parent, and the parents come from the lists of the scan above.
+    ...(_moreInsert ? { moreInsert: _moreInsert } : {}),
     onlyInTarget:    onlyInTargetOut,
     changed:         changed.slice(0, BUCKET_CAP),
     identical:       identical.slice(0, BUCKET_CAP),

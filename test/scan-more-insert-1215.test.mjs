@@ -1,0 +1,105 @@
+// THE INSERT LIST PAST 100,000 (2026-12-15, owner: "Do B. But be very careful with it and check regressions").
+// A root scan that finds more records to insert than a list holds carries the Ids of the rest, packed; the Deploy
+// page selects them as a whole and says so; a run writes whatever is selected; the notices that said a run was
+// "picked from a truncated list" no longer say it for Insert. Under the cap nothing is added to a scan.
+import { describe, it, expect, afterEach } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { extractFunctions } from './extract.mjs';
+import { loadScan, installWorld, rootProfile, SRC_ORG, TGT_ORG } from './scan-world.mjs';
+
+const SC = readFileSync(new URL('../studio-scan.js', import.meta.url), 'utf8');
+const DEP = readFileSync(new URL('../studio-deploy.js', import.meta.url), 'utf8');
+const { sftkScanMoreInsertIds, sftkScanMoreMax, sftkBucketCapNote, sftkCappedWriteNote } = extractFunctions('studio-scan.js',
+  ['sftkScanMoreInsertIds', 'sftkScanMoreMax', 'sftkBucketCapNote', 'sftkCappedWriteNote', 'sftkScanBucketInfo', 'sftkBucketCapShipped', 'sftkBucketCountLabel']);
+const { sftkDepMoreInsertLine } = extractFunctions('studio-deploy.js', ['sftkDepMoreInsertLine']);
+const { sftkDepSelRestore, sftkDepSelPack } = extractFunctions('sftk-depsel.js', ['sftkDepSelRestore', 'sftkDepSelPack', 'sftkDepSelKinds', 'sftkDepSelCount']);
+
+const id = i => 'a0S' + String(i).padStart(12, '0') + 'AAA';
+// a scan as the scan stores it: `listed` rows under Insert, `more` Ids past them
+const scanWith = (listed, more) => ({
+  status: 'success', runAt: '2026-12-15T10:00:00.000Z',
+  missingInTarget: Array.from({ length: listed }, (_, i) => ({ matchKey: 'R' + i, sourceId: id(i) })), changed: [], identical: [], onlyInTarget: [],
+  ...(more ? { moreInsert: Array.from({ length: more }, (_, i) => id(listed + i)).join('') } : {}),
+  bucketCaps: { cap: listed, linkCap: 2000, missingInTarget: { shown: listed, total: listed + more, capped: more > 0, cap: listed }, changed: { shown: 0, total: 0, capped: false, cap: listed }, identical: { shown: 0, total: 0, capped: false, cap: listed }, onlyInTarget: { shown: 0, total: 0, capped: false, cap: listed } },
+});
+
+describe('the Ids a scan carries past its Insert list', () => {
+  it('are unpacked in order; text that is not whole Ids gives none', () => {
+    expect(sftkScanMoreInsertIds(scanWith(3, 4))).toEqual([id(3), id(4), id(5), id(6)]);
+    expect(sftkScanMoreInsertIds(scanWith(3, 0))).toEqual([]);
+    expect(sftkScanMoreInsertIds({ moreInsert: 'abc' })).toEqual([]);
+    expect(sftkScanMoreInsertIds(null)).toEqual([]);
+    expect(sftkScanMoreMax()).toBe(2000000);
+  });
+  it('the scan writes them for a root scan only, after the cap, and only when every Id packs', () => {
+    expect(SC).toContain("if (!scope && missingInTarget.length > BUCKET_CAP) {");
+    expect(SC).toContain("const rest = missingInTarget.slice(BUCKET_CAP, BUCKET_CAP + sftkScanMoreMax());");
+    expect(SC).toContain("if (rest.every(r => r && typeof r.sourceId === 'string' && r.sourceId.length === 18)) _moreInsert = rest.map(r => r.sourceId).join('');");
+    expect(SC).toContain("...(_moreInsert ? { moreInsert: _moreInsert } : {}),");
+  });
+});
+
+describe('a real scan under the cap carries nothing more', () => {
+  let world = null;
+  afterEach(() => { if (world) world.uninstall(); world = null; });
+  it('no moreInsert key at all', async () => {
+    const scan = loadScan();
+    const f = (name, type, extra) => Object.assign({ name, label: name, type, createable: true, updateable: true, nillable: true, length: 255, referenceTo: [] }, extra || {});
+    const desc = { name: 'Vol__c', fields: [f('Id', 'id', { createable: false }), f('Name', 'string', { nameField: true })] };
+    const w = { src: { Vol__c: Array.from({ length: 50 }, (_, i) => ({ Id: id(i), Name: 'R' + i })) }, tgt: { Vol__c: [] }, desc: { src: { Vol__c: desc }, tgt: { Vol__c: desc } } };
+    world = installWorld(w);
+    const p = rootProfile(w);
+    const res = await scan.runDiffScan(p, p.tree, null);
+    expect(res.error, res.error).toBeFalsy();
+    expect(res.missingInTarget.length).toBe(50);
+    expect('moreInsert' in res).toBe(false);
+    expect(SRC_ORG && TGT_ORG).toBeTruthy();
+  });
+});
+
+describe('the notices of a cut list', () => {
+  it('a scan whose Insert rest is carried is not called truncated, and Insert is not "picked from a truncated list"', () => {
+    const s = scanWith(5, 7);
+    expect(sftkBucketCapNote(s, 'Vol__c')).toBe('');
+    expect(sftkCappedWriteNote(s, ['push'], 'Vol__c').text).toBe('');
+  });
+  it('a cut Insert list with no carried Ids still says so, as before', () => {
+    const s = scanWith(5, 7); delete s.moreInsert;
+    expect(sftkBucketCapNote(s, 'Vol__c')).toMatch(/TRUNCATED — in source only 5 of 12/);
+    expect(sftkCappedWriteNote(s, ['push'], 'Vol__c').lines.length).toBe(1);
+  });
+  it('carried Ids that do not cover the rest leave the notices as they were', () => {
+    const s = scanWith(5, 7); s.moreInsert = s.moreInsert.slice(0, 18 * 3);
+    expect(sftkBucketCapNote(s, 'Vol__c')).toMatch(/TRUNCATED/);
+    expect(sftkCappedWriteNote(s, ['push'], 'Vol__c').lines.length).toBe(1);
+  });
+  it('another cut list of the same scan still says so', () => {
+    const s = scanWith(5, 7);
+    s.changed = Array.from({ length: 5 }, (_, i) => ({ matchKey: 'C' + i, sourceId: id(900 + i), targetId: 'x' }));
+    s.bucketCaps.changed = { shown: 5, total: 9, capped: true, cap: 5 };
+    expect(sftkBucketCapNote(s, 'Vol__c')).toMatch(/TRUNCATED — changed 5 of 9\./);
+    expect(sftkCappedWriteNote(s, ['push', 'overwrite'], 'Vol__c').lines.length).toBe(1);
+  });
+});
+
+describe('the Deploy page', () => {
+  it('the note says how many are listed, how many are not, how they are selected and how many are selected now', () => {
+    expect(sftkDepMoreInsertLine(100000, 20000, 0, false, 'Account')).toBe('ℹ 120,000 Account records are not in the target. This list shows the first 100,000; the other 20,000 are not listed one by one. ✓ All selects the listed records and the other 20,000 together, ✗ None clears them, and one run writes whatever is selected. None of them is selected.');
+    expect(sftkDepMoreInsertLine(100000, 20000, 20000, false, 'Account')).toMatch(/All 20,000 of them are selected\.$/);
+    expect(sftkDepMoreInsertLine(100000, 20000, 5, false, 'Account')).toMatch(/ 5 of them are selected\.$/);
+    expect(sftkDepMoreInsertLine(100000, 20000, 0, true, 'Account')).toMatch(/Clear the filter to select them: ✓ All/);
+  });
+  it('✓ All and ✗ None take the carried records, "every insert" takes them, and a name filter leaves them alone', () => {
+    expect(DEP).toContain("const more = q ? [] : moreAll;");
+    expect(DEP).toContain("for (const id of more) { if (on) _recSel.push.add(id); else _recSel.push.delete(id); }   // the Insert records past the list");
+    expect(DEP).toContain("if (m.length) every.picks[''] = (every.picks[''] || []).concat(m); }");
+    expect(DEP).toContain("const nAll = (rows.length + more.length).toLocaleString('en-US');");
+  });
+  it('a saved selection of carried records comes back on the same scan; one the scan no longer holds is dropped', () => {
+    const s = scanWith(3, 4);
+    const packed = sftkDepSelPack({ push: new Set([id(0), id(4), id(6), id(99)]), overwrite: new Set(), updSrc: new Set(), del: new Set(), pull: new Set() }, {});
+    const r = sftkDepSelRestore(packed, s);
+    expect([...r.recSel.push].sort()).toEqual([id(0), id(4), id(6)]);
+    expect(r.kept).toBe(3); expect(r.dropped).toBe(1);
+  });
+});
