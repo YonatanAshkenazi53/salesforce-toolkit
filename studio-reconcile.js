@@ -2832,6 +2832,13 @@ function sftkRecRunBusyLine(active, probe) {
 function _recRunBtnsLock(on) {
   for (const id of ['dsRecRunBtn', 'dsRecProbeBtn']) { const b = eid(id); if (b) b.disabled = !!on; }
 }
+// PURE. The line a run asks with before it updates more records of one object than a restore point reads.
+function sftkBigUpdateNoRestoreLine(obj, n, cap, tgtLabel) {
+  const N = v => Number(v || 0).toLocaleString('en-US');
+  return `${obj}: this run updates ${N(n)} records in ${tgtLabel} — more than the ${N(cap)} rows a restore point reads, so it cannot be rolled back from History. `
+    + `To keep a way back, export these records from ${tgtLabel} first (Setup → Data Export, or a report of the fields this deployment writes). `
+    + `For example, a field this run overwrites on all ${N(n)} records keeps its old values only in such an export.`;
+}
 async function runReconcile(profile, objType, buckets, opts) {
   // refused before the confirmation, before any pause (beforeWrites) and before this page's log is touched
   { const busy = sftkRecRunBusyLine(window._sftkRunActive, !!(opts && opts.probe === true)); if (busy) { showToast(busy, 'warning', 7000); return; } }
@@ -3063,6 +3070,12 @@ async function runReconcile(profile, objType, buckets, opts) {
   // moment of writing. A complete scan produces no lines, no extra dialog and
   // no behaviour change at all.
   const capWarnLines = [];
+  // 2026-12-15 (live, 120,000 updates in one run): more updates of one object than a restore point reads means the
+  // target holds more rows than that too, so this run has no way back from History — asked BEFORE it writes, not
+  // only said in the run's log. (A cut Changed list used to ask here; a scan now carries the pairs past its list.)
+  if (!PROBE && typeof sftkUndoMaxRows === 'function' && ovwIds.length > sftkUndoMaxRows()) {
+    capWarnLines.push(sftkBigUpdateNoRestoreLine(objType, ovwIds.length, sftkUndoMaxRows(), orgLabel(profile.targetOrg)));
+  }
   let capWarnTail = '';
   try {
     const rootKinds = [
