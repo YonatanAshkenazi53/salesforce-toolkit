@@ -3070,11 +3070,12 @@ async function runReconcile(profile, objType, buckets, opts) {
   // moment of writing. A complete scan produces no lines, no extra dialog and
   // no behaviour change at all.
   const capWarnLines = [];
+  let _noRestoreLine = '';   // its own block and its own dialog banner — it is not about a cut list
   // 2026-12-15 (live, 120,000 updates in one run): more updates of one object than a restore point reads means the
   // target holds more rows than that too, so this run has no way back from History — asked BEFORE it writes, not
   // only said in the run's log. (A cut Changed list used to ask here; a scan now carries the pairs past its list.)
   if (!PROBE && typeof sftkUndoMaxRows === 'function' && ovwIds.length > sftkUndoMaxRows()) {
-    capWarnLines.push(sftkBigUpdateNoRestoreLine(objType, ovwIds.length, sftkUndoMaxRows(), orgLabel(profile.targetOrg)));
+    _noRestoreLine = sftkBigUpdateNoRestoreLine(objType, ovwIds.length, sftkUndoMaxRows(), orgLabel(profile.targetOrg));
   }
   let capWarnTail = '';
   try {
@@ -3104,6 +3105,9 @@ async function runReconcile(profile, objType, buckets, opts) {
       if (a.cs && a.cs.parentScopeNote) capWarnLines.push(`${obj} — ${a.cs.parentScopeNote}`);
     }
   } catch (_) { capWarnLines.length = 0; }   // never block a run on the warning builder
+  const noRestoreBlock = _noRestoreLine
+    ? `<div class="ds-rec-norestore" style="margin-top:10px;padding:10px 12px;background:#fffbeb;border-left:3px solid #f59e0b;border-radius:4px;font-size:12px;color:#92400e">⚠ <strong>No way back from History for this update</strong><div style="margin-top:6px">${esc(_noRestoreLine)}</div></div>`
+    : '';
   const capWarnBlock = capWarnLines.length
     ? `<div style="margin-top:10px;padding:10px 12px;background:#fffbeb;border-left:3px solid #f59e0b;border-radius:4px;font-size:12px;color:#92400e">
          ⚠ <strong>This run is based on a TRUNCATED scan</strong>
@@ -3284,7 +3288,7 @@ async function runReconcile(profile, objType, buckets, opts) {
     const offNow = pickObjs.filter(p => _recProbeOff.has(p.obj)).map(p => p.obj);
     if (offNow.length && offNow.length === pickObjs.length) { showToast('No object is ticked, so the dry run was not started: nothing was switched off and nothing was sent. Press Dry run again and leave at least one object ticked.', 'warning', 9000); return; }
     if (offNow.length) return runReconcile(profile, objType, buckets, { ...opts, probeOff: offNow });
-  } else if (delIds.length || pullIds.length || updSrcIds.length || anyChildAct || capWarnLines.length || _fp || _vp || _dp || bring.steps.length || bring.notes.length || plainRun.total) {
+  } else if (delIds.length || pullIds.length || updSrcIds.length || anyChildAct || capWarnLines.length || _noRestoreLine || _fp || _vp || _dp || bring.steps.length || bring.notes.length || plainRun.total) {
     const delBlock = delIds.length ? (isHard
       ? `<div style="margin-top:10px;padding:10px 12px;background:#fef2f2;border-left:3px solid #dc2626;border-radius:4px;font-size:12px;color:#991b1b">
            🔥 <strong>Hard-delete ${delIds.length} ${esc(objType)} record(s)</strong> from
@@ -3313,7 +3317,7 @@ async function runReconcile(profile, objType, buckets, opts) {
            <strong>${esc(orgLabel(profile.sourceOrg))}</strong> (source) with the target's values — the target wins those rows.</div>`
       : '';
     const bringBlock = sftkBringBlockHtml(bring, orgLabel(profile.targetOrg), esc);
-    const _fpOnly = (!!_fp || !!_vp || !!_dp) && !bringBlock && !delIds.length && !childDelTotal && !pullIds.length && !updSrcIds.length && !anyChildAct && !capWarnLines.length;
+    const _fpOnly = (!!_fp || !!_vp || !!_dp) && !bringBlock && !delIds.length && !childDelTotal && !pullIds.length && !updSrcIds.length && !anyChildAct && !capWarnLines.length && !_noRestoreLine;
     const _pauseKinds = [_fp && 'record-triggered flows', _vp && 'validation rules', _dp && 'duplicate rules'].filter(Boolean);
     const title = _fpOnly ? `⏸ Confirm the run — ${_pauseKinds.join(', ')} ${_dp && !_fp && !_vp ? 'bypassed' : _dp ? 'paused or bypassed' : 'paused'}`
       : (delIds.length || childDelTotal)
@@ -3323,6 +3327,7 @@ async function runReconcile(profile, objType, buckets, opts) {
         : (!pullIds.length && !updSrcIds.length && capWarnLines.length)
           ? '⚠ Confirm — this run is based on a truncated scan'
           : (pullIds.length || updSrcIds.length) ? '← Confirm writes into source'
+          : _noRestoreLine ? '⚠ Confirm the run — this update cannot be rolled back'
           : plainRun.total ? '🎭 Confirm the run — some records are not blended'
           : '⚖ Confirm the run';
     const planBlock = planLines.length
@@ -3366,6 +3371,7 @@ async function runReconcile(profile, objType, buckets, opts) {
       ${flowBlock}
       ${ruleBlock}
       ${dupeBlock}
+      ${noRestoreBlock}
       ${capWarnBlock}
       ${bringBlock}
       ${planBlock}
@@ -3388,6 +3394,8 @@ async function runReconcile(profile, objType, buckets, opts) {
         ? (isHard
           ? { html: '🔥 <strong>Permanent</strong> — hard-deleted records are purged from the Recycle Bin and cannot be recovered.', needsCheckbox: true }
           : { html: '♻ <strong>Recoverable</strong> — deleted records go to the Recycle Bin and can be restored for 15 days.', needsCheckbox: false })
+        : _noRestoreLine
+          ? { html: `⚠ <strong>No restore point for ${esc(objType)}</strong> — the update of ${ovwIds.length.toLocaleString('en-US')} records cannot be rolled back from History. Export them first; the details are below.`, needsCheckbox: true }
         : { html: '↩ A restore point is captured before anything writes — this run can be rolled back afterward from History.', needsCheckbox: false },
       confirmLabel: 'Proceed',
       extraHtml: bodyHtml,

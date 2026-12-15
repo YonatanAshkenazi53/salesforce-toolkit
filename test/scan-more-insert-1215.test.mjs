@@ -173,6 +173,11 @@ describe('an update of more records than a restore point reads', () => {
   it('is asked before the run writes, with what to do and an example', () => {
     expect(sftkBigUpdateNoRestoreLine('Account', 120000, 100000, 'UAT')).toBe('Account: this run updates 120,000 records in UAT — more than the 100,000 rows a restore point reads, so it cannot be rolled back from History. To keep a way back, export these records from UAT first (Setup → Data Export, or a report of the fields this deployment writes). For example, a field this run overwrites on all 120,000 records keeps its old values only in such an export.');
     expect(REC).toContain("if (!PROBE && typeof sftkUndoMaxRows === 'function' && ovwIds.length > sftkUndoMaxRows()) {");
-    expect(REC.indexOf('capWarnLines.push(sftkBigUpdateNoRestoreLine(')).toBeGreaterThan(REC.indexOf('const capWarnLines = [];'));
+    // its own block, title and banner: it is not a "truncated scan" notice, and the dialog must not promise a restore point
+    expect(REC).toContain("_noRestoreLine = sftkBigUpdateNoRestoreLine(objType, ovwIds.length, sftkUndoMaxRows(), orgLabel(profile.targetOrg));");
+    expect(REC).not.toContain('capWarnLines.push(sftkBigUpdateNoRestoreLine(');
+    expect(REC).toContain("'⚠ Confirm the run — this update cannot be rolled back'");
+    expect(REC).toContain('<strong>No restore point for ${esc(objType)}</strong>');
+    expect(REC).toContain("capWarnLines.length || _noRestoreLine || _fp");
   });
 });
