@@ -95,7 +95,7 @@ describe('Known limits: every number is the one in the code', () => {
     expect(b).toContain(`a simulated Salesforce: ${fmt(10 * sftkRunPartSize())} records in 10 parts`);
     expect(b).toContain('Above 120,000 nothing was run against a real org');   // 2026-12-15: 120,000 inserted, updated and both rolled back, live
     // the measured figures of the 2026-11-30 volume test and the worked example
-    onlyThese(b, [C.list, C.bulkFrom, C.batchMax, C.uploadMb, undo.sftkUndoMaxRows(), 1, 2.0, 2, 0, 120000, 102, 3, 7, 12, 6, 300000, sftkRunPartSize(), 10 * sftkRunPartSize(), 10]);
+    onlyThese(b, [C.list, C.bulkFrom, C.batchMax, C.uploadMb, undo.sftkUndoMaxRows(), 1, 2.0, 2, 0, 120000, 102, 3, 7, 12, 6, 300000, 3000, sftkRunPartSize(), 10 * sftkRunPartSize(), 10]);
   });
   it('a dry run', () => {
     const b = bullet('How many records — a dry run.');

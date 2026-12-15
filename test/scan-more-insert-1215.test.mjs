@@ -186,3 +186,65 @@ describe('an update of more records than a restore point reads', () => {
     expect(REC).toContain("capWarnLines.length || _noRestoreLine || _fp");
   });
 });
+
+// THE PARENTS PAST A LIST REACH THE CHILD SCAN (2026-12-15, live: 120,000 parents and 3,000 children, of which the
+// child scan listed 1,000 — the children of the 20,000 parents past the Changed list were in no list).
+describe('a child scan is scoped to the parents past the lists too', () => {
+  const F = extractFunctions('studio-scan.js', ['sftkScanMoreParents', 'sftkScanMoreCovers', 'sftkScanMoreScopeMax', 'sftkParentScopeCap', 'sftkScanBucketInfo', 'sftkBucketCapShipped']);
+  const cap = (shown, total) => ({ shown, total, capped: total > shown, cap: shown || 5 });
+  it('the carried parents of all four lists, per side', () => {
+    const p = F.sftkScanMoreParents({ moreInsert: id(1) + id(2), moreChanged: id(3) + id(13), moreSame: id(4) + id(14) + id(5) + id(15), moreExtra: id(16) });
+    expect(p.src).toEqual([id(1), id(2), id(3), id(4), id(5)]);
+    expect(p.tgt).toEqual([id(13), id(14), id(15), id(16)]);
+    expect(F.sftkScanMoreParents({})).toEqual({ src: [], tgt: [] });
+    expect(F.sftkScanMoreParents({ moreSame: 'abc', moreExtra: 'x' })).toEqual({ src: [], tgt: [] });   // not whole Ids
+  });
+  it('a list is covered only when every record past it is carried', () => {
+    expect(F.sftkScanMoreCovers({ moreChanged: (id(1) + id(2)).repeat(2) }, 'changed', 2)).toBe(true);
+    expect(F.sftkScanMoreCovers({ moreChanged: id(1) + id(2) }, 'changed', 2)).toBe(false);
+    expect(F.sftkScanMoreCovers({ moreSame: id(1) + id(2) }, 'identical', 1)).toBe(true);
+    expect(F.sftkScanMoreCovers({ moreExtra: id(1) }, 'onlyInTarget', 1)).toBe(true);
+    expect(F.sftkScanMoreCovers({ moreInsert: id(1) }, 'missingInTarget', 1)).toBe(true);
+    expect(F.sftkScanMoreCovers({}, 'identical', 1)).toBe(false);
+    expect(F.sftkScanMoreCovers({ moreSame: id(1) + id(2) }, 'linkMismatch', 1)).toBe(false);
+  });
+  it('the "parents were never in scope" note goes when they are carried, and stays for a list that is not', () => {
+    const base = { missingInTarget: [], changed: Array(5).fill({}), identical: Array(5).fill({}), onlyInTarget: [],
+      bucketCaps: { cap: 5, linkCap: 2000, missingInTarget: cap(0, 0), changed: cap(5, 7), identical: cap(5, 6), onlyInTarget: cap(0, 0) } };
+    expect(F.sftkParentScopeCap(base)).toEqual({ buckets: ['changed', 'identical'], parentsMissed: 3 });
+    expect(F.sftkParentScopeCap({ ...base, moreChanged: (id(1) + id(2)).repeat(2) })).toEqual({ buckets: ['identical'], parentsMissed: 1 });
+    expect(F.sftkParentScopeCap({ ...base, moreChanged: (id(1) + id(2)).repeat(2), moreSame: id(3) + id(4) })).toBe(null);
+  });
+  it('the scan carries them for a root object only, up to a size of their own, and the child scan reads them', () => {
+    expect(F.sftkScanMoreScopeMax()).toBe(400000);
+    expect(SC).toContain("if (!scope && typeof sftkScanMoreScopeMax === 'function') {");
+    expect(SC).toContain("if (identical.length > BUCKET_CAP && identical.length - BUCKET_CAP <= max) {");
+    expect(SC).toContain("...(_moreSame ? { moreSame: _moreSame } : {}),");
+    expect(SC).toContain("...(_moreExtra ? { moreExtra: _moreExtra } : {}),");
+    expect(SC).toContain("const _moreP = (typeof sftkScanMoreParents === 'function') ? sftkScanMoreParents(scanBasis) : { src: [], tgt: [] };");
+    expect(SC).toContain("    ..._moreP.src,\n    ...(scanBasis.missingInTarget || []).map(r => r.sourceId),");
+    expect(SC).toContain("    ..._moreP.tgt,\n    ...(scanBasis.changed      || []).map(r => r.targetId),");
+  });
+});
+
+describe('a child row under a parent past the lists is judged like any other', () => {
+  const F = extractFunctions('studio-scan.js', ['sftkScanMoreSrc']);
+  it('the carried parents, as the judges of a child row read them', () => {
+    const m = F.sftkScanMoreSrc({ moreInsert: id(1), moreChanged: id(2) + id(12), moreSame: id(3) + id(13), moreExtra: id(14) });
+    expect(m.missing).toEqual([id(1)]);
+    expect(m.exists).toEqual([id(2), id(3)]);
+    expect(m.pairs).toEqual([[id(2), id(12)], [id(3), id(13)]]);
+    expect(F.sftkScanMoreSrc(null)).toEqual({ missing: [], exists: [], pairs: [] });
+  });
+  it('every place that decides a child row from its parent reads them', () => {
+    // the Deploy page (which rows can be ticked, and the picks of a retry), the classic page, the run (which group a
+    // child insert goes in, the one-pass plan) and the pairs a child is attached by
+    expect(DEP.split("...pm.missing]);").length - 1).toBe(2);
+    expect(DEP.split("...pm.exists]);").length - 1).toBe(2);
+    expect(REC).toContain("const rootMissingBySrc = new Set([...missing.map(r => r.sourceId), ..._rootMore.missing]);");
+    expect(REC).toContain("const rootMissingSrc   = new Set([...(rootScan.missingInTarget || []).map(r => r.sourceId), ..._rootMoreRun.missing]);");
+    expect(REC).toContain("pMissingSet  = new Set([...(a.parentScan.missingInTarget || []).map(r => r.sourceId), ..._pm.missing]);");
+    expect(REC).toContain("parentMissing: new Set([...(ps.missingInTarget || []).map(r => r.sourceId), ..._om.missing]),");
+    expect(REC).toContain("for (const pr of (typeof sftkScanMoreSrc === 'function' ? sftkScanMoreSrc(_pScan) : { missing: [], exists: [], pairs: [] }).pairs) if (!_pairs.has(pr[0])) _pairs.set(pr[0], pr[1]);");
+  });
+});

@@ -1035,8 +1035,9 @@ async function renderReconcile() {
     return s;
   }
   // Parent status from the ROOT scan — annotates child Insert rows.
-  const rootMissingBySrc = new Set(missing.map(r => r.sourceId));
-  const rootExistsSrc    = new Set([...drift.map(r => r.sourceId), ...inSync.map(r => r.sourceId)]);
+  const _rootMore = (typeof sftkScanMoreSrc === 'function' ? sftkScanMoreSrc(scan) : { missing: [], exists: [], pairs: [] });   // 2026-12-15: the parents a scan carries past its lists
+  const rootMissingBySrc = new Set([...missing.map(r => r.sourceId), ..._rootMore.missing]);
+  const rootExistsSrc    = new Set([...drift.map(r => r.sourceId), ...inSync.map(r => r.sourceId), ..._rootMore.exists]);
 
   // L6 — the same three helpers as the root, bound to a CHILD scan result.
   // Child scans ship with the identical 5,000-row caps (linkMismatch 2,000),
@@ -2941,9 +2942,10 @@ async function runReconcile(profile, objType, buckets, opts) {
   //   group B — parent already exists in target → child-rooted transfer
   //             with a match bridge on the link field (attached at insert).
   const rootScan         = profile.lastScan || {};
-  const rootMissingSrc   = new Set((rootScan.missingInTarget || []).map(r => r.sourceId));
+  const _rootMoreRun = (typeof sftkScanMoreSrc === 'function' ? sftkScanMoreSrc(rootScan) : { missing: [], exists: [], pairs: [] });   // 2026-12-15: the parents a scan carries past its lists
+  const rootMissingSrc   = new Set([...(rootScan.missingInTarget || []).map(r => r.sourceId), ..._rootMoreRun.missing]);
   const rootExistsSrcSet = new Set([...(rootScan.changed || []).map(r => r.sourceId),
-                                    ...(rootScan.identical || []).map(r => r.sourceId)]);
+                                    ...(rootScan.identical || []).map(r => r.sourceId), ..._rootMoreRun.exists]);
   const childActs = Object.entries(_pSel.child)
     .map(([k, sel]) => ({ pathKey: k, node: getNodeByPath(profile.tree, k), sel,
                           cs: rootScan.children?.[k] }))
@@ -2957,10 +2959,11 @@ async function runReconcile(profile, objType, buckets, opts) {
     const pk = String(k).split('.').slice(0, -1).join('.');
     const ps = pk ? rootScan.children?.[pk] : rootScan;
     if (!ps) continue;
+    const _om = (typeof sftkScanMoreSrc === 'function' ? sftkScanMoreSrc(ps) : { missing: [], exists: [], pairs: [] });   // 2026-12-15: the parents past the lists
     _opNodes[k] = {
       missing: new Map((cs.missingInTarget || []).map(r => [r.sourceId, r.parentSrcId || null])),
-      parentMissing: new Set((ps.missingInTarget || []).map(r => r.sourceId)),
-      parentExists: new Set([...(ps.changed || []), ...(ps.identical || []), ...(ps.linkMismatch || [])].map(r => r.sourceId)),   // 2026-12-07: a parent whose own link differs is in the target too
+      parentMissing: new Set([...(ps.missingInTarget || []).map(r => r.sourceId), ..._om.missing]),
+      parentExists: new Set([...[...(ps.changed || []), ...(ps.identical || []), ...(ps.linkMismatch || [])].map(r => r.sourceId), ..._om.exists]),   // 2026-12-07: a parent whose own link differs is in the target too
     };
   }
   const onePass = sftkRecOnePassPlan({ rootSel: pushIds, rootMissing: rootMissingSrc, nodes: _opNodes,
@@ -2987,9 +2990,10 @@ async function runReconcile(profile, objType, buckets, opts) {
         const pNode = getNodeByPath(profile.tree, pk);
         a.parentObj  = pNode?.objectType || pNode?.childSObject || objType;
         a.parentScan = rootScan.children?.[pk] || rootScan;
-        pMissingSet  = new Set((a.parentScan.missingInTarget || []).map(r => r.sourceId));
+        const _pm = (typeof sftkScanMoreSrc === 'function' ? sftkScanMoreSrc(a.parentScan) : { missing: [], exists: [], pairs: [] });
+        pMissingSet  = new Set([...(a.parentScan.missingInTarget || []).map(r => r.sourceId), ..._pm.missing]);
         pExistsSet   = new Set([...(a.parentScan.changed || []).map(r => r.sourceId),
-                                ...(a.parentScan.identical || []).map(r => r.sourceId)]);
+                                ...(a.parentScan.identical || []).map(r => r.sourceId), ..._pm.exists]);
       } catch (_) { a.parentObj = objType; a.parentScan = rootScan; }
     }
     // Phase 4: the partition comes from the one-pass plan. groupA rides the
@@ -3956,6 +3960,7 @@ async function runReconcile(profile, objType, buckets, opts) {
     // only the fallback for a row whose parent pair the scan did not record.
     const _pScan = a.parentScan || rootScan;
     const _pairs = new Map([...(_pScan.changed || []), ...(_pScan.identical || []), ...(_pScan.linkMismatch || [])].filter(r => r && r.sourceId && r.targetId).map(r => [r.sourceId, r.targetId]));
+    for (const pr of (typeof sftkScanMoreSrc === 'function' ? sftkScanMoreSrc(_pScan) : { missing: [], exists: [], pairs: [] }).pairs) if (!_pairs.has(pr[0])) _pairs.set(pr[0], pr[1]);   // 2026-12-15: the pairs past the lists
     const _att = sftkRecParentOverrides(a.groupB, a.cs.missingInTarget || [], _pairs, a.node.field, a.node.lookupOverrides || {}, profile.targetOrg);
     if (_att.exact) log('🔗', `${obj}: ${_att.exact} of ${a.groupB.length} attached to their existing ${pObj} by the scan's own pairing${_att.missing ? ` — ${_att.missing} fall back to matching by ${pMatch}` : ''}`);
     if (_att.missing && pScanM && ((pScanM.fields || []).length > 1 || Object.values(pScanM.normalize || {}).some(Boolean))) {

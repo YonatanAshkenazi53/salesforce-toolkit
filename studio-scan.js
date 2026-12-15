@@ -552,6 +552,8 @@ function sftkParentScopeCap(basis) {
   for (const n of feeds) {
     const i = sftkScanBucketInfo(b, n);
     if (!i.capped) continue;
+    // 2026-12-15: the parents past a list are carried by a root scan and are in the child's scope (scanReconcileChild)
+    if (typeof sftkScanMoreCovers === 'function' && sftkScanMoreCovers(b, n, Number(i.total) - Number(i.shown))) continue;
     buckets.push(n);
     const t = Number(i.total);
     if (Number.isFinite(t) && t > Number(i.shown)) parentsMissed += t - Number(i.shown);
@@ -780,6 +782,41 @@ function sftkScanMoreChangedPairs(scan) {
   const out = new Array(s.length / 36);
   for (let i = 0; i < out.length; i++) out[i] = { sourceId: s.substr(i * 36, 18), targetId: s.substr(i * 36 + 18, 18) };
   return out;
+}
+
+// PURE. How many records past the Synced list and past the target-only list a root scan carries for its child
+// scans (scan.moreSame, scan.moreExtra). Lower than sftkScanMoreMax(): these two are carried for EVERY large object
+// that is mostly in step, and a scan is stored whole under one key — 400,000 pairs are 14 MB there.
+function sftkScanMoreScopeMax() { return 400000; }
+// PURE. The parents a root scan found past its lists, for the scope of a child scan → { src: [id], tgt: [id] }.
+// Insert (moreInsert), Changed (moreChanged), Synced (moreSame: pairs of 36) and target-only (moreExtra: Ids of 18).
+function sftkScanMoreParents(scan) {
+  const sc = scan || {};
+  const cut = (v, n) => { const t = (typeof v === 'string' && v.length % n === 0) ? v : ''; const out = new Array(t.length / n); for (let i = 0; i < out.length; i++) out[i] = t.substr(i * n, n); return out; };
+  const src = [], tgt = [];
+  for (const id of cut(sc.moreInsert, 18)) src.push(id);
+  for (const k of ['moreChanged', 'moreSame']) for (const pr of cut(sc[k], 36)) { src.push(pr.slice(0, 18)); tgt.push(pr.slice(18)); }
+  for (const id of cut(sc.moreExtra, 18)) tgt.push(id);
+  return { src, tgt };
+}
+// PURE. The same carried parents as the callers that judge a child row need them (2026-12-15, live: the child scan
+// listed 3,000 children and the page let 1,000 be ticked — the other 2,000 hung under parents past the Changed list
+// and read "parent not tracked"): the source Ids of the parents to insert, of the parents that are in the target,
+// and the source → target pairs of those. → { missing: [id], exists: [id], pairs: [[src, tgt]] }
+function sftkScanMoreSrc(scan) {
+  const sc = scan || {};
+  const cut = (v, n) => { const t = (typeof v === 'string' && v.length % n === 0) ? v : ''; const out = new Array(t.length / n); for (let i = 0; i < out.length; i++) out[i] = t.substr(i * n, n); return out; };
+  const pairs = [];
+  for (const k of ['moreChanged', 'moreSame']) for (const pr of cut(sc[k], 36)) pairs.push([pr.slice(0, 18), pr.slice(18)]);
+  return { missing: cut(sc.moreInsert, 18), exists: pairs.map(x => x[0]), pairs };
+}
+// PURE. Does a scan carry every record of one list past its cap? name = the bucket, rest = total − shown.
+function sftkScanMoreCovers(scan, name, rest) {
+  const sc = scan || {}, n = Number(rest);
+  const key = { missingInTarget: ['moreInsert', 18], changed: ['moreChanged', 36], identical: ['moreSame', 36], onlyInTarget: ['moreExtra', 18] }[name];
+  if (!key || !(n > 0)) return false;
+  const v = sc[key[0]];
+  return typeof v === 'string' && v.length > 0 && v.length % key[1] === 0 && v.length / key[1] >= n;
 }
 
 // PURE. How many records of one side a scan reads WHOLE (every compared field of both orgs in the page at once).
@@ -2067,6 +2104,21 @@ async function runDiffScan(profile, node = null, scope = null, opts = null) {
     const ok = v => typeof v === 'string' && v.length === 18;
     if (rest.every(r => r && ok(r.sourceId) && ok(r.targetId))) _moreChanged = rest.map(r => r.sourceId + r.targetId).join('');
   }
+  // …and THE PARENTS PAST THE SYNCED AND THE TARGET-ONLY LISTS, for the child scans only: a child scan is scoped to
+  // its parents on both sides, and a parent in step has children like any other (live 2026-12-15: 120,000 parents,
+  // the children of the 20,000 past the list were in no list). Nothing on the page selects these.
+  let _moreSame = '', _moreExtra = '';
+  if (!scope && typeof sftkScanMoreScopeMax === 'function') {
+    const ok = v => typeof v === 'string' && v.length === 18, max = sftkScanMoreScopeMax();
+    if (identical.length > BUCKET_CAP && identical.length - BUCKET_CAP <= max) {
+      const rest = identical.slice(BUCKET_CAP);
+      if (rest.every(r => r && ok(r.sourceId) && ok(r.targetId))) _moreSame = rest.map(r => r.sourceId + r.targetId).join('');
+    }
+    if (onlyInTarget.length > BUCKET_CAP && onlyInTarget.length - BUCKET_CAP <= max) {
+      const rest = onlyInTarget.slice(BUCKET_CAP);
+      if (rest.every(r => r && ok(r.targetId))) _moreExtra = rest.map(r => r.targetId).join('');
+    }
+  }
   return {
     runAt:         new Date().toISOString(),
     status:        'success',
@@ -2156,6 +2208,8 @@ async function runDiffScan(profile, node = null, scope = null, opts = null) {
     // carries its parent, and the parents come from the lists of the scan above.
     ...(_moreInsert ? { moreInsert: _moreInsert } : {}),
     ...(_moreChanged ? { moreChanged: _moreChanged } : {}),
+    ...(_moreSame ? { moreSame: _moreSame } : {}),
+    ...(_moreExtra ? { moreExtra: _moreExtra } : {}),
     onlyInTarget:    onlyInTargetOut,
     changed:         changed.slice(0, BUCKET_CAP),
     identical:       identical.slice(0, BUCKET_CAP),
@@ -2255,13 +2309,18 @@ async function scanReconcileChild(profile, pathKey) {
     scanBasis = ps;
   }
 
+  // 2026-12-15: the parents a root scan carries past its lists are in scope too (sftkScanMoreParents) — without
+  // them the children of every parent after the 100,000th of a list were in no list of the child scan.
+  const _moreP = (typeof sftkScanMoreParents === 'function') ? sftkScanMoreParents(scanBasis) : { src: [], tgt: [] };
   const srcParentIds = [...new Set([
+    ..._moreP.src,
     ...(scanBasis.missingInTarget || []).map(r => r.sourceId),
     ...(scanBasis.changed         || []).map(r => r.sourceId),
     ...(scanBasis.identical       || []).map(r => r.sourceId),
     ...(scanBasis.linkMismatch    || []).map(r => r.sourceId)   // 2026-12-07: a parent whose only difference is ITS parent is a pair too; its children were in no list
   ].filter(Boolean))];
   const tgtParentIds = [...new Set([
+    ..._moreP.tgt,
     ...(scanBasis.changed      || []).map(r => r.targetId),
     ...(scanBasis.identical    || []).map(r => r.targetId),
     ...(scanBasis.linkMismatch || []).map(r => r.targetId),

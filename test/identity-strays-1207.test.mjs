@@ -48,8 +48,9 @@ describe('the children of a parent whose own link differs', () => {
     expect(scan).toContain("const feeds = ['missingInTarget', 'changed', 'identical', 'onlyInTarget', 'linkMismatch'];");
   });
   it('can be ticked, and the run attaches them to that parent', () => {
-    expect((dep.match(/\.\.\.\(ps\.linkMismatch \|\| \[\]\)\.map\(r => r\.sourceId\)\]\);/g) || []).length).toBe(2);
-    expect(rec).toContain('parentExists: new Set([...(ps.changed || []), ...(ps.identical || []), ...(ps.linkMismatch || [])].map(r => r.sourceId)),');
+    // 2026-12-15: both lines also take the parents a scan carries past its lists (...pm.exists / ..._om.exists)
+    expect((dep.match(/\.\.\.\(ps\.linkMismatch \|\| \[\]\)\.map\(r => r\.sourceId\), \.\.\.pm\.exists\]\);/g) || []).length).toBe(2);
+    expect(rec).toContain('parentExists: new Set([...[...(ps.changed || []), ...(ps.identical || []), ...(ps.linkMismatch || [])].map(r => r.sourceId), ..._om.exists]),');
     expect(rec).toContain('const _pairs = new Map([...(_pScan.changed || []), ...(_pScan.identical || []), ...(_pScan.linkMismatch || [])].filter(');
   });
 });
