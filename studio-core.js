@@ -356,6 +356,10 @@ async function sftkQueryAllInParts(msg, send) {
     const res = await send({ ...msg, type: 'SF_QUERY_ALL_PART', ...(next ? { next } : {}) });
     if (!res || res.error || !Array.isArray(res.records)) return res || { error: 'No response' };
     if (first && typeof res.serverTotal === 'number') serverTotal = res.serverTotal;
+    // 2026-12-15 — a caller that cannot hold more than `abortAbove` records is told so after the FIRST part
+    // (Salesforce's own count rides on it) instead of being handed all of them: { tooLarge: count }. The scan reads
+    // such an object another way (studio-scan.js, LARGE_AT). The cursor is left to expire.
+    if (first && Number(msg.abortAbove) > 0 && serverTotal !== null && serverTotal > Number(msg.abortAbove)) return { tooLarge: serverTotal, serverTotal };
     first = false;
     for (const r of res.records) records.push(r);
     next = res.next || null;

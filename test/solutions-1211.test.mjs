@@ -106,6 +106,7 @@ const LIST = [
   [SC, 'match memory skipped (fell back to key matching)', 'Press 🔄 Rescan; until it reads, records are matched by the match key only'],
   [SC, '🎭 the blended values could not be worked out (${String((r && r.error)', 'Scan again; updating them meanwhile writes the same blended values again and harms nothing'],
   [SC, 'memory pair compare failed for ${sr.Id}', 'Press 🔄 Rescan to compare it again'],
+  [SC, 'record(s) were deleted in one of the orgs while this scan was reading', 'Press 🔄 Rescan to read both orgs again'],
   [SC, 'memWarnings.push(sftkScanPiiBlindLine(objType, { keys: _piiBlind.keys', null, 'drawn from sftkScanPiiBlindLine below'],
   [SC, 'memWarnings.push(sftkScanPiiBlindLine(objType, { keys: [], filter', null, 'drawn from sftkScanPiiBlindLine below'],
   [SC, '🎭 the PII policy disguises ${parts.join(\'; and \')}', 'or match by a field the policy leaves alone.'],

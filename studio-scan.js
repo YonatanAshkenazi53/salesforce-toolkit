@@ -752,7 +752,12 @@ function sftkScanPiiBlindLine(objType, blind) {
   if (blind.filter.length) parts.push(`${blind.filter.join(', ')} — named in the record filter`);
   return `🎭 the PII policy disguises ${parts.join('; and ')}. ${blind.filter.length ? 'If records listed under Insert are ones this deployment already wrote, the filter may not find them in the target under their blended value' : 'Some records are left over in both orgs. If those in the target are ones this deployment wrote before, they are held under their blended value and this scan cannot recognise them'}: they are listed under Insert again, and deploying them again creates duplicates. ${blind.keys.length ? 'Create the 🪪 identity field (Identity… on the Deploy page) and stamp after deploying, or match by a field the policy leaves alone. ' : ''}${blind.filter.length ? 'Filter by a field the policy leaves alone.' : ''}`.trim();
 }
-async function runDiffScan(profile, node = null, scope = null) {
+// PURE. How many records of one side a scan reads WHOLE (every compared field of both orgs in the page at once).
+// 100,000 is what was run live (two scratch orgs, 2026-11-30); above it runDiffScan scans the object as a large
+// object — see "AN OBJECT ABOVE WHAT ONE WHOLE READ HOLDS" inside it.
+function sftkScanLargeAt() { return 100000; }
+
+async function runDiffScan(profile, node = null, scope = null, opts = null) {
   if (!profile)                  return { error: 'no profile' };
   if (!profile.sourceOrg)        return { error: 'profile has no source org set' };
   if (!profile.targetOrg)        return { error: 'profile has no target org set' };
@@ -1071,6 +1076,26 @@ async function runDiffScan(profile, node = null, scope = null) {
     return [...new Set(base)].filter(Boolean).join(',');
   };
 
+  // ── AN OBJECT ABOVE WHAT ONE WHOLE READ HOLDS (2026-12-15, owner: "Do B. But be very careful with it and check
+  // regressions..make sure you don't ruin the engine somehow") ──────────────────────────────────────────────────
+  // The scan below reads every record of both orgs WHOLE, with every compared field, and keeps both in the page
+  // until the lists are made: measured (scripts/dev/volume-scan-measure.mjs) about 1.9 GB at 300,000 source
+  // records of 1 KB and 2.8 GB at 500,000. That is what stopped a list at 100,000, not the matching, which was
+  // exact at every size. So a read that would pass LARGE_AT records on either side is stopped (`abortAbove`: the
+  // first part of the answer carries Salesforce's own count) and the scan goes on as a LARGE scan:
+  //   1. both orgs are read again with the KEY fields only (Id, match key, parent link, the flags) — a record of
+  //      about 100 bytes instead of every field;
+  //   2. everything that decides WHO is WHOSE pair runs on those records, unchanged: the stamp, the memory, the
+  //      key classes, twins, ambiguous keys, near misses;
+  //   3. the matched pairs are then compared in WINDOWS: the whole records of a window are read by Id from both
+  //      orgs, compared by the same code as below (_cmpMem / _cmpKey), and let go.
+  // At or under LARGE_AT nothing of this runs: the read, the compare and the result are what they were
+  // (test/scan-golden-1215.test.mjs pins them record by record), and the same data through both paths gives the
+  // same lists (test/scan-large-1215.test.mjs).
+  const LARGE_AT = (opts && Number.isFinite(opts.largeAt)) ? opts.largeAt : (typeof sftkScanLargeAt === 'function' ? sftkScanLargeAt() : 100000);
+  const LARGE_WIN = (opts && Number(opts.window) > 0) ? Math.floor(Number(opts.window)) : 2000;
+  let _large = false;
+  const _abort = () => (_large ? {} : { abortAbove: LARGE_AT });
   // One query for root scans; chunked parentField IN (...) queries for child
   // scans (200 parent ids per chunk — same limit the executor uses).
   // `suppress` marks the request as an expected-may-fail attempt (the
@@ -1081,7 +1106,7 @@ async function runDiffScan(profile, node = null, scope = null) {
     const base = `SELECT ${fl} FROM ${objType}`;
     if (!scope) {
       return sendBg({ type: 'SF_QUERY_ALL', orgUrl: sess.orgUrl, sid: sess.sid, tooling: false,
-        _suppressError: !!suppress,
+        _suppressError: !!suppress, ..._abort(),
         query: `${base}${where ? ' WHERE ' + where : ''}` });
     }
     const ids   = side === 'src' ? (scope.srcParentIds || []) : (scope.tgtParentIds || []);
@@ -1092,13 +1117,15 @@ async function runDiffScan(profile, node = null, scope = null) {
       const inClause = `${pf} IN (${ids.slice(ci, ci + 200).map(id => `'${id}'`).join(',')})`;
       const w = where ? `(${where}) AND ${inClause}` : inClause;
       const r = await sendBg({ type: 'SF_QUERY_ALL', orgUrl: sess.orgUrl, sid: sess.sid, tooling: false,
-        _suppressError: !!suppress,
+        _suppressError: !!suppress, ..._abort(),
         query: `${base} WHERE ${w}` });
       if (r?.error) return r;
+      if (r?.tooLarge) return r;
       // A chunk that lost rows poisons the whole side — carry it forward
       // so the completeness gate below sees it, chunked or not.
       if (r?.incomplete) return { records: [], incomplete: r.incomplete };
       recs = recs.concat(r.records || []);
+      if (!_large && recs.length > LARGE_AT) return { tooLarge: recs.length };
     }
     const seen = new Set();
     return { records: recs.filter(x => { if (seen.has(x.Id)) return false; seen.add(x.Id); return true; }) };
@@ -1144,11 +1171,54 @@ async function runDiffScan(profile, node = null, scope = null) {
       comparePlan = plain;
       [srcRes, tgtRes] = await runScanPair(plain, false);
     }
+    if (srcRes?.tooLarge || tgtRes?.tooLarge) {
+      // LARGE: the key fields of both orgs (the plan of compared fields is empty for this read) …
+      const _tooMany = Math.max(Number(srcRes?.tooLarge) || 0, Number(tgtRes?.tooLarge) || 0);
+      _large = true;
+      window.SFToolkitDebug?.log('scan', 'info', `${objType}: ${_tooMany.toLocaleString('en-US')} records on one side — scanned as a large object (keys first, matched records compared ${LARGE_WIN.toLocaleString('en-US')} at a time)`);
+      [srcRes, tgtRes] = await runScanPair([], false);
+      // each record's `attributes` (its type and URL, two strings a record) is nothing the scan reads: let go of
+      // it here, where a million records hold it (set, not deleted — a deleted property makes the object larger)
+      for (const res of [srcRes, tgtRes]) for (const r of ((res && res.records) || [])) if (r && r.attributes) r.attributes = null;
+      // … and which fields are compared is settled now, as the whole read settles it: a relationship Salesforce
+      // refuses takes the lookups out of the compare (one record asked for, on each side)
+      if (!srcRes?.error && !tgtRes?.error && canFallback && !lookupCompareDegraded) {
+        const probe = side => { const sess = side === 'src' ? srcSess : tgtSess; return sendBg({ type: 'SF_QUERY', orgUrl: sess.orgUrl, sid: sess.sid, tooling: false, _suppressError: true, query: `SELECT ${fieldList(enhanced, side)} FROM ${objType} LIMIT 1` }); };
+        const [pa, pb] = await Promise.all([probe('src'), probe('tgt')]);
+        if (pa?.error || pb?.error) {
+          window.SFToolkitDebug?.log('scan', 'warn', `Lookup-by-name compare not supported for ${objType} — falling back to plain compare (lookups excluded from drift)`, pa?.error || pb?.error);
+          lookupCompareDegraded = true;
+          comparePlan = plain;
+        }
+      }
+    }
   } catch (e) {
     return { error: `scan failed: ${e?.message || e}` };
   }
   if (srcRes?.error) return { error: `source query failed: ${srcRes.error}` };
   if (tgtRes?.error) return { error: `target query failed: ${tgtRes.error}` };
+  // LARGE: every compared field of the records with these Ids → { map: Map(Id → record) } | { error }. 200 Ids a
+  // query (the size every Id list in this file uses), three queries of a side at a time.
+  const _fullById = async (side, ids) => {
+    const sess = side === 'src' ? srcSess : tgtSess;
+    const sel = fieldList(comparePlan, side);
+    const map = new Map(), chunks = [];
+    for (let i = 0; i < ids.length; i += 200) chunks.push(ids.slice(i, i + 200));
+    let err = null, next = 0;
+    const worker = async () => {
+      while (next < chunks.length && !err) {
+        const c = chunks[next++];
+        const r = await sendBg({ type: 'SF_QUERY_ALL', orgUrl: sess.orgUrl, sid: sess.sid, tooling: false,
+          query: `SELECT ${sel} FROM ${objType} WHERE Id IN (${c.map(id => `'${id}'`).join(',')})` });
+        if (!r || r.error || r.incomplete || !Array.isArray(r.records)) { err = String((r && r.error) || (r && r.incomplete ? 'a page of the answer did not arrive' : 'no answer')); return; }
+        for (const x of r.records) if (x && x.Id) map.set(x.Id, x);
+      }
+    };
+    await Promise.all([worker(), worker(), worker()]);
+    return err ? { error: err } : { map };
+  };
+  // what the reads AFTER the main one ask for: every compared field, or — large — the key fields
+  const _selPlan = () => (_large ? [] : comparePlan);
 
   // Person Account CONTACTS are not records of their own: Salesforce creates
   // the Contact behind each Person Account and refuses it as an insert
@@ -1235,7 +1305,7 @@ async function runDiffScan(profile, node = null, scope = null) {
       const fb = sftkMatchingFallback((srcDescFull?.fields || []).filter(f => !(f && f.nameField && !f.autoNumber)),
         { lookupResolutions: node?.lookupResolutions, parentField: scope.parentField, parentKeyPath });
       if (fb && fb.fields.length > 1 && fb.fields.join('|') !== srcKeyFields.join('|')) {
-        const res2 = await runDiffScan(profile, { ...node, matching: { strategy: fb.strategy, fields: fb.fields, normalize: fb.normalize } }, { ...scope, _rekeyed: true });
+        const res2 = await runDiffScan(profile, { ...node, matching: { strategy: fb.strategy, fields: fb.fields, normalize: fb.normalize } }, { ...scope, _rekeyed: true }, opts);
         if (res2 && !res2.error) {
           res2.warnings = [`${objType}: ${collidingSrc} of ${srcRowsN} source records share the same ${srcKeyFields.join(' + ')} — matched by ${fb.fields.join(' + ')} instead for this scan. Keep it: ✏ Edit → Records → Matching → 💡 Suggestions.`, ...(res2.warnings || [])].slice(0, 10);
           return res2;
@@ -1291,7 +1361,7 @@ async function runDiffScan(profile, node = null, scope = null) {
       const w = where ? `(${where}) AND ${nullClause}` : nullClause;
       const q = await sendBg({ type: 'SF_QUERY', orgUrl: tgtSess.orgUrl, sid: tgtSess.sid, tooling: false,
         _suppressError: true,
-        query: `SELECT ${fieldList(comparePlan, 'tgt')} FROM ${objType} WHERE ${w}` });
+        query: `SELECT ${fieldList(_selPlan(), 'tgt')} FROM ${objType} WHERE ${w}` });
       if (q && !q.error) {
         _orphanRecs     = (q.records || []).slice(0, ORPHAN_ROW_CAP);
         _orphanTotal    = Number.isFinite(q.totalSize) ? q.totalSize : null;
@@ -1370,7 +1440,7 @@ async function runDiffScan(profile, node = null, scope = null) {
         const stray = sftkIdentityStrays(srcRes.records || [], have, mem, SFTK_MEM_NEW, 2000);
         for (let i = 0; i < stray.ids.length; i += 200) {
           const q = await sendBg({ type: 'SF_QUERY', orgUrl: tgtSess.orgUrl, sid: tgtSess.sid, tooling: false, _suppressError: true,
-            query: `SELECT ${fieldList(comparePlan, 'tgt')} FROM ${objType} WHERE Id IN (${stray.ids.slice(i, i + 200).map(x => `'${x}'`).join(',')})` });
+            query: `SELECT ${fieldList(_selPlan(), 'tgt')} FROM ${objType} WHERE Id IN (${stray.ids.slice(i, i + 200).map(x => `'${x}'`).join(',')})` });
           if (q && !q.error) for (const tr of (q.records || [])) add(tr);
           else memWarnings.push(`${objType}: the records this deployment remembers outside the tracked parents could not be read (${String(q?.error || 'no response').slice(0, 160)}) — a record written earlier and moved since may be listed under Insert. Press 🔄 Rescan; if it stays, pair it by hand in Match Review.`);
         }
@@ -1387,7 +1457,7 @@ async function runDiffScan(profile, node = null, scope = null) {
         const open = (srcRes.records || []).filter(r => r && !pre0.srcIds.has(r.Id));
         const ask = async (clause, what) => {
           const q = await sendBg({ type: 'SF_QUERY', orgUrl: tgtSess.orgUrl, sid: tgtSess.sid, tooling: false, _suppressError: true,
-            query: `SELECT ${fieldList(comparePlan, 'tgt')} FROM ${objType} WHERE ${clause}` });
+            query: `SELECT ${fieldList(_selPlan(), 'tgt')} FROM ${objType} WHERE ${clause}` });
           if (q && !q.error) { for (const tr of (q.records || [])) add(tr); return true; }
           memWarnings.push(`${objType}: the records ${what} outside the record filter could not be read (${String(q?.error || 'no response').slice(0, 160)}) — a record written earlier may be listed under Insert though the target holds it. Press 🔄 Rescan before deploying; if it stays, pair it by hand in Match Review.`);
           return false;
@@ -1490,25 +1560,32 @@ async function runDiffScan(profile, node = null, scope = null) {
   // every record written with data blending read Changed for ever - real source value against blended target value).
   // The background blends the matched source rows with the run's own engine; a field whose blended value is what the
   // target holds is not a difference, and one whose source value changed since still is.
+  let _largeInfo = null;
   let _blend = null;
   const _piiCmp = _piiCov.length && profile?.piiSalt ? comparePlan.filter(cp => _piiCov.includes(String(cp.srcField).toLowerCase())).map(cp => cp.srcField) : [];
-  if (_piiCmp.length) {
-    // a record marked as not blended (owner 2026-12-01) is written with its real values, so it is compared with them:
-    // it is left out of what the background blends
-    const _plain = (typeof sftkRecPiiPlain === 'function' && typeof _orgKey === 'function') ? sftkRecPiiPlain(profile.piiPlain, _orgKey(profile.targetOrg || '')) : new Set();
-    const matched = memRows.map(m => m.sr).filter(sr => !_plain.has(String(sr.Id)));
-    for (const [k, sr] of srcByKey) if (tgtByKey.has(k) && !_plain.has(String(sr.Id))) matched.push(sr);
+  // a record marked as not blended (owner 2026-12-01) is written with its real values, so it is compared with them:
+  // it is left out of what the background blends
+  const _plain = (typeof sftkRecPiiPlain === 'function' && typeof _orgKey === 'function') ? sftkRecPiiPlain(profile.piiPlain, _orgKey(profile.targetOrg || '')) : new Set();
+  // the blended values of these matched source rows → Map(Id → the row as a run would write it); null, and one
+  // warning, when the background cannot say
+  const _blendFor = async matched => {
     const slim = sr => { const o = { Id: sr.Id }; for (const f of ['FirstName', 'LastName', 'Name', 'AccountId', 'Company', ..._piiCmp]) if (f in sr) o[f] = sr[f]; return o; };
-    _blend = new Map();
+    const out = new Map();
     for (let i = 0; i < matched.length; i += 2000) {
       const part = matched.slice(i, i + 2000);
       const r = await sendBg({ type: 'SFTK_PII_BLEND_ROWS', orgUrl: srcSess.orgUrl, sid: srcSess.sid, tgtOrgUrl: tgtSess.orgUrl, objType, policy: profile.piiPolicy, salt: profile.piiSalt, recs: part.map(slim) });
       if (!r || r.error || !Array.isArray(r.rows)) {
         memWarnings.push(`${objType}: 🎭 the blended values could not be worked out (${String((r && r.error) || 'no answer').slice(0, 160)}) — records this deployment wrote with data blending may read Changed although nothing changed. Scan again; updating them meanwhile writes the same blended values again and harms nothing`);
-        _blend = null; break;
+        return null;
       }
-      part.forEach((sr, j) => { const b = r.rows[j]; if (b && Object.keys(b).length) { const o = Object.assign({}, sr); for (const f of Object.keys(b)) o[f] = b[f].value; _blend.set(sr.Id, o); } });
+      part.forEach((sr, j) => { const b = r.rows[j]; if (b && Object.keys(b).length) { const o = Object.assign({}, sr); for (const f of Object.keys(b)) o[f] = b[f].value; out.set(sr.Id, o); } });
     }
+    return out;
+  };
+  if (_piiCmp.length && !_large) {
+    const matched = memRows.map(m => m.sr).filter(sr => !_plain.has(String(sr.Id)));
+    for (const [k, sr] of srcByKey) if (tgtByKey.has(k) && !_plain.has(String(sr.Id))) matched.push(sr);
+    _blend = await _blendFor(matched);
   }
   const _cmpSrc = sr => (_blend && _blend.get(sr.Id)) || sr;
 
@@ -1517,7 +1594,7 @@ async function runDiffScan(profile, node = null, scope = null) {
   // still decides identical vs changed). Root scans only, so no link
   // tracking here. A per-row extraction failure degrades that row to
   // "identical, no drift detail" rather than dropping it.
-  for (const { sr, tr, via } of memRows) {
+  const _cmpMem = ({ sr, tr, via }) => {
     let diffFields = [];
     // a child scan: the same record on both sides — does it hang under the same parent? (as for key-matched rows)
     let linkDiff = false;
@@ -1551,7 +1628,7 @@ async function runDiffScan(profile, node = null, scope = null) {
     }
     if (diffFields.length) changed.push({ matchKey: mk0, sourceId: sr.Id, targetId: tr.Id, fields: diffFields, ...how });
     else if (!linkDiff)    identical.push({ matchKey: mk0, sourceId: sr.Id, targetId: tr.Id, ...how });
-  }
+  };
 
   // Pair-aligned compare driven by comparePlan: each entry extracts the value
   // to compare (raw field for data fields, related record's match field for
@@ -1567,51 +1644,85 @@ async function runDiffScan(profile, node = null, scope = null) {
     }
     return row;
   };
-  for (const [k, sr] of srcByKey) {
-    const tr = tgtByKey.get(k);
-    if (!tr) {
-      missingInTarget.push(_srcRow(k, sr));
-    } else {
-      // Link check (child scans): same record on both sides — does it point
-      // at the same parent? Compared by the parent's KEY, never by raw Id.
-      let linkDiff = false;
-      if (linkTrackable) {
-        const pkS = String(_lookupResolvedVal(sr, linkInfoSrc) ?? '');
-        const pkT = String(_lookupResolvedVal(tr, linkInfoTgt) ?? '');
-        // M3a — compare NORMALIZED (per the parent's matching config) so a
-        // case-only parent-name difference isn't flagged as a wrong link.
-        if (pkNorm(pkS) !== pkNorm(pkT)) {
-          linkDiff = true;
-          linkMismatch.push({ matchKey: k, sourceId: sr.Id, targetId: tr.Id,
-            parentKeySrc: pkS, parentKeyTgt: pkT });
-        }
+  // one key-matched pair: under Link differs, Changed or Synced
+  const _cmpKey = (k, sr, tr) => {
+    // Link check (child scans): same record on both sides — does it point
+    // at the same parent? Compared by the parent's KEY, never by raw Id.
+    let linkDiff = false;
+    if (linkTrackable) {
+      const pkS = String(_lookupResolvedVal(sr, linkInfoSrc) ?? '');
+      const pkT = String(_lookupResolvedVal(tr, linkInfoTgt) ?? '');
+      // M3a — compare NORMALIZED (per the parent's matching config) so a
+      // case-only parent-name difference isn't flagged as a wrong link.
+      if (pkNorm(pkS) !== pkNorm(pkT)) {
+        linkDiff = true;
+        linkMismatch.push({ matchKey: k, sourceId: sr.Id, targetId: tr.Id,
+          parentKeySrc: pkS, parentKeyTgt: pkT });
       }
-      // Record WHICH fields differ (capped) — this is what lets the UI
-      // answer "why is this drift?" without a live re-fetch, including
-      // when one org isn't open in a tab.
-      const diffFields = [];
-      for (const p of comparePlan) {
-        // A TRACKABLE link belongs to the Link-differs column ALONE (user
-        // 2026-08-18: "I can select both" — one wrong parent double-listed
-        // as changed AND link differs, inviting a double fix of a single
-        // defect). Excluded from the field compare here, so every matched
-        // pair lands in exactly one state bucket, and a record shows in
-        // both columns only when BOTH defects genuinely exist.
-        if (linkTrackable && scope?.parentField && p.srcField === scope.parentField) continue;
-        if (String(p.srcExtract(_cmpSrc(sr)) ?? '') !== String(p.tgtExtract(tr) ?? '')) {
-          // T7 — phantom State/Country normalization (see above): same code,
-          // different label. A row whose ONLY differences are phantom lands
-          // in `identical`, because an overwrite could never fix it anyway.
-          if (sftkPhantomStateCountry(p.srcField, sr, tr, p.tgtField)) { phantomFields++; continue; }
-          if (diffFields.length < 10) diffFields.push(p.srcField);
-          else break;
-        }
-      }
-      if (diffFields.length) changed.push({ matchKey: k, sourceId: sr.Id, targetId: tr.Id, fields: diffFields });
-      // Link-only rows go to linkMismatch ONLY — never "changed" (no field
-      // work to do), never "identical" (the connection is wrong).
-      else if (!linkDiff)    identical.push({ matchKey: k, sourceId: sr.Id, targetId: tr.Id });
     }
+    // Record WHICH fields differ (capped) — this is what lets the UI
+    // answer "why is this drift?" without a live re-fetch, including
+    // when one org isn't open in a tab.
+    const diffFields = [];
+    for (const p of comparePlan) {
+      // A TRACKABLE link belongs to the Link-differs column ALONE (user
+      // 2026-08-18: "I can select both" — one wrong parent double-listed
+      // as changed AND link differs, inviting a double fix of a single
+      // defect). Excluded from the field compare here, so every matched
+      // pair lands in exactly one state bucket, and a record shows in
+      // both columns only when BOTH defects genuinely exist.
+      if (linkTrackable && scope?.parentField && p.srcField === scope.parentField) continue;
+      if (String(p.srcExtract(_cmpSrc(sr)) ?? '') !== String(p.tgtExtract(tr) ?? '')) {
+        // T7 — phantom State/Country normalization (see above): same code,
+        // different label. A row whose ONLY differences are phantom lands
+        // in `identical`, because an overwrite could never fix it anyway.
+        if (sftkPhantomStateCountry(p.srcField, sr, tr, p.tgtField)) { phantomFields++; continue; }
+        if (diffFields.length < 10) diffFields.push(p.srcField);
+        else break;
+      }
+    }
+    if (diffFields.length) changed.push({ matchKey: k, sourceId: sr.Id, targetId: tr.Id, fields: diffFields });
+    // Link-only rows go to linkMismatch ONLY — never "changed" (no field
+    // work to do), never "identical" (the connection is wrong).
+    else if (!linkDiff)    identical.push({ matchKey: k, sourceId: sr.Id, targetId: tr.Id });
+  };
+  if (!_large) {
+    for (const m of memRows) _cmpMem(m);
+    for (const [k, sr] of srcByKey) {
+      const tr = tgtByKey.get(k);
+      if (!tr) missingInTarget.push(_srcRow(k, sr));
+      else _cmpKey(k, sr, tr);
+    }
+  } else {
+    // LARGE: the pairs in the order the lists are built (remembered and stamped pairs first, then by key), the
+    // whole records of one window at a time. A record that was deleted in one org between the two reads is listed
+    // by what is still there — its counterpart alone — and counted.
+    const pairs = memRows.map(m => ({ k: null, sr: m.sr, tr: m.tr, via: m.via }));
+    for (const [k, sr] of srcByKey) {
+      const tr = tgtByKey.get(k);
+      if (!tr) missingInTarget.push(_srcRow(k, sr));
+      else pairs.push({ k, sr, tr });
+    }
+    let gone = 0, blendOff = false;
+    for (let i = 0; i < pairs.length; i += LARGE_WIN) {
+      const win = pairs.slice(i, i + LARGE_WIN);
+      const [fs, ft] = await Promise.all([_fullById('src', win.map(p => p.sr.Id)), _fullById('tgt', win.map(p => p.tr.Id))]);
+      if (fs.error || ft.error) return { error: `the ${fs.error ? 'source' : 'target'} records could not be read to compare them (${String(fs.error || ft.error).slice(0, 200)}) — ${i.toLocaleString('en-US')} of ${pairs.length.toLocaleString('en-US')} matched records were compared. Nothing was written. Scan again` };
+      if (_piiCmp.length && !blendOff) {
+        _blend = await _blendFor(win.map(p => fs.map.get(p.sr.Id)).filter(sr => sr && !_plain.has(String(sr.Id))));
+        if (!_blend) blendOff = true;
+      }
+      for (const p of win) {
+        const sr = fs.map.get(p.sr.Id), tr = ft.map.get(p.tr.Id);
+        if (sr && tr) { if (p.k === null) _cmpMem({ sr, tr, via: p.via }); else _cmpKey(p.k, sr, tr); continue; }
+        gone++;
+        if (sr) missingInTarget.push(_srcRow(p.k !== null ? p.k : (sftkMatchKey(sr, srcMatching) || '(by identity)'), sr));
+        else if (tr) onlyInTarget.push({ matchKey: p.k !== null ? p.k : (sftkMatchKey(tr, tgtMatching) || '(no key)'), targetId: tr.Id });
+      }
+      _blend = null;
+    }
+    if (gone) memWarnings.push(`${objType}: ${gone} record(s) were deleted in one of the orgs while this scan was reading — each is listed by what was still there (a source record under Insert, a target record under In target only). Press 🔄 Rescan to read both orgs again`);
+    _largeInfo = { at: LARGE_AT, window: LARGE_WIN, compared: pairs.length };
   }
   for (const [k, tr] of tgtByKey) {
     if (!srcByKey.has(k)) onlyInTarget.push({ matchKey: k, targetId: tr.Id });
@@ -1642,10 +1753,20 @@ async function runDiffScan(profile, node = null, scope = null) {
   try {
     if (ambiguous.length && typeof sftkAmbiguousInsight === 'function') {
       const plan = comparePlan.slice(0, 30);
+      // LARGE: the copies were read with their key fields only — the telling values need the whole records (up to
+      // 2,000 a side; past that a copy shows no telling value, and the user still decides by the record itself)
+      let _ambS = null, _ambT = null;
+      if (_large) {
+        const sIds = [], tIds = [];
+        for (const k of _ambKeys) { for (const r of (_sGrp.get(k) || [])) if (sIds.length < 2000) sIds.push(r.Id); for (const r of (_tGrp.get(k) || [])) if (tIds.length < 2000) tIds.push(r.Id); }
+        const [fa, fb2] = await Promise.all([_fullById('src', sIds), _fullById('tgt', tIds)]);
+        _ambS = fa.map || null; _ambT = fb2.map || null;
+      }
+      const _whole = (m, r) => (m && m.get(r.Id)) || r;
       const val = (fn, rec) => { try { const v = fn(rec); return (v == null || typeof v === 'object') ? '' : String(v).slice(0, 60); } catch (_) { return ''; } };
       const groups = [..._ambKeys].map(k => ({ key: k,
-        src: (_sGrp.get(k) || []).map(r => ({ id: r.Id, vals: plan.map(p => val(p.srcExtract, r)) })),
-        tgt: (_tGrp.get(k) || []).map(r => ({ id: r.Id, vals: plan.map(p => val(p.tgtExtract, r)) })) }));
+        src: (_sGrp.get(k) || []).map(r => ({ id: r.Id, vals: plan.map(p => val(p.srcExtract, _whole(_ambS, r))) })),
+        tgt: (_tGrp.get(k) || []).map(r => ({ id: r.Id, vals: plan.map(p => val(p.tgtExtract, _whole(_ambT, r))) })) }));
       const ins = sftkAmbiguousInsight(groups, plan.map(p => p.srcField));
       for (const row of ambiguous) {
         const x = ins.rows.get(row.sourceId);
@@ -1753,6 +1874,13 @@ async function runDiffScan(profile, node = null, scope = null) {
       } else {
         const plRecs = [];
         for (const r of (srcRes.records || [])) if (r?.Id && wantIds.has(r.Id)) plRecs.push(r);
+        // LARGE: the check examines the first 5,000 of them (sftkPicklistGaps, MAX_RECORDS) — those are read whole
+        if (_large && plRecs.length) {
+          const head = plRecs.slice(0, 5000);
+          const whole = await _fullById('src', head.map(r => r.Id));
+          if (whole.error) throw new Error(whole.error);
+          for (let i = 0; i < head.length; i++) plRecs[i] = whole.map.get(head[i].Id) || head[i];
+        }
         const tgtFieldMap = {};
         for (const f of tgtDescFull.fields) tgtFieldMap[f.name] = f;
         const pg = sftkPicklistGaps(plRecs, comparePlan, tgtFieldMap);
@@ -1931,6 +2059,8 @@ async function runDiffScan(profile, node = null, scope = null) {
       // not just a count of what happened to arrive.
       srcTotal: srcRes.serverTotal ?? null, tgtTotal: tgtRes.serverTotal ?? null },
     ...(where ? { where } : {}),
+    // an object above what one whole read holds: keys first, matched records compared in windows (see LARGE_AT)
+    ...(_largeInfo ? { largeScan: _largeInfo } : {}),
     // Missing↔extra pairs whose keys differ only by whitespace/case — the
     // per-row detail rides on the rows themselves (row.nearMiss).
     ...(nearMissCount ? { nearMisses: nearMissCount } : {}),

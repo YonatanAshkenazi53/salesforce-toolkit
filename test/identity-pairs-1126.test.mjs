@@ -56,7 +56,7 @@ describe('the scan', () => {
     expect(SC).toContain("...(side === 'tgt' && _stampF ? [_stampF] : [])");
   });
   it('a pre-paired child is checked for its parent like any other pair', () => {
-    const loop = SC.slice(SC.indexOf('for (const { sr, tr, via } of memRows) {'), SC.indexOf('// Pair-aligned compare driven by comparePlan'));
+    const loop = SC.slice(SC.indexOf('const _cmpMem = ({ sr, tr, via }) => {'), SC.indexOf('// Pair-aligned compare driven by comparePlan'));
     expect(loop).toContain('linkMismatch.push({ matchKey: mk0, sourceId: sr.Id, targetId: tr.Id, parentKeySrc: pkS, parentKeyTgt: pkT, ...how });');
     expect(loop).toContain('else if (!linkDiff)    identical.push(');
     expect(loop).toContain("const how = via === 'stamp' ? { viaStamp: true } : { viaMemory: true };");
