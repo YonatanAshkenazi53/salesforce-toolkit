@@ -103,3 +103,18 @@ describe('the Deploy page', () => {
     expect(r.kept).toBe(3); expect(r.dropped).toBe(1);
   });
 });
+
+describe('found on the live 120,000 run', () => {
+  const BG = readFileSync(new URL('../background.js', import.meta.url), 'utf8');
+  it('the "parents are not looked up above 10,000" warning is said only of an object that has a lookup outside the deployment', () => {
+    const lks = BG.indexOf('if (!lks.length) continue;');
+    const warn = BG.indexOf('if (leg.ids.length > SFTK_BRING_CHECK_MAX) {');
+    expect(lks).toBeGreaterThan(0);
+    expect(warn).toBeGreaterThan(lks);
+    expect(BG.split('if (leg.ids.length > SFTK_BRING_CHECK_MAX) {').length).toBe(2);
+  });
+  it('the Deploy page says "blended", never "masked", of a field with no treatment', () => {
+    expect(DEP).toContain("'no field is blended yet'");
+    expect(DEP).not.toContain('is masked yet');
+  });
+});

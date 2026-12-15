@@ -1836,10 +1836,6 @@ async function sftkOutsideParentsPlan(profile, legs, treeObjs, srcOrgUrl, srcSid
   for (let level = 0; queue.length && level < SFTK_BRING_DEPTH; level++) {
     const next = new Map();   // refObj → Set of ids found at this level
     for (const leg of queue) {
-      if (leg.ids.length > SFTK_BRING_CHECK_MAX) {
-        say(`${leg.objType}: ${leg.ids.length.toLocaleString('en-US')} records are in this run — more than the ${SFTK_BRING_CHECK_MAX.toLocaleString('en-US')} whose parents outside the deployment are looked up before a run, so none is brought along for them. Deploy those parents first from "Start with parents first", or run the records in smaller selections.`);
-        continue;
-      }
       const d = await descOf(srcOrgUrl, srcSid, leg.objType);
       if (!d) continue;
       // the lookups exactly as the engine will resolve them in the call that writes these records
@@ -1848,6 +1844,12 @@ async function sftkOutsideParentsPlan(profile, legs, treeObjs, srcOrgUrl, srcSid
         && !inTree.has(r.matchObject) && r.matchObject !== leg.objType && sftkBringableParent(r.matchObject) && !refused.has(r.matchObject)
         && d.fields.some(x => x && x.name === f && x.createable !== false));
       if (!lks.length) continue;
+      // (2026-12-15: asked only of an object that HAS a lookup to an object outside the deployment — 120,000
+      // records with no such lookup got this warning for nothing)
+      if (leg.ids.length > SFTK_BRING_CHECK_MAX) {
+        say(`${leg.objType}: ${leg.ids.length.toLocaleString('en-US')} records are in this run — more than the ${SFTK_BRING_CHECK_MAX.toLocaleString('en-US')} whose parents outside the deployment are looked up before a run, so none is brought along for them. Deploy those parents first from "Start with parents first", or run the records in smaller selections.`);
+        continue;
+      }
       // which parents the records point at, per lookup
       const pointed = new Map(lks.map(([f]) => [f, new Map()]));   // field → Map(parent source id → records pointing at it)
       let readErr = '';
