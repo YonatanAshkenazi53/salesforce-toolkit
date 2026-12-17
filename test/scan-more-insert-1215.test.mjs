@@ -176,7 +176,8 @@ describe('an update of more records than a restore point reads', () => {
     expect(sftkBigUpdateNoRestoreLine('Account', 500, 250000, 'UAT', 300000)).toContain('Account: UAT holds 300,000 Account records — more than the 250,000 rows a restore point reads, so the 500 updates of this run cannot be rolled back from History. To keep a way back, export these records from UAT first');
     expect(sftkBigUpdateNoRestoreLine('Account', 1, 250000, 'UAT', 300000)).toContain('so the 1 update of this run cannot');
     expect(sftkBigUpdateNoRestoreLine('Account', 300000, 250000, 'UAT', 300000)).toContain('Account: this run updates 300,000 records in UAT');
-    expect(REC).toContain("if (!PROBE && _undoCap && ovwIds.length && _tgtHeld > _undoCap) {");
+    // 2026-12-17: and only when the run changes more records than a restore point holds (test/undo-targeted-1217.test.mjs)
+    expect(REC).toContain("if (!PROBE && _undoCap && ovwIds.length && _tgtHeld > _undoCap && _rootTouchN > _undoCap) {");
     expect(REC).toContain("const _tgtHeld = Math.max(ovwIds.length, Number(profile.lastScan && profile.lastScan.fetched && (profile.lastScan.fetched.tgtTotal || profile.lastScan.fetched.tgt)) || 0);");
     // its own block, title and banner: it is not a "truncated scan" notice, and the dialog must not promise a restore point
     expect(REC).toContain("_noRestoreLine = sftkBigUpdateNoRestoreLine(objType, ovwIds.length, _undoCap, orgLabel(profile.targetOrg), _tgtHeld);");

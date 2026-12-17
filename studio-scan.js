@@ -2533,9 +2533,14 @@ window.refreshProfileDiff = refreshProfileDiff;
 // refreshProfileDiff (auto-learn), the ring scans in studio-ring.js (which run
 // on clones), the transfer/fan-out learn hooks, and Match Review's manual
 // [Pair ⇒]. Memory is keyed per TARGET org identity:
-//   profile.matchMemory = { [orgKey(tgtUrl)]: { [srcId]: tgtId } }   (cap 200,000)
+//   profile.matchMemory = { [orgKey(tgtUrl)]: { [srcId]: tgtId } }   (cap sftkPairMemoryMax())
 // No-ops safely for unknown/ephemeral profile ids, empty pair lists, or an
 // unresolvable org key. Never throws.
+// The pairs a deployment keeps for one target org. 500,000 since 2026-12-17 (it was 200,000): a run in parts hands
+// over up to 250,000 pairs an object, and a parent with its children is two objects. The newest pairs are kept.
+function sftkPairMemoryMax() {
+  return 500000;
+}
 window.sftkLearnPairs = async function (profileId, tgtUrl, learnedPairs) {
   try {
     if (!Array.isArray(learnedPairs) || !learnedPairs.length) return;
@@ -2544,7 +2549,7 @@ window.sftkLearnPairs = async function (profileId, tgtUrl, learnedPairs) {
     const key = _orgKey(tgtUrl || '');
     if (!key) return;
     if (!p.matchMemory || typeof p.matchMemory !== 'object') p.matchMemory = {};
-    p.matchMemory[key] = sftkMemoryMerge(p.matchMemory[key], learnedPairs, 200000);   // every object's pairs since 2026-11-26 (5,000 while it was the root's alone; 20,000 until a list held 50,000, 2026-11-30)
+    p.matchMemory[key] = sftkMemoryMerge(p.matchMemory[key], learnedPairs, sftkPairMemoryMax());   // every object's pairs since 2026-11-26 (5,000 while it was the root's alone; 20,000 until a list held 50,000, 2026-11-30)
     await storageSaveProfiles();
   } catch (e) {
     window.SFToolkitDebug?.log('scan', 'warn', 'match-memory merge failed', e?.message || String(e));

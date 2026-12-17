@@ -352,6 +352,24 @@ function sftkUndoCreatedOnly(mode, count) {
   return mode === 'insert' && Number(count) > sftkUndoRowCap('insert');
 }
 
+// ── A RESTORE POINT OF ONLY WHAT THE RUN TOUCHES (2026-12-17, owner: "let's bring them all to 1.1") ──
+// An object that holds more rows than a restore point reads cannot be imaged whole. A run that knows beforehand
+// which of its records it updates, relinks or deletes (touch = their target Ids) gets an image of exactly those,
+// and the list of the records it creates, as above. A roll back then reads, restores and deletes only those.
+// PURE. count = the rows the object holds · touch = the target Ids the run is set to change, null = not known.
+function sftkUndoTargeted(count, touch) {
+  return Number(count) > sftkUndoMaxRows() && Array.isArray(touch) && touch.length <= sftkUndoMaxRows();
+}
+// PURE. The Ids a roll back reads of an object whose restore point is a list (o.createdOnly): the records the run
+// created and, for a targeted image, the records it was set to change.
+function sftkUndoListIds(o) {
+  const ok = id => /^[a-zA-Z0-9]{15,18}$/.test(String(id));
+  const out = new Set();
+  for (const id of ((o && o.createdIds) || [])) if (ok(id)) out.add(String(id));
+  if (o && o.targeted) for (const r of (o.rows || [])) if (r && ok(r.Id)) out.add(String(r.Id));
+  return [...out];
+}
+
 // PURE. What the engine's list makes of such an object once the run is over.
 // got = result.createdIds[objType] = { ids, total } · sum = the run's summary of the object
 // → { ok: true, ids, unconfirmed } | { ok: false, why }

@@ -2838,7 +2838,8 @@ function sftkBigUpdateNoRestoreLine(obj, n, cap, tgtLabel, held) {
   const N = v => Number(v || 0).toLocaleString('en-US');
   // held = the records of the object the scan read in the target. A restore point reads the whole object, so a few
   // updates of a large object have no way back either (2026-12-15: 500 updates of 300,000 used to say so in the log only).
-  const lead = Number(held) > Number(n)
+  // 2026-12-17: a run that changes more records than a restore point holds is said as that, whatever the object holds
+  const lead = (Number(held) > Number(n) && Number(n) <= Number(cap))
     ? `${obj}: ${tgtLabel} holds ${N(held)} ${obj} records — more than the ${N(cap)} rows a restore point reads, so the ${N(n)} update${Number(n) === 1 ? '' : 's'} of this run cannot be rolled back from History. `
     : `${obj}: this run updates ${N(n)} records in ${tgtLabel} — more than the ${N(cap)} rows a restore point reads, so it cannot be rolled back from History. `;
   return lead
@@ -3088,7 +3089,12 @@ async function runReconcile(profile, objType, buckets, opts) {
   // is the number used (no extra call); a filtered scan read fewer than the object holds, so it can still miss one.
   const _undoCap = typeof sftkUndoMaxRows === 'function' ? sftkUndoMaxRows() : 0;
   const _tgtHeld = Math.max(ovwIds.length, Number(profile.lastScan && profile.lastScan.fetched && (profile.lastScan.fetched.tgtTotal || profile.lastScan.fetched.tgt)) || 0);
-  if (!PROBE && _undoCap && ovwIds.length && _tgtHeld > _undoCap) {
+  // 2026-12-17 (owner: "let's bring them all to 1.1"): the target records this run is set to update, relink or
+  // delete, per object — what a restore point images of an object too large to read whole (sftkUndoTargeted).
+  // null = not known beforehand (a level written by upsert can update records nobody ticked): no such image.
+  const _undoTouch = sftkRecUndoTouch({ tree: profile.tree, objType, ovwIds, driftRows: _driftRows, delIds, childActs });
+  const _rootTouchN = _undoTouch ? (_undoTouch[objType] || []).length : Infinity;
+  if (!PROBE && _undoCap && ovwIds.length && _tgtHeld > _undoCap && _rootTouchN > _undoCap) {
     _noRestoreLine = sftkBigUpdateNoRestoreLine(objType, ovwIds.length, _undoCap, orgLabel(profile.targetOrg), _tgtHeld);
   }
   let capWarnTail = '';
@@ -3538,10 +3544,25 @@ async function runReconcile(profile, objType, buckets, opts) {
   // writes there (pull / ← update). Read before phase 0; never blocks the run.
   const runId = genId('run');
   // …and the objects this run brings along (2026-12-07): only created, so an Id image; taken back after the records that point at them
-  const undoLegs = [{ orgUrl: tgtSess.orgUrl, sid: tgtSess.sid, objects: [...sftkUndoTreeObjects(profile.tree, 'reconcile'),
+  const undoLegs = [{ orgUrl: tgtSess.orgUrl, sid: tgtSess.sid, objects: [...sftkUndoTreeObjects(profile.tree, 'reconcile').map(o => ({ ...o, touch: _undoTouch ? (_undoTouch[o.objType] || []) : null })),
     ...bring.steps.map((x, i) => ({ objType: x.refObj, depth: i - bring.steps.length, mode: 'insert' }))] }];
   if (pullIds.length || updSrcIds.length) undoLegs.push({ orgUrl: srcSess.orgUrl, sid: srcSess.sid, objects: [{ objType, depth: 0, mode: 'reconcile' }] });
-  const undoStub = PROBE ? { objects: [] } : await sftkUndoCaptureForRun({ evidenceId: runId, scope: 'run', profileName: profile.name, legs: undoLegs }, log);
+  const undoStub = PROBE ? { objects: [] } : await sftkUndoCaptureForRun({ evidenceId: runId, scope: 'run', profileName: profile.name, legs: undoLegs, createdList: true }, log);
+  // the objects whose restore point is a list (too large to read whole): every engine call into the target hands
+  // over the Ids it created there, and the run's end puts them into the restore point (sftkUndoCreatedFinish)
+  const _undoListObjs = (!PROBE && Array.isArray(undoStub.createdOnly)) ? undoStub.createdOnly.slice() : [];
+  const _undoMade = {};   // objType → { ids, total }
+  const _undoWant = () => (_undoListObjs.length ? { createdFor: _undoListObjs, createdCap: sftkUndoRowCap('insert') } : {});
+  const _undoTake = res => {
+    const c = res && res.createdIds; if (res && typeof res === 'object') delete res.createdIds;
+    for (const o of _undoListObjs) {
+      const g = _undoMade[o] = _undoMade[o] || { ids: [], total: 0, unconfirmed: 0 };
+      const x = c && c[o];
+      if (x && Array.isArray(x.ids)) { for (const id of x.ids) if (g.ids.length < sftkUndoRowCap('insert')) g.ids.push(id); g.total += Number(x.total) || 0; }
+      const sm = res && res.summary && res.summary[o];
+      if (sm) g.unconfirmed += (Number(sm.unconfirmed) || 0) + (Number(sm.notProcessed) || 0);
+    }
+  };
 
   // Per-action counters — captured into a History entry at the end so the
   // History view can show what was actually inserted/updated/deleted, not
@@ -3785,10 +3806,11 @@ async function runReconcile(profile, objType, buckets, opts) {
       const res = await sendBg({
         // verified-by: the engine's post-run re-read — summary[obj].verified = { checked, found } (background.js, campaign 3 phase 1)
         type: 'SF_EXECUTE_PROFILE_TRANSFER',
-        profile: bp, runId,
+        profile: bp, runId, ...(PROBE ? {} : _undoWant()),
         srcOrgUrl: srcSess.orgUrl, srcSid: srcSess.sid,
         tgtOrgUrl: tgtSess.orgUrl, tgtSid: tgtSess.sid
       });
+      if (!PROBE) _undoTake(res);
       legCheck(res);   // see the root push
       await noteIdentity(res);
       if (res && res.stopped) stoppedWhy = res.stopped;
@@ -3857,10 +3879,11 @@ async function runReconcile(profile, objType, buckets, opts) {
       const res = await sendBg({
         // verified-by: the engine's post-run re-read — summary[obj].verified = { checked, found } (background.js, campaign 3 phase 1)
         type: 'SF_EXECUTE_PROFILE_TRANSFER',
-        profile: pushProfile, runId,
+        profile: pushProfile, runId, ...(PROBE ? {} : _undoWant()),
         srcOrgUrl: srcSess.orgUrl, srcSid: srcSess.sid,
         tgtOrgUrl: tgtSess.orgUrl, tgtSid: tgtSess.sid
       });
+      if (!PROBE) _undoTake(res);
       // 2026-11-15: no answer from the engine at all (the worker died, "No response") is a failed call, not
       // "Inserted 0" with a green check. Second review: neither is a BUSY refusal (summary {}), see legCheck.
       legCheck(res);
@@ -3994,10 +4017,11 @@ async function runReconcile(profile, objType, buckets, opts) {
       const res = await sendBg({
         // verified-by: the engine's post-run re-read — summary[obj].verified = { checked, found } (background.js, campaign 3 phase 1)
         type: 'SF_EXECUTE_PROFILE_TRANSFER',
-        profile: bProfile, runId,
+        profile: bProfile, runId, ...(PROBE ? {} : _undoWant()),
         srcOrgUrl: srcSess.orgUrl, srcSid: srcSess.sid,
         tgtOrgUrl: tgtSess.orgUrl, tgtSid: tgtSess.sid
       });
+      if (!PROBE) _undoTake(res);
       legCheck(res);   // see the root push
       await noteIdentity(res);
       if (res && res.stopped) stoppedWhy = res.stopped;
@@ -4486,6 +4510,13 @@ async function runReconcile(profile, objType, buckets, opts) {
   // ↩ end-of-run boundary from Salesforce's own clock (studio-undo.js) —
   // PER ORG: the target's last write says nothing about when the SOURCE was
   // written (pull / ← update is the run's last phase, into the other org).
+  // the lists of what this run created go into the restore point of the objects too large to read whole; an object
+  // no call created anything in still gets its (empty) list, so its image of the changed records stands
+  if (_undoListObjs.length && typeof sftkUndoCreatedFinish === 'function') {
+    const made = {}, sums = {};
+    for (const o of _undoListObjs) { const g = _undoMade[o] || { ids: [], total: 0, unconfirmed: 0 }; made[o] = { ids: g.ids, total: g.total }; sums[o] = { unconfirmed: g.unconfirmed }; }
+    await sftkUndoCreatedFinish(undoStub, { createdIds: made, summary: sums }, log);
+  }
   const runEnd = PROBE ? {} : await sftkUndoRunEnd(tgtSess.orgUrl, tgtSess.sid, undoStub.objects);
   const runEndByOrg = { [tgtSess.orgUrl]: runEnd };
   if (!PROBE && undoLegs.length > 1) runEndByOrg[srcSess.orgUrl] = await sftkUndoRunEnd(srcSess.orgUrl, srcSess.sid, [objType]);
@@ -5193,6 +5224,25 @@ function sftkRecPiiPlainLine(count, tgtLabel, probe) {
   return `${n(count.total)} record${one ? ' is' : 's are'} ${probe ? 'checked' : `written to ${tgtLabel}`} with ${one ? 'its' : 'their'} real values, not blended (${count.byObj.map(x => `${n(x.n)} ${x.obj}`).join(', ')}): ${one ? 'it is' : 'they are'} marked as not blended. Every other record of this run gets the blended values. `
     + `To blend ${one ? 'it' : 'them'} too, cancel, press 🎭 on ${one ? 'its row' : 'their rows'} (or 🎭 Blend all) in the lists of the Deploy page, and start again.`;
 }
+// PURE. The target Ids a Deploy page run is set to update, relink or delete, per object: { objType: [ids] }.
+// null when they are not known beforehand — a level of the tree written by upsert can update a record nobody ticked.
+//   o: { tree, objType, ovwIds (source Ids), driftRows [{ sourceId, targetId }], delIds (target Ids),
+//        childActs [{ node, cs: { changed }, ovwIds (source Ids), delIds (target Ids), sel: { relink: Set(target Ids) } }] }
+function sftkRecUndoTouch(o) {
+  let upsert = false;
+  const walk = n => { if (!n) return; if (n.upsert && n.upsert.field) upsert = true; for (const c of (n.children || [])) walk(c); };
+  walk(o && o.tree);
+  if (upsert) return null;
+  const out = {};
+  const add = (obj, ids) => { if (!obj) return; const s = out[obj] = out[obj] || new Set(); for (const id of (ids || [])) if (id) s.add(String(id)); };
+  const tgtOf = (rows, srcIds) => { const w = new Set(srcIds || []); return (rows || []).filter(r => r && w.has(r.sourceId)).map(r => r.targetId); };
+  add(o.objType, tgtOf(o.driftRows, o.ovwIds)); add(o.objType, o.delIds);
+  for (const a of (o.childActs || [])) {
+    const obj = a && a.node && (a.node.objectType || a.node.childSObject);
+    add(obj, tgtOf(a.cs && a.cs.changed, a.ovwIds)); add(obj, a.delIds); add(obj, [...((a.sel && a.sel.relink) || [])]);
+  }
+  return Object.fromEntries(Object.entries(out).map(([k, v]) => [k, [...v]]));
+}
 // PURE. An update writes an explicit empty for a field under the PII policy that the source holds empty.
 function sftkRecPiiEmptyWrites(piiActive, piiRules, srcField) {
   return !!(piiActive && srcField !== 'RecordTypeId' && piiRules && piiRules[String(srcField).toLowerCase()]);
@@ -5222,7 +5272,10 @@ function sftkRecSrcUpdatePiiGuard(invFm, fm, policy, objType) {
 const SFTK_PROBE_UPD_MAX = 5000;
 // 2026-11-30 (owner: "Can dry run support 100k records as well?"): the dry-run dialog offers "every selected record"
 // when an object has more than 5,000 selected — up to 50,000, what one run writes. Chosen per dry run, never kept.
-const SFTK_PROBE_ALL_MAX = 100000;
+// 2026-12-17 (owner: "let's bring them all to 1.1"): no longer 100,000 — the engine sends a dry run of a large
+// selection as one dry run per part of 100,000 (background.js, sftkProbePartsWhy), and the updates go 200 at a time
+// here. 2,000,000 is what a scan carries past its lists (sftkScanMoreMax), so it is every record a run can select.
+const SFTK_PROBE_ALL_MAX = 2000000;
 let _recProbeAll = false;
 function sftkProbeUpdMax() { return _recProbeAll ? SFTK_PROBE_ALL_MAX : SFTK_PROBE_UPD_MAX; }
 // How long a dry run takes, said before it starts: every SELECTED record is read from the source first (about 1

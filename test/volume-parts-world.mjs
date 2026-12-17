@@ -6,7 +6,7 @@ import { extractFunctions } from './extract.mjs';
 export const FAIL_EVERY = 1000;
 export const eng = extractFunctions('background.js', [
   'executeProfileTransferParts', 'sftkRunPartSize', 'sftkRunPartsWhy', 'sftkRunPartsOf', 'sftkRunPartWhere', 'sftkRunPartsMergeObj',
-  'sftkRunPartsLines', 'sftkRunPartsLateLines', 'sftkRunCreatedWant',
+  'sftkRunPartsLines', 'sftkRunPartsLateLines', 'sftkRunCreatedWant', 'sftkProbePartsWhy', 'sftkProbePartsMerge',
   'executeProfileTransfer', 'sftkUnconfirmedRows', 'sftkIsUnconfirmed', 'sftkFailureMeansInTarget', '_runDupBypassFor', 'sftkRunStopLine', '_runStopReason', '_runNoteStop', 'sftkVanillaPayloadRules', 'sftkEffectiveLookupResolutions', 'sftkLookupDefaultStrategy', 'buildCopyFields', 'sftkFieldsFromError', 'sftkOrgKey',
   'sftkTruncValue', 'sftkBuildOwnerIndex', 'sftkQueueOwnerMap', 'sftkOwnerFallbackFor', 'sftkMatchKey', 'sftkPathValue',
   'sftkPiiHashHex', 'sftkPiiMaskable', 'sftkPiiFormat', 'sftkPiiMaskValue',

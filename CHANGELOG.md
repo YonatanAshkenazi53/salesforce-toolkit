@@ -13,8 +13,11 @@ lives in `CHANGELOG_HISTORY.md` (repo only, never shipped — the packer only sh
 `CHANGELOG.md` itself; no leading underscore, Chrome refuses to load unpacked
 extensions containing root files that start with `_`).
 
-## 1.1.0 — 2026-12-15
+## 1.1.0 — 2026-12-17
 
+- **Deploy: a dry run checks every selected record, also above 100,000** (2026-12-17). Choosing Every selected record in the dry run dialog used to stop at 100,000 records of an object. A larger selection is now checked 100,000 at a time, inserts and updates alike. Example: 120,000 records selected, 120,000 checked, none left as not checked.
+- **Deploy: a roll back for an object of any size** (2026-12-17). A restore point used to need the whole target object, up to 250,000 records. For a larger object it now holds the records the run is set to update, relink or delete, and a list of the records the run creates; a roll back restores and deletes exactly those and reads nothing else. Example: 500 updates of an object holding 300,000 records can be rolled back from History.
+- **Deploy: a large run remembers all its records** (2026-12-17). A run of more than 100,000 inserts remembered the first 100,000 pairs of source and target record; it now remembers up to 250,000 of an object, and a deployment keeps 500,000 for each target.
 - **Deploy: one run passes 100,000 records, and can be rolled back** (2026-12-15). An object with more than 100,000 records to insert or update goes in one run: the scan compares both orgs in parts, the lists show the first 100,000, and All selects the rest with them. A restore point now covers an object of up to 250,000 records, so such a run can be rolled back from History. Child objects follow: the children of every parent are scanned and can be ticked, also under the parents past the list. Run between two scratch orgs: 120,000 records inserted and rolled back, then 120,000 updated and rolled back, each verified by reading the org again, and 3,000 children inserted under 120,000 parents, each under the right one. Above 250,000 records in the target a run asks before it updates, because it has no restore point; export the records first.
 - **A fix on a duplicate refusal** (2026-12-14). When a dry run reports that a duplicate rule would refuse a record, the card now offers two ways out. Pair with the record Salesforce names: the two become one record for the deployment, so the next run updates it or leaves it instead of inserting a second one, and the pairing can be taken back. Or, where the rule only alerts, bypass duplicate rules on that object for the run. No rule is switched off or edited.
 - **Custom labels in the Field Cleaner scan** (2026-12-14). A custom label whose text names the field is listed in its own group. It never blocks the delete; the group says what happens to the label and what to do.
@@ -499,15 +502,24 @@ Salesforce answered, it says that instead.
   children, each landed under the right parent); a child object with more than 100,000 records
   of its own still lists 100,000. Not tested at that size: data blending, and an org with
   flows, triggers or duplicate rules. A restore point is taken when the target object holds up
-  to 250,000 records; above that the run asks before it updates and says it cannot be rolled
-  back for that object. Example: a run that updates Contacts in an org holding 300,000
-  Contacts has no restore point for Contact: export them first, or run it in a sandbox. Try a
+  to 250,000 records. Above that it holds only the records the run is set to update, relink
+  or delete and a list of the records it creates, up to 250,000 of each; a run that changes
+  more than that asks first and says it cannot be rolled back for that object. Example: 500
+  updates of Contacts in an org holding 300,000 Contacts can be rolled back; an update of all
+  300,000 cannot, so export them first or run it in a sandbox. Three cases still have no
+  restore point above 250,000 records: an object written by upsert, an update of the source
+  org, and a run closed before its end (its list of created records is never saved). This
+  kind of restore point was run with the limit lowered for the test: 500 inserts and 2,000
+  updates of an object holding 119,500 records, rolled back and verified. Try a
   large deployment in a sandbox first.
 - **How many records — a dry run.** Never Bulk. 200 records of an object in each rolled-back
   transaction. It checks the first 5,000 inserts and 5,000 updates of an object and says how
-  many it left out, or, when you choose so in its dialog, every selected record up to 100,000.
+  many it left out, or, when you choose so in its dialog, every selected record: a selection above
+  100,000 records of an object is checked 100,000 at a time, and a record of one part is not
+  seen by the rules of another. A dry run whose child object carries hand-picked records
+  still checks the first 100,000 of the parent object.
   Measured on an object with no automation: about 1 minute for the first 5,000 of 50,000
-  selected, about 4 minutes for all 50,000, about 8 minutes for 100,000; flows, triggers and rules make it longer. Duplicates inside the run are looked for among the
+  selected, about 4 minutes for all 50,000, about 7 minutes for 120,000 inserts and about 12 minutes for 120,000 updates; flows, triggers and rules make it longer. Duplicates inside the run are looked for among the
   first 1,000 records of an object that passed (the first 200 at some batch sizes, 50 and 100 among them).
   Up to 5 object levels in one dry run; a deeper
   deployment is not checked, so dry-run a smaller selection. Above 2,000 records the real

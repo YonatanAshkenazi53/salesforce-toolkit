@@ -95,15 +95,16 @@ describe('Known limits: every number is the one in the code', () => {
     expect(b).toContain(`a simulated Salesforce: ${fmt(10 * sftkRunPartSize())} records in 10 parts`);
     expect(b).toContain('Above 120,000 nothing was run against a real org');   // 2026-12-15: 120,000 inserted, updated and both rolled back, live
     // the measured figures of the 2026-11-30 volume test and the worked example
-    onlyThese(b, [C.list, C.bulkFrom, C.batchMax, C.uploadMb, undo.sftkUndoMaxRows(), 1, 2.0, 2, 0, 120000, 102, 3, 7, 12, 6, 300000, 3000, sftkRunPartSize(), 10 * sftkRunPartSize(), 10]);
+    onlyThese(b, [C.list, C.bulkFrom, C.batchMax, C.uploadMb, undo.sftkUndoMaxRows(), 1, 2.0, 2, 0, 120000, 102, 3, 7, 12, 6, 300000, 3000, 500, 2000, 119500, sftkRunPartSize(), 10 * sftkRunPartSize(), 10]);
   });
   it('a dry run', () => {
     const b = bullet('How many records — a dry run.');
     expect(PL.sample * PL.maxWindows).toBe(C.probeFirst);
-    expect(PLALL.sample * PLALL.maxWindows).toBe(C.probeAll);
+    expect(PLALL.sample * PLALL.maxWindows).toBe(sftkRunPartSize());   // 2026-12-17: one part of a dry run; a larger selection goes part by part
+    expect(C.probeAll).toBe(2000000);
     expect(b).toContain(`${PL.sample} records of an object in each rolled-back transaction`);
     expect(b).toContain(`It checks the first ${fmt(C.probeFirst)} inserts and ${fmt(C.probeFirst)} updates of an object`);
-    expect(b).toContain(`every selected record up to ${fmt(C.probeAll)}`);
+    expect(b).toContain(`every selected record: a selection above ${fmt(sftkRunPartSize())} records of an object is checked ${fmt(sftkRunPartSize())} at a time`);
     // duplicates inside the run: what sftkProbeDupeParts takes of a large object at the full batch size, and at batch size 1
     const idx = Array.from({ length: 6000 }, (_, i) => i);
     const take = batch => sftkProbeDupeParts(idx, batch, PL.maxSubs, PL.sample).take;
@@ -112,7 +113,7 @@ describe('Known limits: every number is the one in the code', () => {
     expect(b).toContain(`first ${fmt(big)} records of an object that passed (the first ${take(50)} at some batch sizes, 50 and 100 among them)`);
     expect(b).toContain(`Up to ${PL.maxSubs} object levels in one dry run`);
     expect(b).toContain(`Above ${fmt(C.bulkFrom)} records the real run goes through a different API`);
-    onlyThese(b, [PL.sample, C.probeFirst, C.probeAll, big, PL.maxSubs, C.bulkFrom, 1, 4, 8, 50000, 50, 100]);
+    onlyThese(b, [PL.sample, C.probeFirst, sftkRunPartSize(), big, PL.maxSubs, C.bulkFrom, 1, 4, 7, 12, 50000, 120000, 50, 100]);
   });
   it('data blending', () => {
     const b = bullet('How many records — data blending.');

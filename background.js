@@ -4618,14 +4618,17 @@ function sftkRunPartWhere(where, after, last) {
 }
 
 // PURE. Folds one part's summary of an object into the run's (acc = null for the first part). Counts are summed;
-// the lists keep what one call keeps (2,000 ids, 200 links, 100,000 pairs); an object is "skipped" only when every
+// the lists keep what one call keeps (2,000 ids, 200 links) and 250,000 pairs; an object is "skipped" only when every
 // part skipped it, and "the write call was refused" only when that is so in every part that has unconfirmed records.
 function sftkRunPartsMergeObj(acc, s) {
   if (!s || typeof s !== 'object') return acc || null;
   const first = !acc, a = acc || {};
   const SUM = ['created', 'failed', 'personContactsSkipped', 'upsertCreated', 'upsertUpdated', 'notProcessed', 'unconfirmed',
     'lateLinked', 'connected', 'connectFailed', 'connectOrphaned', 'maskedOf', 'maskedPlain'];
-  const LISTS = { transferredSourceIds: 2000, idPairs: 100000, targetRecords: 200, failedSourceIds: 2000, unconfirmedSourceIds: 2000 };
+  // wouldSourceIds / unsentSourceIds / unsentTotal / probe: what a dry run answers (2026-12-17, a dry run in parts)
+  // idPairs: 250,000 an object since 2026-12-17 (it was 100,000, one part: a run of 120,000 remembered 100,000 of
+  // them). One call still keeps 100,000 — a part — so this only counts for a run in parts.
+  const LISTS = { transferredSourceIds: 2000, idPairs: 250000, targetRecords: 200, failedSourceIds: 2000, unconfirmedSourceIds: 2000, wouldSourceIds: 200, unsentSourceIds: 200 };
   const addNums = (x, y) => { const o = Object.assign({}, x || {}); for (const k of Object.keys(y || {})) o[k] = typeof y[k] === 'number' ? (Number(o[k]) || 0) + y[k] : (o[k] === undefined ? y[k] : o[k]); return o; };
   const addHits = (x, y) => { const o = Object.assign({}, x || {}); for (const k of Object.keys(y || {})) { const p = o[k] || { n: 0, fields: [] }; o[k] = { n: (Number(p.n) || 0) + (Number(y[k] && y[k].n) || 0), fields: [...new Set([...(p.fields || []), ...((y[k] && y[k].fields) || [])])] }; } return o; };
   const uncBefore = Number(a.unconfirmed) || 0;
@@ -4635,6 +4638,8 @@ function sftkRunPartsMergeObj(acc, s) {
     else if (LISTS[k]) { const L = a[k] = a[k] || []; for (const x of (Array.isArray(v) ? v : [])) { if (L.length >= LISTS[k]) break; L.push(x); } }
     else if (k === 'skippedFields') a[k] = [...new Set([...(a[k] || []), ...(Array.isArray(v) ? v : [])])];
     else if (k === 'viaBulk') a[k] = !!(a[k] || v);
+    else if (k === 'unsentTotal') a[k] = (Number(a[k]) || 0) + (Number(v) || 0);
+    else if (k === 'probe') a[k] = (v && typeof v === 'object') ? addNums(a[k], v) : (a[k] === undefined ? v : a[k]);
     else if (k === 'masked' || k === 'files') a[k] = addNums(a[k], v);
     else if (k === 'maskedByField') { const o = a[k] = a[k] || {}; for (const f of Object.keys(v || {})) o[f] = addNums(o[f], v[f]); }
     else if (k === 'verified') a[k] = { checked: (Number(a[k] && a[k].checked) || 0) + (Number(v && v.checked) || 0), found: (Number(a[k] && a[k].found) || 0) + (Number(v && v.found) || 0), sampled: !!((a[k] && a[k].sampled) || (v && v.sampled)) };
@@ -4669,6 +4674,35 @@ function sftkRunPartsLateLines(lateRefs) {
   return [...by].map(([o, g]) => `⚠ ${o}: ${g.n} lookup value(s) left empty (${[...g.fields].map(([f, n]) => `${f} ×${n}`).join(', ')}) — the ${[...g.objs].join(', ')} record they point at is neither in the target nor created by this run. Deploy it first, or widen this deployment to include it.`);
 }
 
+// ── A DRY RUN IN PARTS (2026-12-17, owner: "let's bring them all to 1.1") ──────────────────────────────────────
+// A dry run of hand-picked records above one part is sent as one dry run per part: every part is a call of the same
+// engine with the same arguments one call gets (a dry run keeps no id map between calls, so the parts do not see each
+// other, as two transactions of one dry run do not). "Every selected record" works through all the parts; the fast
+// choice checks its sample in the first part only and says of how many it is a sample. A dry run of a filtered
+// object (no picks) and the cases sftkRunPartsWhy names stay one call, as before.
+// PURE. Why a dry run is NOT worked through in parts ('' = it may be).
+function sftkProbePartsWhy(profile) {
+  const t = profile && profile.tree;
+  if (!t || !(t.objectType || t.childSObject)) return 'no tree';
+  if (!(Array.isArray(t.recordIds) && t.recordIds.filter(Boolean).length)) return 'dry run';
+  return sftkRunPartsWhy({ ...profile, probe: false });
+}
+// PURE. Folds one part's dry-run result (result.probe) into the dry run's (acc = null for the first part).
+function sftkProbePartsMerge(acc, p) {
+  if (!p || typeof p !== 'object') return acc || null;
+  const a = acc || { sample: 0, perTransaction: p.perTransaction, rounds: 0, persisted: [], updatedExisting: [], byObj: {}, objects: 0, windows: 0, maxWindows: 0, left: 0 };
+  const num = v => Number(v) || 0;
+  a.sample += num(p.sample); a.windows += num(p.windows); a.maxWindows += num(p.maxWindows); a.left += num(p.left);
+  a.rounds = Math.max(num(a.rounds), num(p.rounds)); a.objects = Math.max(num(a.objects), num(p.objects));
+  for (const x of (Array.isArray(p.persisted) ? p.persisted : [])) if (a.persisted.length < 2000) a.persisted.push(x);
+  for (const x of (Array.isArray(p.updatedExisting) ? p.updatedExisting : [])) if (a.updatedExisting.length < 2000) a.updatedExisting.push(x);
+  if (p.persistedFound) a.persistedFound = num(a.persistedFound) + num(p.persistedFound);
+  if (p.refusedLines) a.refusedLines = num(a.refusedLines) + num(p.refusedLines);
+  if (p.inRun) { const r = a.inRun = a.inRun || { checked: 0, refused: 0, unchecked: 0, objects: [] }; r.checked += num(p.inRun.checked); r.refused += num(p.inRun.refused); r.unchecked += num(p.inRun.unchecked); r.objects = [...new Set([...r.objects, ...((p.inRun.objects) || [])])]; }
+  for (const [o, g] of Object.entries(p.byObj || {})) { const t = a.byObj[o] = a.byObj[o] || {}; for (const k of Object.keys(g || {})) if (typeof g[k] === 'number') t[k] = num(t[k]) + g[k]; else if (t[k] === undefined) t[k] = g[k]; }
+  return a;
+}
+
 // PURE. The collector of the records a run creates, for the objects a page asks for (message.createdFor): the Ids
 // of up to `cap` created records an object, and how many there were in all. null = nothing asked for.
 function sftkRunCreatedWant(objs, cap) {
@@ -4688,7 +4722,8 @@ async function executeProfileTransferParts(profile, srcOrgUrl, srcSid, tgtOrgUrl
   const root = profile && profile.tree;
   const objType = root && (root.objectType || root.childSObject);
   const picks = root && Array.isArray(root.recordIds) ? root.recordIds.filter(Boolean) : [];
-  const why = sftkRunPartsWhy(profile);
+  const PROBE = !!(profile && profile.probe === true);
+  const why = PROBE ? sftkProbePartsWhy(profile) : sftkRunPartsWhy(profile);
   let total = picks.length;
   if (!why && !picks.length) {
     // a filtered object: one COUNT says whether it is above a part (a COUNT that does not answer: one call, as before)
@@ -4700,7 +4735,7 @@ async function executeProfileTransferParts(profile, srcOrgUrl, srcSid, tgtOrgUrl
   }
   if (why || total <= SIZE) {
     const res = await executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgtSid, sharedIdMap, ledger);
-    if (why && why !== 'dry run' && why !== 'no tree' && picks.length > SIZE && res && Array.isArray(res.errors)) {
+    if (!PROBE && why && why !== 'dry run' && why !== 'no tree' && picks.length > SIZE && res && Array.isArray(res.errors)) {
       const because = why === 'child picks' ? 'a child object of this run carries hand-picked records' : `${objType} is also an object below itself in this deployment`;
       res.errors.unshift(`ℹ ${objType}: ${N(picks.length)} records were read and written in one piece, not in parts of ${N(SIZE)}, because ${because} — the browser held all of them at once. To have a large object worked through in parts, deploy ${objType} in a run of its own and its child objects after it.`);
     }
@@ -4719,6 +4754,7 @@ async function executeProfileTransferParts(profile, srcOrgUrl, srcSid, tgtOrgUrl
   // review 2026-12-14 — the part the run stopped at: whole = nothing of it was sent (it is counted with the parts
   // after it, and the Id to go on from is the one BEFORE it); stopRest = sent in part, how many of it are not written
   let whole = false, stopRest = 0, stopN = 0, stopFrom = '';
+  let probeAcc = null;   // 🧪 the dry run's own result, folded part by part
   const cancelledNow = () => typeof _runCancelled !== 'undefined' && !!_runCancelled;
   for (;;) {
     if (k > 0 && cancelledNow()) { stop = 'stopped'; whole = true; k++; break; }
@@ -4747,7 +4783,10 @@ async function executeProfileTransferParts(profile, srcOrgUrl, srcSid, tgtOrgUrl
     k++;
     postRunProgress({ phase: 'part', obj: objType, part: k, parts: Math.max(est, k), before: sent, all: Math.max(all, sent + n) });
     let res;
-    try { res = await executeProfileTransfer(partProfile, srcOrgUrl, srcSid, tgtOrgUrl, tgtSid, idMap, led); }
+    // 🧪 a part of a dry run gets what the one call gets (the page's own ledger or none): a ledger made here would
+    // mark the records of an earlier part as "an earlier step creates them" and leave what points at them unchecked
+    try { res = PROBE ? await executeProfileTransfer(partProfile, srcOrgUrl, srcSid, tgtOrgUrl, tgtSid, sharedIdMap, ledger)
+                      : await executeProfileTransfer(partProfile, srcOrgUrl, srcSid, tgtOrgUrl, tgtSid, idMap, led); }
     catch (e) {
       if (k === 1) throw e;   // nothing was written: the same refusal one call gives
       stop = `part ${k} could not start (${(e && e.message) || e})`; k--;
@@ -4757,9 +4796,11 @@ async function executeProfileTransferParts(profile, srcOrgUrl, srcSid, tgtOrgUrl
     // review 2026-12-14: a part the engine stopped at before it sent ANY record of the object (a cancel or a pause
     // before its read, a read or a describe that failed) is not a part that was worked through. It used to be
     // counted as sent, and the line told the user to go on from the Id AFTER it: a whole part of records left out.
-    const answered = (Number(s.created) || 0) + (Number(s.failed) || 0) + (Number(s.personContactsSkipped) || 0);
+    const answered = PROBE ? (Number(s.probe && s.probe.probed) || 0) : (Number(s.created) || 0) + (Number(s.failed) || 0) + (Number(s.personContactsSkipped) || 0);
     const touched = answered + (Number(s.unconfirmed) || 0) + (Number(s.notProcessed) || 0) > 0;
-    const halted = !!(res && res.cancelled) || !!(s.error || s.writeError);
+    // 🧪 a dry run that found something it wrote, or whose transaction was not answered, stops: no further part is sent
+    const probeBroke = PROBE && ((res && res.errors) || []).some(e => /🧪 dry run stopped:/.test(String(e)));
+    const halted = !!(res && res.cancelled) || !!(s.error || s.writeError) || probeBroke;
     if (halted && !touched) {
       if (!parts.length) return res;   // nothing of the object was written at all: the engine's own answer, as one call gives it
       for (const [o, so] of Object.entries((res && res.summary) || {})) if (o !== objType) summary[o] = sftkRunPartsMergeObj(summary[o] || null, so);
@@ -4768,18 +4809,47 @@ async function executeProfileTransferParts(profile, srcOrgUrl, srcSid, tgtOrgUrl
       break;
     }
     for (const [o, so] of Object.entries((res && res.summary) || {})) summary[o] = sftkRunPartsMergeObj(summary[o] || null, so);
+    if (PROBE) probeAcc = sftkProbePartsMerge(probeAcc, res && res.probe);
     lineLists.push((res && res.errors) || []);
     for (const d of ((res && res.lookupDups) || [])) if (lookupDups.length < 20) lookupDups.push(d);
     if (halted) { stopRest = Math.max(0, n - answered); stopN = n; stopFrom = after; }
     parts.push({ part: k, records: n, lastId: to, created: Number(s.created) || 0, failed: Number(s.failed) || 0,
       ...(s.unconfirmed ? { unconfirmed: s.unconfirmed } : {}), ...(s.notProcessed ? { notProcessed: s.notProcessed } : {}),
+      ...(PROBE ? { checked: answered, would: Number(s.probe && s.probe.wouldWrite) || 0, refused: Number(s.probe && s.probe.refused) || 0 } : {}),
       ...(s.error ? { error: String(s.error).slice(0, 300) } : {}), status: (res && res.status) || 'failed' });
     sent += n; after = to; last = res;
     if (res && res.cancelled) { stop = 'stopped'; break; }       // the engine's own line says how far that part got
-    if (s.error || s.writeError) { stop = 'failed'; break; }      // the next part would meet the same failure
+    if (s.error || s.writeError || probeBroke) { stop = 'failed'; break; }      // the next part would meet the same failure
+    if (PROBE && profile.probeAll !== true) break;               // 🧪 the fast choice: its sample is in the first part
     if (!pickParts && n < SIZE) break;
   }
   if (!parts.length) return executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgtSid, sharedIdMap, ledger);
+
+  if (PROBE) {
+    // 🧪 the dry run of the parts, said as one: counts are sums; a sample says of how many it is one
+    const so = summary[objType] || (summary[objType] = { created: 0, failed: 0 });
+    const sample = profile.probeAll !== true;
+    const agg = (probeAcc && probeAcc.byObj && probeAcc.byObj[objType]) || null;
+    if (sample && all > (Number(agg && agg.probed) || 0)) { if (agg) agg.sampledOf = all; if (so.probe) so.probe.sampledOf = all; }
+    const leftP = sample ? 0 : Math.max(0, all - sent);
+    const headP = sample ? [] : [`ℹ 🧪 ${objType}: ${N(sent)} record(s) checked in ${parts.length} part(s) of up to ${N(SIZE)}, one after the other in Id order, so the browser holds one part at a time — ${parts.slice(0, 12).map(p => `part ${p.part}: ${N(p.would)} would be written${p.refused ? `, ${N(p.refused)} refused` : ''}`).join('; ')}${parts.length > 12 ? '; …' : ''}. A record of one part is not seen by the rules of another, as with two transactions of one dry run.`];
+    const tailP = (stop && leftP > 0) ? [`🧪 ${objType}: the dry run stopped ${whole ? 'before' : 'in'} part ${k} of ${Math.max(est, k)} — ${N(leftP)} record(s) of the part(s) after it were not checked. Sort out what stopped it (the ${objType} lines above), then press 🧪 Dry run again.`] : [];
+    // a sample's lines name the part they were taken from, not the selection: the number is put right
+    const fix = l => sample ? String(l).replace(/( · a sample: the first [\d,]+ of )[\d,]+/, (m, a1) => a1 + all) : l;
+    const mergedP = sftkRunPartsLines([headP, tailP, ...lineLists.map(ls => ls.map(fix))]);
+    const probe = probeAcc || { byObj: {}, rounds: 0, sample: 0, persisted: [] };
+    probe.parts = parts.length;
+    return {
+      profileId: profile.id, profileName: profile.name,
+      startedAt, completedAt: new Date().toISOString(),
+      sourceOrg: srcOrgUrl, targetOrg: tgtOrgUrl,
+      status: sftkProbeStatus(probe, mergedP.lines),
+      ...(last && last.cancelled ? { cancelled: true, stopped: last.stopped } : {}),
+      probe, summary, errors: mergedP.lines,
+      ...(lookupDups.length ? { lookupDups } : {}),
+      parts
+    };
+  }
 
   const head = [`ℹ ${objType}: ${N(sent)} record(s) worked through in ${parts.length} part(s) of up to ${N(SIZE)}, one after the other in Id order, so the browser holds one part at a time — ${parts.slice(0, 12).map(p => `part ${p.part}: ${N(p.created)} written${p.failed ? `, ${N(p.failed)} failed` : ''}${p.unconfirmed ? `, ${N(p.unconfirmed)} not confirmed` : ''}${p.notProcessed ? `, ${N(p.notProcessed)} not processed` : ''}`).join('; ')}${parts.length > 12 ? '; …' : ''}.`];
   const tail = [];
