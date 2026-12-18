@@ -479,7 +479,7 @@ function sftkHistProbeUpdateParts(u) {
 // what the dry run gave and also see what went in the deploy"). The comparison was made at the end of the run and
 // said in its log only; the card now holds it. run.dryCompare = { dryRunAt, same, rows: [{ obj, op, dryW, dryR,
 // dryNotChecked, realW, realR, partial, same, onlyReal, onlyDry }] } (sftkDryVsReal).
-function sftkHistDryCompareHtml(run) {
+function sftkHistDryCompareHtml(run, open) {   // open: the Deploy page shows it unfolded also when the two agree
   const c = run && run.dryCompare;
   if (!c || !Array.isArray(c.rows) || !c.rows.length) return '';
   const f = v => (Number(v) || 0).toLocaleString('en-US');
@@ -496,7 +496,7 @@ function sftkHistDryCompareHtml(run) {
         <td>${r.same ? '<span class="ds-rec-tag ds-rec-tag-ins">same</span>' : '<span class="ds-rec-tag ds-rec-tag-fail">differs</span>'}${why.length ? `<div class="ds-drycmp-why">${why.join('<br>')}</div>` : ''}</td>
       </tr>`;
   };
-  return `<details class="ds-hist-drycmp"${c.same ? '' : ' open'}>
+  return `<details class="ds-hist-drycmp"${c.same && !open ? '' : ' open'}>
       <summary><b>Dry run and this run${c.dryRunAt ? `, dry run ${esc(timeAgo(c.dryRunAt))}` : ''}:</b> ${c.same ? 'the run did what the dry run said' : 'they differ'}</summary>
       <table class="ds-dupt ds-drycmp-t">
         <thead><tr><th scope="col" rowspan="2">Object</th><th scope="col" rowspan="2">Operation</th><th scope="colgroup" colspan="2">The dry run said</th><th scope="colgroup" colspan="2">The run did</th><th scope="col" rowspan="2">Result</th></tr>

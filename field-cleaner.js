@@ -1045,6 +1045,16 @@ function sftkFcNsFullName(obj, devName, ns) {
 function sftkFcInspectFail(pkg) {
   return pkg ? { hideBtn: true, note: `Salesforce does not let this org read this component of the package ${pkg}. Open it with ↗ Setup.` } : { hideBtn: false, note: '' };
 }
+// One line for each change that can still be undone, newest first, for the list under "can be undone" (owner
+// 2026-12-18: after one row's undo the page scans again, and the rows fixed before — with their own undo — are no
+// longer in the list, because they no longer use the field). PURE.   → [{ id, title, when }]
+function fcUndoLines(list) {
+  return (Array.isArray(list) ? list : []).filter(e => e && e.id).map(e => {
+    const d = e.startedAt ? new Date(e.startedAt) : null;   // the user's own clock, as History shows it
+    const when = d && !isNaN(d) ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+    return { id: String(e.id), title: String(e.profileName || 'A change').replace(/\s+/g, ' ').trim().slice(0, 160), when };
+  });
+}
 function fcUndeleteLosses(p, fieldApi) {
   const api = String(fieldApi || '');
   const del = /__c$/i.test(api) ? api.replace(/__c$/i, '_del__c') : '';
@@ -11472,8 +11482,21 @@ const FieldCleaner = (() => {
     if (!list.length && !doneHtml) { host.innerHTML = ''; return; }
     host.innerHTML = `<div class="fc-undoall">${list.length ? `<span class="fc-undoall-txt">↩ <b>${list.length}</b> change${list.length === 1 ? '' : 's'} made here for <code>${esc(subj)}</code> can be undone.</span>
       <button type="button" class="btn btn-secondary btn-sm" id="fcUndoAllBtn" title="Takes every one of them back, newest first — one confirmation; each step is re-read from the org">↩ Undo all ${list.length}</button>` : ''}
+      ${list.length ? `<ol class="fc-undoall-each">${fcUndoLines(list).map(l => `<li class="fc-undoall-li"><span class="fc-undoall-what">${esc(l.title)}</span>${l.when ? `<span class="fc-undoall-when">${esc(l.when)}</span>` : ''}<button type="button" class="btn btn-secondary btn-sm fc-undoall-one" data-undo-id="${esc(l.id)}" title="Takes only this change back — it asks first, each step is re-read from the org, and the list is scanned again">↩ Undo</button></li>`).join('')}</ol>` : ''}
       ${doneHtml || ''}</div>`;
     eid('fcUndoAllBtn')?.addEventListener('click', () => undoAllForField(list, subj));
+    // one change of the list, on its own: the rows fixed before a re-scan have no row left to carry their ↩ Undo
+    host.querySelectorAll('.fc-undoall-one').forEach(b => b.addEventListener('click', async () => {
+      if (_undoAllBusy) return;
+      host.querySelectorAll('.fc-undoall-one').forEach(x => { x.disabled = true; });
+      const r = await sftkHistoryUndo(b.dataset.undoId, {});
+      host.querySelectorAll('.fc-undoall-one').forEach(x => { x.disabled = false; });
+      if (!r || r.cancelled) return;
+      if (!r.ok) { const li = b.closest('li'); if (li) { let e = li.querySelector('.fc-undoall-err'); if (!e) { e = document.createElement('div'); e.className = 'fc-undoall-err'; li.appendChild(e); } e.textContent = `The undo did not finish: ${r.text || 'no answer'}. Nothing else was changed; try again, or open History.`; } return; }
+      await renderUndoAll();
+      const scan = eid('fcScanBtn');
+      if (scan && !scan.disabled && subj === _fcSubject()) scan.click();
+    }));
   }
   async function undoAllForField(list, subj) {
     if (_undoAllBusy || !list.length) return;

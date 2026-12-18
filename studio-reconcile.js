@@ -4656,7 +4656,12 @@ async function runReconcile(profile, objType, buckets, opts) {
     if (typeof sftkRunResult === 'function' && _endEntry && _endEntry.id === runId) {
       const _logLines = prog ? [...prog.querySelectorAll('.ds-prog-row')].filter(n => !n.classList.contains('ds-prog-note') && !n.classList.contains('ds-prog-block') && !n.classList.contains('ds-prog-card')).map(n => ({ text: n.textContent, cls: n.className })) : [];
       const _rr = sftkRunResult({ ..._endEntry, ...(stoppedWhy ? { stopped: stoppedWhy } : {}) }, [..._logLines, ...allErrors]);
-      _runRes = { tableHtml: _recRunResultHtml(_rr, 'table'), resultHtml: _recRunResultHtml(_rr, 'notes'), openSteps: !!_rr.openSteps };   // drawn here: a throw must not leave the run flagged active
+      // the dry run of the same selection, side by side with this run, open, right under the result table (owner
+      // 2026-12-18: "i want to be able to compare dry run to a real run easily"; until now a chip here, the table in History)
+      const _cmpHtml = dryCmp && dryCmp.rows.length && typeof sftkHistDryCompareHtml === 'function'
+        ? sftkHistDryCompareHtml({ dryCompare: { dryRunAt: dryCmp.at, same: dryCmp.same, rows: dryCmp.rows } }, true) : '';
+      if (_cmpHtml) _rr.facts = (_rr.facts || []).filter(x => x.key !== 'dry');   // the table says it: no chip beside it
+      _runRes = { tableHtml: _recRunResultHtml(_rr, 'table') + _cmpHtml, resultHtml: _recRunResultHtml(_rr, 'notes'), openSteps: !!_rr.openSteps };   // drawn here: a throw must not leave the run flagged active
     }
   } catch (_) { _runRes = null; /* the result is drawn without its table */ }
   window._sftkRunRecs = { map: runRecs, profile, srcOf: runSrcOf };
@@ -6786,6 +6791,20 @@ function _recShowResult() {
   } catch (_) { /* a view without the log */ }
 }
 // PURE. Is a line of the run log a note of the engine (an i line), not a step or an error?
+// A line of a finished run's step log that the result above it already says (owner 2026-12-18, the open log marked:
+// "this info is just too match on the screen and we have most of it above it in the sheet"): an object's own count
+// line (the table), the closing line (the headline), the remembered-pairs line (a fact chip) and, when the comparison
+// table is on screen, the lines that compare the run with its dry run. An error or a warning line is never one. PURE.
+function sftkRunStepSaidAbove(cls, text, o) {
+  const c = ` ${cls || ''} `;
+  if (c.includes(' ds-prog-err ') || c.includes(' ds-prog-warn ') || c.includes(' ds-prog-card ')) return false;
+  const t = String(text || '').replace(/^[^A-Za-z0-9]+/, '').replace(/\s+/g, ' ').trim();
+  if (/^[\w.]+: [\d,]+ (created|updated|overwritten|deleted|re-linked)\b[^.]*$/.test(t) && !/fail|refus|skip|error/i.test(t)) return true;
+  if (/^(Deploy complete|Finished with errors|Finished)\b.*\brecord\(s\) written\b/.test(t)) return true;
+  if (/new record\(s\) remembered with the source record each one came from/.test(t)) return true;
+  if (o && o.cmp && (/^This run compared with the dry run\b.*: the two agree\./.test(t) || /^[\w.]+ · (Insert|Update): as the dry run said\b/.test(t))) return true;
+  return false;
+}
 function sftkRunLineIsNote(cls, text) {
   const c = ` ${cls || ''} `;
   if (c.includes(' ds-prog-err ') || c.includes(' ds-prog-warn ') || c.includes(' ds-prog-card ')) return false;
@@ -6941,7 +6960,11 @@ function sftkRunResult(entry, lines, o) {
 
   // the verdict. A run did not finish when it was stopped, or when a step of it broke (a line of the log that opens
   // on the error mark; the run's own end line and the engine's per-record lines, which are indented, are not that).
-  const broke = L.some(t => /^❌/.test(t) && !/^❌\s*(The run did not complete|Finished with errors)/.test(t));
+  // …and a line that only repeats the reason Salesforce refused a record with is not one either (live 2026-12-18: one
+  // breed refused by a duplicate rule left the whole log open under "did not finish"): its card says it.
+  const _refWhy = Object.values((entry && entry.summary) || {}).flatMap(x => ((x && x.failedSourceIds) || []).map(r => String((r && r.error) || '').replace(/\s+/g, ' ').trim())).filter(e => e.length > 8);
+  const _isRefusal = t => { const tail = String(t).replace(/^❌\s*[\w.]+:\s*/, '').replace(/\s*\[[A-Z_]+\]\s*$/, '').replace(/\s+/g, ' ').trim(); return tail.length > 8 && _refWhy.some(e => e.includes(tail.slice(0, 60)) || tail.includes(e.slice(0, 60))); };
+  const broke = L.some(t => /^❌/.test(t) && !/^❌\s*(The run did not complete|Finished with errors)/.test(t) && !_isRefusal(t));
   const status = String((entry && entry.status) || 'failed'), stopped = !!(entry && entry.stopped);
   const finished = !stopped && !broke;
   const t = out.total;
@@ -6972,6 +6995,12 @@ function _recRunResultHtml(r, part) {
     + `<div class="ds-refuse-note">${esc(c.todo)}</div></div>`).join('')}</div>` : '';
   return part === 'table' ? table : part === 'notes' ? facts + cards : table + facts + cards;
 }
+// "record" when the drawer holds exactly one, else "records" (owner 2026-12-18: one refused record read
+// "Show records"). PURE.
+function sftkRunDrawerNoun(d) {
+  const n = ((d && d.groups) || []).reduce((t, g) => t + ((g && g.recs) || []).length + Number((g && g.more) || 0), 0);
+  return n === 1 ? 'record' : 'records';
+}
 function _recRunDrawersHtml(drawers, tgtUrl, srcUrl) {
   if (!drawers || !drawers.length) return '';
   const base = side => String((side === 'src' ? srcUrl : tgtUrl) || '').replace(/\/+$/, '');
@@ -6980,7 +7009,7 @@ function _recRunDrawersHtml(drawers, tgtUrl, srcUrl) {
       ${r.error ? `<div class="ds-run-rec-err">${esc(r.error)}</div>` : ''}${r.note ? `<div class="ds-run-rec-note">${esc(r.note)}</div>` : ''}
     </div>`;
   return '<div class="ds-run-drawers">' + drawers.map(d => `<details class="ds-run-drawer${d.failed ? ' ds-run-drawer-bad' : ''}">
-      <summary><span class="ds-run-drawer-hd"><b>${esc(d.obj)}</b><span class="ds-run-drawer-state">${esc(d.state)}</span><span class="ds-run-drawer-hint">records</span></span>
+      <summary><span class="ds-run-drawer-hd"><b>${esc(d.obj)}</b><span class="ds-run-drawer-state">${esc(d.state)}</span><span class="ds-run-drawer-hint">${sftkRunDrawerNoun(d)}</span></span>
         <span class="ds-prog-bar"><span class="ds-prog-bar-fill" style="width:100%"></span><span class="ds-prog-bar-fail" style="width:${d.failPct}%"></span></span>
         <span class="ds-run-drawer-nums">${esc(d.nums)}</span></summary>
       <div class="ds-run-drawer-body">${d.groups.length
@@ -7074,6 +7103,11 @@ function _recRunVerdictTop(prog, status, verdictText, o) {
     // a finished dry run has no step-by-step card (owner 2026-12-12, the card marked: "remove this card."): its table,
     // drawers and reason cards say all of it, and an error line of it is said again under the table (above).
     const noSteps = !o.real;
+    // a finished run: the lines its table, headline, facts and comparison already say leave the step log (2026-12-18)
+    if (o.real) {
+      const cmp = !!top.querySelector('.ds-hist-drycmp');
+      for (const n of rest.slice()) if (n.nodeType === 1 && sftkRunStepSaidAbove(n.className, n.textContent, { cmp })) { rest.splice(rest.indexOf(n), 1); if (n.parentNode) n.parentNode.removeChild(n); }
+    }
     if (noSteps) { for (const n of rest.concat(notes)) if (n && n.parentNode) n.parentNode.removeChild(n); }
     else if (rest.length || notes.length) {
       const d = document.createElement('details'); d.className = 'ds-prog-steps';

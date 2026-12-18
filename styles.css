@@ -7242,6 +7242,11 @@ body.sftk-dark .adbg-badge-limit-crit { background: #3A1518; }
 .fc-undoall-log > summary { cursor: pointer; color: var(--subtext, #5c6670); }
 .fc-undoall-log ol { margin: 6px 0 0; padding-left: 22px; max-height: 220px; overflow: auto; }
 .fc-undoall-li { margin: 2px 0; }
+.fc-undoall-each { flex: 1 1 100%; list-style: none; margin: 2px 0 0; padding: 0; font-size: 12px; max-height: 240px; overflow: auto; }
+.fc-undoall-each > li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 5px 0; border-top: 1px solid var(--border); }
+.fc-undoall-what { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
+.fc-undoall-when { color: var(--text-muted, var(--subtext)); font-variant-numeric: tabular-nums; }
+.fc-undoall-err { flex: 1 1 100%; color: var(--danger); }
 .fc-undoall-now { font-weight: 600; }
 .fc-undoall-bad { color: var(--danger); }
 .fc-undoall-done { flex: 1 1 100%; font-weight: 600; }

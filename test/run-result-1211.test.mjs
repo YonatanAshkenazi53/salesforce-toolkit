@@ -156,6 +156,12 @@ describe('sftkRunResult: the other endings', () => {
     expect(r.verdict.text).toBe('The run did not finish: nothing was written. Step by step below shows where it stopped. Scan again and deploy the records that are still listed.');
     expect(r.openSteps).toBe(true);
   });
+  it('a line that repeats why a record was refused is not a broken step (live 2026-12-18)', () => {
+    const r = R.sftkRunResult({ status: 'failed', summary: { Breed__c: { inserted: 0, insertedFailed: 1, failedSourceIds: [{ id: 'a', label: 'Dog', error: 'Use one of these records?', code: 'DUPLICATES_DETECTED' }] } } },
+      [{ text: '❌ Breed__c: Use one of these records? [DUPLICATES_DETECTED]', cls: 'ds-prog-row ds-prog-err' }], {});
+    expect(r.verdict.finished).toBe(true);
+    expect(r.openSteps).toBe(false);
+  });
   it('a paused run did not finish either', () => {
     expect(R.sftkRunResult({ status: 'partial', stopped: 'pause', summary: { Account: { inserted: 3 } } }, [], {}).openSteps).toBe(true);
   });
@@ -254,7 +260,7 @@ describe('the page', () => {
   });
   it('the run hands its result to the top of the log, and a run that did not finish opens the fold', () => {
     expect(REC).toContain("tableHtml: _runRes ? _runRes.tableHtml : '', resultHtml: _runRes ? _runRes.resultHtml : '', openSteps: !!(_runRes && _runRes.openSteps)");
-    expect(REC).toContain("_runRes = { tableHtml: _recRunResultHtml(_rr, 'table'), resultHtml: _recRunResultHtml(_rr, 'notes'), openSteps: !!_rr.openSteps };");   // inside the try: a throw never leaves the run flagged active
+    expect(REC).toContain("_runRes = { tableHtml: _recRunResultHtml(_rr, 'table') + _cmpHtml, resultHtml: _recRunResultHtml(_rr, 'notes'), openSteps: !!_rr.openSteps };");   // inside the try: a throw never leaves the run flagged active
     expect(REC).toContain("+ _recProbeTableHtml(o.table) + (o.tableHtml || '')");
     expect(REC).toContain("+ (o.resultHtml || '')");
     expect(REC).toContain('if (o.openSteps) d.open = true;');
