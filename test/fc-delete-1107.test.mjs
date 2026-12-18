@@ -98,7 +98,7 @@ describe('the wiring', () => {
     expect(BG).toContain("(testLevel === 'RunLocalTests' || testLevel === 'RunAllTestsInOrg') ? testLevel : 'NoTestRun'");
   });
   it('a row from the index resolves its full name through the Tooling record; a matching rule through its developer name; the legs put the name in the id', () => {
-    expect(FC).toContain("const fn = g.FullName || (spec.parent && ent && g.DeveloperName ? `${ent}.${g.DeveloperName}` : (g.DeveloperName || g.Name));");   // live 2026-11-07: a FieldSet's Tooling record has no FullName
+    expect(FC).toContain("const fn = g.FullName || (spec.parent && ent && g.DeveloperName ? sftkFcNsFullName(ent, g.DeveloperName, g.NamespacePrefix) : (g.DeveloperName || g.Name));");   // live 2026-11-07: a FieldSet's Tooling record has no FullName
     expect(FC).toContain("gone: () => _goneByQuery(c.byName) };");   // code and bundles read through _codeRead (2026-11-08)
     expect(FC).toContain("SELECT DeveloperName, SobjectType, NamespacePrefix FROM ${type} WHERE Id = '${id}'");
     expect(FC).toContain("return id;\n  }\n  // \"Gone\" for code and bundles");

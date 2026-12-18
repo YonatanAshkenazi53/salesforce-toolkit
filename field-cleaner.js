@@ -870,6 +870,17 @@ const FC_PKG_KINDS = new Set(['ApexClass', 'ApexTrigger', 'ApexPage', 'ApexCompo
   'CompactLayout', 'FieldSet', 'QuickActionDefinition', 'RecordType', 'WebLink', 'AuraDefinitionBundle', 'LightningComponentBundle', 'EmailTemplate']);
 // PURE. A list view answers no ManageableState, only its own NamespacePrefix: it came with a package when it has
 // one that is not the org's own ('' = the org's view; in a packaging org the org's own views carry its namespace).
+// PURE. The package a component belongs to, read from its full name ("Obj.ns__Name", "ns__Name"): a name of the
+// org's own cannot hold two underscores in a row, so "ns__" before the name is a namespace. For the rows a scan leg
+// adds by NAME (compact layouts, validation rules, approval processes …), which no Tooling id says it for (hunt
+// 2026-12-18: the packaged compact layout "Default Animal View" was listed with Remove and Delete, as the org's own).
+const FC_PKG_BY_NAME = new Set(['CompactLayout', 'ValidationRule', 'ValidationRuleInactive', 'ApprovalProcess', 'DuplicateRule']);
+function fcPkgOfFullName(fullName, orgNs) {
+  const s = String(fullName || ''), member = s.includes('.') ? s.slice(s.lastIndexOf('.') + 1) : s;
+  const core = member.replace(/__(c|mdt|e|b|x|r|pc|pr|kav|ka|share|history|feed|tag)$/i, '');
+  const i = core.indexOf('__');
+  return i > 0 && /^[A-Za-z][A-Za-z0-9_]*$/.test(core.slice(0, i)) ? fcListViewPkg(core.slice(0, i), orgNs) : '';
+}
 function fcListViewPkg(viewNs, orgNs) {
   const v = String(viewNs || '').trim(), o = String(orgNs || '').trim();
   return v && v.toLowerCase() !== o.toLowerCase() ? v : '';
@@ -1054,6 +1065,11 @@ function fcUndoLines(list) {
     const when = d && !isNaN(d) ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
     return { id: String(e.id), title: String(e.profileName || 'A change').replace(/\s+/g, ' ').trim().slice(0, 160), when };
   });
+}
+// May a row of this kind be counted under "to edit or delete here"? Not a kind fixed in one step (counted as
+// fixable), and not one that goes with the field (nothing to do). The row's own delete spec decides the rest. PURE.
+function fcKindHasOwnWay(cfg) {
+  return !!cfg && !cfg.fixable && !cfg.goes;
 }
 function fcUndeleteLosses(p, fieldApi) {
   const api = String(fieldApi || '');
@@ -2971,9 +2987,11 @@ const FieldCleaner = (() => {
     // compact layout of the object; readMetadata gives each one's fields.
     if (L.compactLayouts) try {
       msg('Scanning compact layouts…');
-      const clRes = await sfQ(`SELECT DeveloperName FROM CompactLayout WHERE SobjectType = '${obj}'`, true);
-      const names = (clRes?.records || []).map(r => r.DeveloperName).filter(Boolean);
-      if (names.length) for (const rec of await mdRead('CompactLayout', names.map(n => `${obj}.${n}`), (d, t) => msg(`Scanning compact layouts… ${d}/${t}`))) {
+      // a package's own compact layout is named with its namespace (hunt 2026-12-18: it was read without, answered
+      // nothing, and a packaged compact layout that shows the field was never listed)
+      const clRes = await sfQ(`SELECT DeveloperName, NamespacePrefix FROM CompactLayout WHERE SobjectType = '${obj}'`, true);
+      const names = (clRes?.records || []).filter(r => r.DeveloperName).map(r => sftkFcNsFullName(obj, r.DeveloperName, r.NamespacePrefix));
+      if (names.length) for (const rec of await mdRead('CompactLayout', names, (d, t) => msg(`Scanning compact layouts… ${d}/${t}`))) {
         if (mentions(rec.innerXml)) add('CompactLayout', rec.fullName, sftkMdChildText(rec.innerXml, 'label') || rec.fullName);
       }
     } catch (e) { miss('compact layouts', e); }
@@ -3133,9 +3151,10 @@ const FieldCleaner = (() => {
     // The list is plain SOQL; the filter lives in the rule's metadata.
     if (L.duplicateRules) try {
       msg('Scanning duplicate rules…');
-      const rows = (await sfQ(`SELECT Id, DeveloperName, MasterLabel, IsActive FROM DuplicateRule WHERE SobjectType = '${obj}'`, false))?.records || [];
-      const byName = new Map(rows.map(r => [`${objLc}.${String(r.DeveloperName || '').toLowerCase()}`, r]));
-      for (const rec of await mdRead('DuplicateRule', rows.map(r => `${obj}.${r.DeveloperName}`))) {
+      // a package's own duplicate rule is named with its namespace (hunt 2026-12-18, the same miss as the list view)
+      const rows = (await sfQ(`SELECT Id, DeveloperName, MasterLabel, IsActive, NamespacePrefix FROM DuplicateRule WHERE SobjectType = '${obj}'`, false))?.records || [];
+      const byName = new Map(rows.map(r => [sftkFcNsFullName(obj, r.DeveloperName, r.NamespacePrefix).toLowerCase(), r]));
+      for (const rec of await mdRead('DuplicateRule', rows.map(r => sftkFcNsFullName(obj, r.DeveloperName, r.NamespacePrefix)))) {
         const filter = sftkMdFindElement(rec.innerXml, 'duplicateRuleFilter', 0);
         if (!filter) continue;
         const items = sftkMdChildren(rec.innerXml.slice(filter.bodyStart, filter.bodyEnd), 'duplicateRuleFilterItems');
@@ -3145,7 +3164,7 @@ const FieldCleaner = (() => {
         });
         if (!hit) continue;
         const r = byName.get(rec.fullName.toLowerCase());
-        add('DuplicateRule', r?.Id || rec.fullName, (r?.MasterLabel || sftkMdChildText(rec.innerXml, 'masterLabel') || rec.fullName) + (r && r.IsActive === false ? ' (inactive)' : ''));
+        add('DuplicateRule', r?.Id || rec.fullName, (r?.MasterLabel || sftkMdChildText(rec.innerXml, 'masterLabel') || rec.fullName) + (r && r.IsActive === false ? ' (inactive)' : ''), { _fullName: rec.fullName });
       }
     } catch (e) { miss('duplicate rules', e); }
 
@@ -3569,6 +3588,22 @@ const FieldCleaner = (() => {
         }
       }
     } catch (_) {/* non-fatal: the views stay unmarked and keep their buttons; Salesforce refuses a change to a package's view by name */}
+    // …and the rows a leg added by NAME: the namespace is in the name itself (fcPkgOfFullName). One read of the org's
+    // own namespace, only when such a row is there (a packaging org's own components stay unmarked).
+    try {
+      // only the kinds whose row is "Object.Member" by its own full name; a search layout's row id also holds the
+      // object's namespace and is NOT a package's (live 2026-12-18: the five search layouts were marked)
+      const named = hits.filter(d => d && !d._pkg && FC_PKG_BY_NAME.has(d.MetadataComponentType) && String(d._fullName || d.MetadataComponentId || '').includes('.')
+        && fcPkgOfFullName(d._fullName || d.MetadataComponentId, ''));
+      if (named.length) {
+        const o = await sfQ('SELECT NamespacePrefix FROM Organization LIMIT 1', false);
+        const own = ((o.records || [])[0] || {}).NamespacePrefix || '';
+        for (const d of named) {
+          const ns = fcPkgOfFullName(d._fullName || d.MetadataComponentId, own);
+          if (ns) { d._pkg = ns; d._tag = `package ${ns}`; }
+        }
+      }
+    } catch (_) {/* non-fatal: the rows stay unmarked; Salesforce refuses a change to a package's component by name */}
 
     // A scoping rule and a restriction rule are one kind to Salesforce (RestrictionRule) and one group here: each
     // row says which it is, and whether it is on (user 2026-11-10: "גם אני לא רואה ברשימה scoping rule" — the
@@ -3592,8 +3627,9 @@ const FieldCleaner = (() => {
       if (lf.length) {
         const idOf = d => String(d.MetadataComponentName).match(/(00N\w{12,15})$/)[1].substring(0, 15);
         const ids = [...new Set(lf.map(idOf))];
-        const r = await sfQ(`SELECT Id, DeveloperName, EntityDefinition.QualifiedApiName FROM CustomField WHERE Id IN (${ids.map(i => `'${i}'`).join(',')})`, true);
-        const by = new Map((r?.records || []).map(f => [String(f.Id).substring(0, 15), `${f.EntityDefinition?.QualifiedApiName || '?'}.${f.DeveloperName}__c`]));
+        const r = await sfQ(`SELECT Id, DeveloperName, NamespacePrefix, EntityDefinition.QualifiedApiName FROM CustomField WHERE Id IN (${ids.map(i => `'${i}'`).join(',')})`, true);
+        // a package's own lookup field carries its namespace (hunt 2026-12-18)
+        const by = new Map((r?.records || []).map(f => [String(f.Id).substring(0, 15), sftkFcNsFullName(f.EntityDefinition?.QualifiedApiName || '?', f.DeveloperName, f.NamespacePrefix) + '__c']));
         for (const d of lf) if (by.has(idOf(d))) { d._lookupFieldId = idOf(d); d._lookupFieldName = by.get(idOf(d)); d.MetadataComponentName = `${by.get(idOf(d))} — its lookup filter`; }
       }
     } catch (_) {/* non-fatal */}
@@ -4171,9 +4207,12 @@ const FieldCleaner = (() => {
       .filter(([t]) => (TYPE_CFG[t] || TYPE_CFG_DEFAULT).fixable)
       .reduce((n, [,arr]) => n + arr.filter(d => !d._pkg).length, 0) - flowExtra - pbCards - pkgCards;   // _pkg: a package's own row has no way here
     // 🗑 blockers the delete engine can remove as a whole (user 2026-11-07): counted apart from the true hand jobs
+    // …and since 2026-12-18 every row that draws ✂ / 🗑, whatever its severity: a list view with ✂ Remove was counted
+    // "by hand" (live: "1 fixable here, 2 by hand" over two list views that each had Remove and Delete). The test is
+    // the row's own (renderItem's canDel).
     const delCount = Object.entries(_groups)
-      .filter(([t]) => { const c = TYPE_CFG[t] || TYPE_CFG_DEFAULT; return c.sev === 'blocker' && !c.fixable && typeof sftkMdDeleteSpec === 'function' && !!sftkMdDeleteSpec(t); })
-      .reduce((n, [,arr]) => n + arr.filter(d => !d._pkg).length, 0);
+      .filter(([t]) => fcKindHasOwnWay(TYPE_CFG[t] || TYPE_CFG_DEFAULT))
+      .reduce((n, [t, arr]) => n + arr.filter(d => !d._pkg && typeof sftkMdDeleteSpec === 'function' && (!!sftkMdDeleteSpec(t) || t === 'LookupFilter' || !!_extraDeleteSpec(t, d.MetadataComponentId))).length, 0);
     // what goes with the field (owner 2026-12-14) is counted on its own: nothing to do there, by hand or otherwise
     const goesCount = typeof fcGoesCount === 'function' ? fcGoesCount(_groups) : 0;
     const manualCount = shownCount - autoCount - delCount - pkgCount - goesCount;
@@ -4190,7 +4229,7 @@ const FieldCleaner = (() => {
           <span class="fc-status-n"><strong>${shownCount}</strong> place${shownCount === 1 ? '' : 's'} use${shownCount === 1 ? 's' : ''} it</span>
           <span class="fc-badge-row">
             ${autoCount   > 0 ? `<span class="fc-badge-auto">${autoCount} fixable here</span>`  : ''}
-            ${delCount > 0 ? `<span class="fc-badge-del" title="Blockers this tool can edit (✂ / ⇄ inside them, where their kind allows) or delete as a whole — each with a restore point">${delCount} to edit or delete here</span>` : ''}
+            ${delCount > 0 ? `<span class="fc-badge-del" title="Places this tool can edit (✂ / ⇄ inside them, where their kind allows) or delete as a whole — each with a restore point">${delCount} to edit or delete here</span>` : ''}
             ${manualCount > 0 ? `<span class="fc-badge-manual">${manualCount} by hand</span>` : ''}
             ${pkgCount > 0 ? `<span class="fc-badge-pkg" title="They came with an installed package and are read-only in this org">📦 ${pkgCount} from a package</span>` : ''}${goesBadge}
           </span>
@@ -5766,10 +5805,11 @@ const FieldCleaner = (() => {
     el.innerHTML = `
       <span class="fc-fact-ico">${safe ? '✅' : '⚠'}</span>
       <span class="fc-fact-text"><span class="fc-data-badge">${safe ? 'SAFE' : partial && pctFilled < 1 ? 'SAMPLE ONLY' : 'CAUTION'}</span>
-        ${safe || (partial && pctFilled < 1)
+        ${!v.total ? 'The object holds no records, so the field holds no data'   // not "Empty on 100.0% of 0 records" (hunt 2026-12-18)
+          : safe || (partial && pctFilled < 1)
           ? `${v.bool ? 'Unticked' : 'Empty'} on <strong>${pctStr(emptyPct)}%</strong> of ${scope} · ${holders}`
           : `${v.bool ? 'Ticked' : 'Populated'} on <strong>${pctStr(pctFilled)}%</strong> of ${scope} · ${holders}`}
-        · last value written <strong>${ageStr}</strong>${v.sampled ? ' <em>(sampled)</em>' : ''}${partial ? ' · the records past the sample were not read' : ''}
+        ${v.total ? `· last value written <strong>${ageStr}</strong>` : ''}${v.sampled ? ' <em>(sampled)</em>' : ''}${partial ? ' · the records past the sample were not read' : ''}
       </span>`;
   }
 
@@ -8052,7 +8092,8 @@ const FieldCleaner = (() => {
           const api = e && !e.error && e.records && e.records[0] ? e.records[0].QualifiedApiName : '';
           if (api) ent = api;
         }
-        const fn = g.FullName || (spec.parent && ent && g.DeveloperName ? `${ent}.${g.DeveloperName}` : (g.DeveloperName || g.Name));
+        // a package's own child component carries its namespace (hunt 2026-12-18; the Tooling record has NamespacePrefix)
+        const fn = g.FullName || (spec.parent && ent && g.DeveloperName ? sftkFcNsFullName(ent, g.DeveloperName, g.NamespacePrefix) : (g.DeveloperName || g.Name));
         if (fn) return String(fn);
       }
     }

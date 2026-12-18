@@ -115,8 +115,8 @@ describe('the XML search behind the readMetadata legs', () => {
 
 describe('the demo scan of 2026-11-06 (live, npc) — two mention legs that missed their fixture', () => {
   it('compact layouts come from Tooling + readMetadata, not from describe/compactLayouts (which lists only the assigned ones)', () => {
-    expect(FC).toContain("SELECT DeveloperName FROM CompactLayout WHERE SobjectType = '${obj}'");
-    expect(FC).toContain("await mdRead('CompactLayout', names.map(n => `${obj}.${n}`)");
+    expect(FC).toContain("SELECT DeveloperName, NamespacePrefix FROM CompactLayout WHERE SobjectType = '${obj}'");
+    expect(FC).toContain("await mdRead('CompactLayout', names,");
     expect(FC).not.toContain('sobjects/${obj}/describe/compactLayouts');
   });
   it('an object-scoped custom quick action ("Account.My_Action") is read; its describe takes the bare name', () => {
