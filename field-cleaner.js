@@ -1034,6 +1034,17 @@ function fcFieldPropsView(p, recordTypes) {
 // NOT said here: that field history data is lost — the two Help pages disagree ("Field history data for the
 // deleted custom field is restored" / "all of the field history data is deleted"), so the claim is left out.
 // p = fcFieldProps(...) or null (not read: the property lines are said as "if"). PURE.
+// The Metadata API full name of a list view, a matching rule or a duplicate rule: Object.DeveloperName, and for a
+// package's own component Object.namespace__DeveloperName (2026-12-18). PURE.
+function sftkFcNsFullName(obj, devName, ns) {
+  const n = String(devName || ''), pre = ns ? String(ns) + '__' : '';
+  return `${obj}.${pre && !n.startsWith(pre) ? pre : ''}${n}`;
+}
+// What 🔍 does when it cannot read a component (owner 2026-12-18): on a package's component the button is taken
+// off the row and one quiet line says where to look; on the org's own component the error is shown. PURE.
+function sftkFcInspectFail(pkg) {
+  return pkg ? { hideBtn: true, note: `Salesforce does not let this org read this component of the package ${pkg}. Open it with ↗ Setup.` } : { hideBtn: false, note: '' };
+}
 function fcUndeleteLosses(p, fieldApi) {
   const api = String(fieldApi || '');
   const del = /__c$/i.test(api) ? api.replace(/__c$/i, '_del__c') : '';
@@ -8006,15 +8017,17 @@ const FieldCleaner = (() => {
     if (type === 'CustomSettingRecord' && _csRows.has(String(id || '').slice(0, 15))) return { type, mdType: 'CustomSettingRecord', what: 'custom setting value', special: 'settingValue', edit: 'settingValue' };
     return null;
   }
-  async function _deleteFullName(type, componentId, spec) {
+  async function _deleteFullName(type, componentId, spec) {   // sftkFcNsFullName: the top of the file
     const row = (_lastScan?.deps || []).find(d => d.MetadataComponentType === type && d.MetadataComponentId === componentId);
     if (row && row._fullName) return row._fullName;
     const id = String(componentId || '');
     const looksLikeId = /^[A-Za-z0-9]{15}([A-Za-z0-9]{3})?$/.test(id);
     if ((type === 'MatchingRule' || type === 'DuplicateRule' || type === 'ListView') && looksLikeId) {
-      const q = await bg({ type: 'SF_QUERY', orgUrl: _orgUrl, sid: _sid, tooling: false, _suppressError: true, query: `SELECT DeveloperName, SobjectType FROM ${type} WHERE Id = '${id}'` });
+      const q = await bg({ type: 'SF_QUERY', orgUrl: _orgUrl, sid: _sid, tooling: false, _suppressError: true, query: `SELECT DeveloperName, SobjectType, NamespacePrefix FROM ${type} WHERE Id = '${id}'` });
       const r = q && !q.error ? (q.records || [])[0] : null;
-      if (r) return `${r.SobjectType}.${r.DeveloperName}`;
+      // a package's own component is named with its namespace (live 2026-12-18: the packaged list view "All" was read as
+      // animalshelters__Animal__c.All and answered "not found in the org"; it is …Animal__c.animalshelters__All)
+      if (r) return sftkFcNsFullName(r.SobjectType, r.DeveloperName, r.NamespacePrefix);
     }
     if (spec.special === 'lookupFilter') return (row && row._lookupFieldName) || id;
     if (spec.tooling && looksLikeId) {
@@ -11205,8 +11218,11 @@ const FieldCleaner = (() => {
 
       panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     } catch (e) {
-      const fe = sftkFriendlyError(e.message);
-      panel.innerHTML = `<div class="fc-xml-err" title="${esc(fe.raw)}">❌ ${esc(fe.message + (fe.hint ? ' — ' + fe.hint : ''))}</div>`;
+      const fe = sftkFriendlyError(e.message), pf = sftkFcInspectFail(_pkgOfRow(componentId));
+      if (pf.hideBtn) {   // a package's component that cannot be read: no button that leads nowhere
+        panel.innerHTML = `<div class="fc-xml-quiet" title="${esc(fe.raw)}">${esc(pf.note)}</div>`;
+        if (inspBtn) { inspBtn.classList.remove('fc-inspect-btn--open'); inspBtn.hidden = true; }
+      } else panel.innerHTML = `<div class="fc-xml-err" title="${esc(fe.raw)}">❌ ${esc(fe.message + (fe.hint ? ' — ' + fe.hint : ''))}</div>`;
     } finally {
       if (inspBtn) inspBtn.disabled = false;
     }
