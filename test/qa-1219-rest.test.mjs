@@ -80,12 +80,12 @@ describe('Field Cleaner', () => {
     const body = FC.slice(at, FC.indexOf('\n  }\n', at) + 4);
     const run = async (every, plan) => {
       let toast = '', ran = 0;
-      const f = new Function('eid', 'showToast', '_fixOneRun', '_every', '_plan', `
+      const f = new Function('eid', 'appendInlineError', '_fixOneRun', '_every', '_plan', `
         let _fixSwap = null, _everyRunning = _every, _planRun = _plan, _fixingRow = '', _fixWay = '', _planOff = false, _restart = null;
         const _replOn = () => false, _subjectSync = () => {}, _refreshFixEvery = () => {}, _rowBusy = () => {}, _rowTrackEnd = () => {};
         ${body}
         return fixOne('Layout', '1', 'L', 'f').catch(() => 'err');`);
-      await f(() => null, t => { toast = t; }, async () => { ran++; return 'ok'; }, every, plan);
+      await f(() => null, (id, t) => { toast = t; }, async () => { ran++; return 'ok'; }, every, plan);
       return { toast, ran };
     };
     return Promise.all([run(true, null), run(true, { stop: false }), run(false, null)]).then(([reading, plan, plain]) => {

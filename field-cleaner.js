@@ -6151,7 +6151,8 @@ const FieldCleaner = (() => {
     if (_fixSwap !== null) return;
     // "All at once" is still reading: its plan opens in the same box as this fix's question and would replace it
     if (_everyRunning && !_planRun) {
-      if (typeof showToast === 'function') showToast('All at once is still reading the items. Wait for its plan to open, then choose there, or close it and fix this row.', 'warning');
+      eid(`fcItem_${componentId}`)?.querySelectorAll('.fc-item-err').forEach(e => e.remove());
+      appendInlineError(componentId, 'All at once is still reading the items. Wait for its plan to open, then choose there, or close it and fix this row.');
       return;
     }
     // a new attempt starts clean: the message of the last one would read as this one's result (seen live 2026-11-10)
