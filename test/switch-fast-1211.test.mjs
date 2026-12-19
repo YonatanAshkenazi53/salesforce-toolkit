@@ -10,7 +10,7 @@ const W = extractFunctions('sftk-write.js', ['sftkRunBounded', 'sftkWriteLockRef
 const WRITE = { 'sftk-write.js': ['sftkWriteVerified', '_sftkWriteVerifiedCore', 'sftkWriteVerifiedAll', 'sftkRunBounded', 'sftkWriteLockRefusal'] };
 const VP = extractFunctions('sftk-vrpause.js',
   ['_sftkVpLit', '_sftkVpReadPkg', 'sftkVrPausePkgInner', 'sftkVrPausePkgFiles', '_sftkVpWriteMsg', '_sftkVpMemory', '_sftkVpBody', 'sftkVrPauseMaybeOff', 'sftkVrPauseLockOf', '_sftkVpSwitch', 'sftkVrPauseOff', 'sftkVrPauseOn', 'sftkVrPauseHydrate'], WRITE);
-const FP = extractFunctions('sftk-flowpause.js', ['_sftkFpLit', '_sftkFpMemory', '_sftkFpSwitch', 'sftkFlowPauseOff', 'sftkFlowPauseOn'], WRITE);
+const FP = extractFunctions('sftk-flowpause.js', ['_sftkFpLit', '_sftkFpMemory', 'sftkFlowPauseMaybeOff', '_sftkFpSwitch', 'sftkFlowPauseOff', 'sftkFlowPauseOn'], WRITE);
 
 const tick = (ms = 1) => new Promise(r => setTimeout(r, ms));
 // a worker that records how many ran together, and which keys were in flight together

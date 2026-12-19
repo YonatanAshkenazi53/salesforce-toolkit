@@ -54,7 +54,7 @@ describe('wiring (pins)', () => {
     expect(FC).toContain('async function _sweepJoin(s)');
     expect(FC).toContain("_supplemental: true, _sweep: true, _fullName: it.component, _sweepLines: it.lines");
     expect(FC).toContain('s.joined = await _sweepJoin(s);');
-    expect(FC).toContain('if (s.joined) await renderResults(_lastScan.deps, _lastScan.fieldId); else renderOrgSweep();');
+    expect(FC).toContain('if (s.joined) await _redrawJoined(_lastScan); else renderOrgSweep();');
     expect(FC).toContain('joined the list above</strong> with the ✂ ⇄ ✎ 🗑 of their kind');
     expect(FC).toContain('id="fcSweepCsv"');
     expect(FC).toContain('-metadata-text-scan-${r.hits.length}.csv');

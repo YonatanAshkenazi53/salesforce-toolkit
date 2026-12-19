@@ -32,7 +32,7 @@ describe('inspecting a package component in Field Cleaner', () => {
     expect(F.fcPkgOfFullName('My_Process', '')).toBe('');
     expect(F.fcPkgOfFullName('', '')).toBe('');
     // only for kinds named Object.Member; a search layout's row is never a package's
-    expect(src).toContain("const FC_PKG_BY_NAME = new Set(['CompactLayout', 'ValidationRule', 'ValidationRuleInactive', 'ApprovalProcess', 'DuplicateRule']);");
+    expect(src).toContain("const FC_PKG_BY_NAME = new Set(['CompactLayout', 'ValidationRule', 'ValidationRuleInactive', 'ApprovalProcess', 'DuplicateRule',");
     expect(src).toContain("FC_PKG_BY_NAME.has(d.MetadataComponentType) && String(d._fullName || d.MetadataComponentId || '').includes('.')");
   });
   it('a package component that cannot be read: the button goes, one line says where to look', () => {

@@ -667,8 +667,27 @@ const UserCopy = (() => {
     targetPermSetGroupIds = new Set((tR.records || []).map(r => r.PermissionSetGroupId));
   }
 
+  // ── What the user ticked or unticked in the preview ──────
+  // renderPreview() rebuilds every row ticked, and a category box redraws the whole preview: a permission set the
+  // user had unticked came back ticked and was copied (hunt 2026-12-19). Each change of a row is kept here by
+  // the row's key and put back after a redraw; another pair of users starts clean.
+  const _ucPicks = new Map();
+  function _ucPickKey(cb) {
+    if (cb.id) return cb.id;
+    const d = cb.dataset || {};
+    return [cb.className, d.psid || d.psgid || d.groupid || d.field || '', d.target || ''].join('|');
+  }
+  function _ucPickRestore(inner) {
+    for (const cb of inner.querySelectorAll('input[type=checkbox]')) {
+      const k = _ucPickKey(cb);
+      if (!cb.disabled && _ucPicks.has(k)) cb.checked = _ucPicks.get(k);
+    }
+    inner.onchange = e => { if (e.target && e.target.type === 'checkbox') _ucPicks.set(_ucPickKey(e.target), e.target.checked); };
+  }
+
   // ── Load permissions & render preview ────────────────────
   async function loadAndPreview() {
+    _ucPicks.clear();
     document.getElementById('ucLoading').style.display = '';
     document.getElementById('ucPreview').style.display = 'none';
     document.getElementById('ucResult').style.display  = 'none';
@@ -1125,7 +1144,9 @@ const UserCopy = (() => {
       html = `<div class="uc-empty-msg" style="padding:12px 6px">Select at least one category above to see the preview.</div>`;
     }
 
-    document.getElementById('ucPreviewInner').innerHTML = html;
+    const inner = document.getElementById('ucPreviewInner');
+    inner.innerHTML = html;
+    _ucPickRestore(inner);
   }
 
   // ── Execute copy ─────────────────────────────────────────

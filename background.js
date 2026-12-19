@@ -2013,6 +2013,28 @@ function _runDupBypassFor(objType) {
 //   · when nothing fails, only the poison fails → everything else passed.
 // Pure helpers, column-0, so test/extract.mjs can drive them without a DOM.
 // A function, not consts: test/extract.mjs materializes functions only.
+// Source record types → the target's, by API name WITH the namespace (hunt 2026-12-19). RecordType.DeveloperName has no
+// prefix, so the org's own "Partner" and a package's "ns__Partner" on one object answer the same name; matched by it
+// alone, whichever row was read last won and records got the other record type without a word. A source record type
+// with no exact match takes the one record type of that bare name when there is exactly one; two or more are never
+// guessed between. srcRows / tgtRows: [{ Id, DeveloperName, NamespacePrefix }]. → { map: { srcId: tgtId|null },
+// unmatched: [name] }. The same function is in background.js and studio-reconcile.js (a test holds them together). PURE.
+function sftkRecordTypeMap(srcRows, tgtRows) {
+  const full = r => ((r.NamespacePrefix ? r.NamespacePrefix + '__' : '') + r.DeveloperName).toLowerCase();
+  const exact = new Map(), bare = new Map();
+  for (const r of (tgtRows || [])) {
+    exact.set(full(r), r.Id);
+    const b = String(r.DeveloperName).toLowerCase();
+    bare.set(b, (bare.get(b) || []).concat(r.Id));
+  }
+  const map = {}, unmatched = [];
+  for (const r of (srcRows || [])) {
+    const same = bare.get(String(r.DeveloperName).toLowerCase()) || [];
+    map[r.Id] = exact.get(full(r)) || (same.length === 1 ? same[0] : null);
+    if (!map[r.Id]) unmatched.push((r.NamespacePrefix ? r.NamespacePrefix + '__' : '') + r.DeveloperName);
+  }
+  return { map, unmatched };
+}
 function sftkProbeLimits(all) {
   return { sample: 200,      // records per object (one Collections subrequest)
            maxSubs: 5,       // a composite takes 25 subrequests, but only 5 of them may be sObject Collections (or query) operations — every object level is one. The poison is a plain sObject POST and does not count. (Salesforce's documented limit; a 6-level request is refused whole with HTTP 400.)
@@ -2981,17 +3003,12 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
       const rtMap = {};
       if (rtIds.length) {
         const srcRt = await sfQuery(srcOrgUrl, srcSid,
-          `SELECT Id, DeveloperName FROM RecordType WHERE Id IN (${rtIds.map(id=>`'${id}'`).join(',')})`, false);
+          `SELECT Id, DeveloperName, NamespacePrefix FROM RecordType WHERE Id IN (${rtIds.map(id=>`'${id}'`).join(',')})`, false);
         const tgtRt = await sfQuery(tgtOrgUrl, tgtSid,
-          `SELECT Id, DeveloperName FROM RecordType WHERE SObjectType = '${objType}'`, false);
-        const tgtMap = {};
-        for (const r of (tgtRt.records || [])) tgtMap[r.DeveloperName] = r.Id;
-        const unmatchedRt = [];
-        for (const r of (srcRt.records || [])) {
-          const tgtRtId = tgtMap[r.DeveloperName] || null;
-          rtMap[r.Id] = tgtRtId;
-          if (!tgtRtId) unmatchedRt.push(r.DeveloperName);
-        }
+          `SELECT Id, DeveloperName, NamespacePrefix FROM RecordType WHERE SObjectType = '${objType}'`, false);
+        const rtm = sftkRecordTypeMap(srcRt.records, tgtRt.records);
+        Object.assign(rtMap, rtm.map);
+        const unmatchedRt = rtm.unmatched;
         if (unmatchedRt.length) {
           // a note, not a failure: the records are written, with the target's default record type (ℹ keeps the run's status honest)
           errors.push(`${objType}: ℹ record type(s) ${unmatchedRt.join(', ')} have no match in the target org — those records use the target's default record type.`);

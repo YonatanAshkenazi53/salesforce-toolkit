@@ -11,7 +11,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = f => readFileSync(join(root, f), 'utf8');
 const select = extractFunction('sftk-flowpause.js', 'sftkFlowPauseSelect');
 const FP = extractFunctions('sftk-flowpause.js',
-  ['_sftkFpLit', 'sftkFlowPauseSelect', 'sftkFlowPauseList', '_sftkFpMemory', 'sftkFlowPausedLeftovers', '_sftkFpSwitch', 'sftkFlowPauseOff', 'sftkFlowPauseOn'],
+  ['_sftkFpLit', 'sftkFlowPauseSelect', 'sftkFlowPauseList', '_sftkFpMemory', 'sftkFlowPausedLeftovers', 'sftkFlowPauseMaybeOff', '_sftkFpSwitch', 'sftkFlowPauseOff', 'sftkFlowPauseOn'],
   { 'sftk-write.js': ['sftkWriteVerified', '_sftkWriteVerifiedCore', 'sftkWriteVerifiedAll'] });
 
 const ORG = 'https://t.my.salesforce.com';

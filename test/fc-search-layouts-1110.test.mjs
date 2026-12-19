@@ -82,7 +82,7 @@ describe('the fix and the stale quick action', () => {
     expect(FC).toContain("const gone = !sftkSearchLayoutHits(now.inner, obj, field).some(h => h.tag === ed.tag);");
   });
   it('a quick action Salesforce still serves from its cache after a delete is not listed', () => {
-    expect(FC).toContain("query: `SELECT DeveloperName FROM QuickActionDefinition WHERE SobjectType = '${obj}'`");
+    expect(FC).toContain("query: `SELECT DeveloperName, NamespacePrefix FROM QuickActionDefinition WHERE SobjectType = '${obj}'`");
     expect(FC).toContain("for (const qa of qaHits) if (!have || have.has(bare(qa.name).toLowerCase())) add('QuickAction', qa.name, qa.label || qa.name);");
   });
 });

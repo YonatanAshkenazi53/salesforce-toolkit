@@ -94,7 +94,10 @@ function sftkFlowKindOf(triggerType, processType) {
 //              Flow version query the caller already runs. One source of
 //              truth instead of a second fragile one.
 // A namespaced definition is indexed under BOTH its bare DeveloperName and
-// ns__DeveloperName, so managed/feature flows still join. A flow the
+// ns__DeveloperName, so managed/feature flows still join; the bare name is
+// the org's OWN flow's whenever it has one (hunt 2026-12-19: a package flow
+// of the same name, read later, took the key, and the org's own row switched
+// the package's flow). A flow the
 // Tooling side cannot see keeps its row with defId null — shown but not
 // togglable, with the reason, rather than silently missing.
 function sftkFlowBulkRows(viewRows, defRows, versByApi) {
@@ -103,8 +106,9 @@ function sftkFlowBulkRows(viewRows, defRows, versByApi) {
   const defBy = new Map();
   for (const d of (defRows || [])) {
     if (!d || !d.DeveloperName) continue;
-    defBy.set(d.DeveloperName, d);
     if (d.NamespacePrefix) defBy.set(`${d.NamespacePrefix}__${d.DeveloperName}`, d);
+    const held = defBy.get(d.DeveloperName);
+    if (!held || (held.NamespacePrefix && !d.NamespacePrefix)) defBy.set(d.DeveloperName, d);
   }
   const out = [];
   for (const v of (viewRows || [])) {

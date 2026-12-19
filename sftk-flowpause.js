@@ -100,8 +100,25 @@ async function sftkFlowPausedLeftovers(orgUrl) {
   return _sftkFpMemory(null, sftkOrgKey(orgUrl));
 }
 
+// PURE. The flows of a switch-OFF pass that are not confirmed off and yet MAY be off: accepted by Salesforce and not
+// shown ON by the re-read, or sent with no clear answer (a timeout, a dropped connection, a 5xx). A definite refusal
+// (HTTP 4xx) switched nothing. The flows' twin of sftkVrPauseMaybeOff (hunt 2026-12-19: a failed re-read left flows
+// OFF in the target, unremembered, with no undo and no card). → [flow]
+function sftkFlowPauseMaybeOff(flows, results) {
+  return (flows || []).filter((f, k) => {
+    const x = (results || [])[k];
+    if (!x || x.ok) return false;
+    if (x.accepted) return !(x.verified && x.detail && x.detail.isOn === true);
+    if (x.resent === true) return true;
+    const t = String(x.text || '');
+    if (/HTTP 4[0-9][0-9]/.test(t)) return false;
+    return /timed out|timeout|failed to fetch|networkerror|network error|ERR_[A-Z_]+|connection|message port closed|context invalidated|no response|no answer|HTTP 5[0-9][0-9]/i.test(t);
+  });
+}
+
 // One switch pass: activeVersionNumber = version (0 = off) for each flow, then
-// ONE FlowDefinitionView re-read. Returns { done: [flow], failed: [text] }.
+// ONE FlowDefinitionView re-read. Returns { done: [flow], failed: [text],
+// maybe: [flow] } — maybe (a switch-OFF pass only): not confirmed off, yet possibly off.
 async function _sftkFpSwitch(sess, flows, wantOn, journal, send) {
   const bg = typeof send === 'function' ? send : sendBg;
   // confirmed-by: runReconcile's confirmation (the ⏸ step is listed in it) or the Deploy page's ▶ Switch back on dialog
@@ -125,13 +142,14 @@ async function _sftkFpSwitch(sess, flows, wantOn, journal, send) {
       const on = new Map((q.records || []).map(r => [r.DurableId, !!r.ActiveVersionId]));
       return flows.map(f => {
         const isOn = on.get(f.defId);
-        return { ok: isOn === wantOn, text: isOn === wantOn
+        return { ok: isOn === wantOn, detail: { isOn }, text: isOn === wantOn
           ? `${f.label} (${f.object}): switched ${wantOn ? `back ON at v${f.version}` : 'OFF'} — verified by re-reading the org`
           : `${f.label} (${f.object}): accepted, but the org still reads it ${isOn === undefined ? 'unknown' : isOn ? 'ON' : 'OFF'}` };
       });
     },
   });
-  return { done: flows.filter((f, k) => batch.results[k] && batch.results[k].ok), failed: batch.results.filter(r => !r.ok).map(r => r.text) };
+  return { done: flows.filter((f, k) => batch.results[k] && batch.results[k].ok), failed: batch.results.filter(r => !r.ok).map(r => r.text),
+    maybe: wantOn ? [] : sftkFlowPauseMaybeOff(flows, batch.results) };
 }
 
 // ⏸ Switch the flows off for a run. All must be confirmed off, or the ones that
@@ -139,24 +157,29 @@ async function _sftkFpSwitch(sess, flows, wantOn, journal, send) {
 async function sftkFlowPauseOff(sess, flows, send) {
   const orgKey = sftkOrgKey(sess.orgUrl);
   const journal = sftkHistoryBegin({ tool: 'Deploy', title: `⏸ ${flows.length} record-triggered flow(s) paused for a deployment — ${orgLabel(sess.orgUrl)}`, orgUrl: sess.orgUrl });
-  let r = { done: [], failed: [] };
+  let r = { done: [], failed: [], maybe: [] };
+  // every flow that is off or MAY be off: remembered, given an undo step, and switched back on if the run cannot start
+  let touched = [];
   try {
     r = await _sftkFpSwitch(sess, flows, false, journal, send);
+    touched = [...r.done, ...(r.maybe || [])];
     // remembered BEFORE the run writes — a closed tab must not lose them
-    if (r.done.length) await _sftkFpMemory(m => { for (const f of r.done) m[f.apiName] = { version: f.version, defId: f.defId, label: f.label, object: f.object, at: new Date().toISOString() }; return m; }, orgKey);
+    if (touched.length) await _sftkFpMemory(m => { for (const f of touched) m[f.apiName] = { version: f.version, defId: f.defId, label: f.label, object: f.object, at: new Date().toISOString() }; return m; }, orgKey);
   } finally {
     await sftkHistoryEnd(journal, {
-      undo: r.done.length ? { steps: r.done.map(f => ({
+      undo: touched.length ? { steps: touched.map(f => ({
         describe: `${f.label} (${f.object}): switch back ON at v${f.version}`,
         // verified-by: sftkHistoryUndo runs this step through sftkWriteVerified with the re-read below
         msg: { type: 'SF_PATCH', path: `services/data/v62.0/tooling/sobjects/FlowDefinition/${f.defId}`, body: { Metadata: { activeVersionNumber: f.version } } },
         verify: { query: `SELECT ActiveVersionId FROM FlowDefinitionView WHERE DurableId = ${_sftkFpLit(f.defId)}`, tooling: false, pick: 'records.0', field: 'ActiveVersionId', notNull: true,
           text: { ok: `${f.label}: back ON at v${f.version} — verified by re-reading the org`, bad: `${f.label}: accepted, but the org still reads it OFF` } },
-      })), note: 'the run switches them back on by itself when it ends — use this only if that did not happen' } : { none: 'no flow was confirmed switched off' },
+      })), note: (r.maybe || []).length
+        ? `the run switches them back on by itself when it ends — use this only if that did not happen. Not confirmed off, but possibly off: ${r.maybe.map(f => f.label).join(', ')}`
+        : 'the run switches them back on by itself when it ends — use this only if that did not happen' } : { none: 'no flow was switched off' },
     });
   }
   if (r.failed.length) {
-    const back = r.done.length ? await sftkFlowPauseOn(sess, r.done, send) : { done: [], failed: [] };
+    const back = touched.length ? await sftkFlowPauseOn(sess, touched, send) : { done: [], failed: [] };
     return { ok: false, off: [], failed: r.failed, restored: back.done, restoreFailed: back.failed };
   }
   return { ok: true, off: r.done, failed: [] };

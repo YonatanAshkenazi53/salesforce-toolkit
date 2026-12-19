@@ -2660,14 +2660,14 @@ const DependencyMap = (() => {
       })), {
         journal,
         verifyAll: async results => {
-          const names = plan.jobs.filter((j, k) => results[k] && results[k].accepted).map(j => j.apiName);
+          const names = plan.jobs.filter((j, k) => results[k] && results[k].accepted).map(j => j.defId);   // by the definition's Id: the view's ApiName carries no namespace, so a package flow read as "unknown (not listed)" and one name could answer for two flows (hunt 2026-12-19)
           if (!names.length) return [];
-          const q = await depBg({ type: 'SF_QUERY', tooling: false, orgUrl: org.orgUrl, sid: org.sid, _silentError: true,
-            query: `SELECT ApiName, ActiveVersionId, IsActive FROM FlowDefinitionView WHERE ApiName IN (${names.map(n => `'${String(n).replace(/'/g, "\\'")}'`).join(',')})` });
+          const q = await depBg({ type: 'SF_QUERY_ALL', tooling: false, orgUrl: org.orgUrl, sid: org.sid, _silentError: true,
+            query: `SELECT DurableId, ActiveVersionId, IsActive FROM FlowDefinitionView WHERE DurableId IN (${names.map(n => `'${String(n).replace(/'/g, "\\'")}'`).join(',')})` });
           if (!q || q.error) throw new Error((q && q.error) || 'no answer');
-          const nowActive = new Map((q.records || []).map(r => [r.ApiName, !!r.ActiveVersionId]));
+          const nowActive = new Map((q.records || []).map(r => [r.DurableId, !!r.ActiveVersionId]));
           return plan.jobs.map(j => {
-            const isOn = nowActive.get(j.apiName);
+            const isOn = nowActive.get(j.defId);
             return { ok: isOn === wantOn, text: isOn === wantOn ? `${j.label}: switched ${wantOn ? 'ON' : 'OFF'} — verified by re-reading the org`
               : `${j.label}: the switch was accepted but the org still reads it ${isOn === undefined ? 'unknown (not listed)' : (isOn ? 'ON' : 'OFF')} — nothing to rely on here, check it in Setup` };
           });
@@ -2698,7 +2698,7 @@ const DependencyMap = (() => {
           // verified-by: sftkHistoryUndo runs this step through sftkWriteVerified with the re-read below
           msg: { type: 'SF_PATCH', path: `services/data/v62.0/tooling/sobjects/FlowDefinition/${j.defId}`,
             body: { Metadata: { activeVersionNumber: wantOn ? 0 : prev } } },
-          verify: { query: `SELECT ActiveVersionId FROM FlowDefinitionView WHERE ApiName = '${soql(j.apiName)}'`, tooling: false,
+          verify: { query: `SELECT ActiveVersionId FROM FlowDefinitionView WHERE DurableId = '${soql(j.defId)}'`, tooling: false,
             pick: 'records.0', field: 'ActiveVersionId', ...(wantOn ? { equals: null } : { notNull: true }),
             text: { ok: `${j.label}: switched ${wantOn ? 'OFF' : `ON at v${prev}`} — verified by re-reading the org`,
                     bad: `${j.label}: accepted by Salesforce, but the org still reads it ${wantOn ? 'ON' : 'OFF'}` } },

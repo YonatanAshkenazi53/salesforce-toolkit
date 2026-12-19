@@ -292,6 +292,12 @@ function sftkUndoVerifyEval(spec, answer) {
     return { ok, text: ok ? (t.ok || '') : (t.bad || 'accepted by Salesforce, but the org still shows the old state') };
   }
   let v = _sftkHistPick(answer, s.pick || 'records');
+  // holds: [{ text, n }] — each text stands at least n times in the picked part (a report's columns and filters, 2026-12-19)
+  if (Array.isArray(s.holds)) {
+    const js = v == null ? '' : JSON.stringify(v);
+    const ok = !!js && s.holds.every(h => js.split(JSON.stringify(String(h.text))).length - 1 >= h.n);
+    return { ok, text: ok ? (t.ok || '') : (t.bad || 'accepted by Salesforce, but the org still shows the old state') };
+  }
   const conds = Array.isArray(s.where) ? s.where.filter(w => w && w.field) : (s.where && s.where.field ? [s.where] : []);
   if (conds.length) {
     const loose = s => String(s).replace(/\r\n?/g, '\n').replace(/[ \t]+$/gm, '').trim();

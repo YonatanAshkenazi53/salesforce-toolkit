@@ -18,10 +18,10 @@ const between = (a, b) => { const i = SRC.indexOf(a); expect(i, a).toBeGreaterTh
 describe('applyFlowBulk — verified by re-reading the org', () => {
   const fn = between('async function applyFlowBulk(', '// ── API VERSIONS, ACROSS ORGS');
   it('re-reads FlowDefinitionView for the switched flows before reporting', () => {
-    expect(fn).toMatch(/SELECT ApiName, ActiveVersionId, IsActive FROM FlowDefinitionView WHERE ApiName IN \(/);
+    expect(fn).toMatch(/SELECT DurableId, ActiveVersionId, IsActive FROM FlowDefinitionView WHERE DurableId IN \(/);
     expect(fn).toMatch(/tooling: false/);
     // the re-read sits between the PATCH loop and the remember step
-    const i = fn.indexOf('FROM FlowDefinitionView WHERE ApiName IN');
+    const i = fn.indexOf('FROM FlowDefinitionView WHERE DurableId IN');
     expect(i).toBeLessThan(fn.indexOf('_fbRememberSave(org.key'));
     expect(i).toBeGreaterThan(fn.indexOf("body: { Metadata: { activeVersionNumber: j.version } }"));
   });

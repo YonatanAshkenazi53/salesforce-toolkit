@@ -867,17 +867,19 @@ function fcPkgOfState(manageableState, namespacePrefix) {
 }
 // The kinds of the dependency index whose Tooling object answers NamespacePrefix + ManageableState (checked 2026-12-09).
 const FC_PKG_KINDS = new Set(['ApexClass', 'ApexTrigger', 'ApexPage', 'ApexComponent', 'FlexiPage', 'Layout', 'ValidationRule', 'WorkflowRule', 'CustomField',
-  'CompactLayout', 'FieldSet', 'QuickActionDefinition', 'RecordType', 'WebLink', 'AuraDefinitionBundle', 'LightningComponentBundle', 'EmailTemplate']);
+  'CompactLayout', 'FieldSet', 'QuickActionDefinition', 'RecordType', 'WebLink', 'AuraDefinitionBundle', 'LightningComponentBundle', 'EmailTemplate',
+  'WorkflowFieldUpdate', 'WorkflowAlert', 'WorkflowOutboundMessage', 'PathAssistant']);   // these four checked 2026-12-19
 // PURE. A list view answers no ManageableState, only its own NamespacePrefix: it came with a package when it has
 // one that is not the org's own ('' = the org's view; in a packaging org the org's own views carry its namespace).
 // PURE. The package a component belongs to, read from its full name ("Obj.ns__Name", "ns__Name"): a name of the
 // org's own cannot hold two underscores in a row, so "ns__" before the name is a namespace. For the rows a scan leg
 // adds by NAME (compact layouts, validation rules, approval processes …), which no Tooling id says it for (hunt
 // 2026-12-18: the packaged compact layout "Default Animal View" was listed with Remove and Delete, as the org's own).
-const FC_PKG_BY_NAME = new Set(['CompactLayout', 'ValidationRule', 'ValidationRuleInactive', 'ApprovalProcess', 'DuplicateRule']);
+const FC_PKG_BY_NAME = new Set(['CompactLayout', 'ValidationRule', 'ValidationRuleInactive', 'ApprovalProcess', 'DuplicateRule',
+  'QuickAction', 'MatchingRule', 'CustomMetadataRecord', 'CustomMetadataText']);
 function fcPkgOfFullName(fullName, orgNs) {
   const s = String(fullName || ''), member = s.includes('.') ? s.slice(s.lastIndexOf('.') + 1) : s;
-  const core = member.replace(/__(c|mdt|e|b|x|r|pc|pr|kav|ka|share|history|feed|tag)$/i, '');
+  const core = member.replace(/__(c|mdt|e|b|x|r|pc|pr|kav|ka|share|history|feed|tag)$/, '');   // as Salesforce writes them, in lower case: ns__R is a component named R
   const i = core.indexOf('__');
   return i > 0 && /^[A-Za-z][A-Za-z0-9_]*$/.test(core.slice(0, i)) ? fcListViewPkg(core.slice(0, i), orgNs) : '';
 }
@@ -1068,6 +1070,31 @@ function fcUndoLines(list) {
 }
 // May a row of this kind be counted under "to edit or delete here"? Not a kind fixed in one step (counted as
 // fixable), and not one that goes with the field (nothing to do). The row's own delete spec decides the rest. PURE.
+// What a failed single ↩ Undo says: refused whole (try again) or run in part (the org did change). PURE.
+function fcUndoErrText(r) {
+  const why = String((r && r.text) || 'no answer').replace(/[.\s]+$/, '');
+  return r && r.written
+    ? `The undo ran in part: ${why}. The list is read again now; open History for the step that was refused.`
+    : `The undo did not go through: ${why}.`;
+}
+// Text that the fix took out of a report's metadata, with how often each stood there before: the undo is verified by
+// finding them all again (hunt 2026-12-19: it had no re-read, so an accepted undo was always reported as failed).
+// → [{ text, n }]. PURE.
+function fcRemovedTexts(before, after) {
+  const count = o => {
+    const m = new Map();
+    const walk = v => {
+      if (typeof v === 'string') { if (v) m.set(v, (m.get(v) || 0) + 1); }
+      else if (Array.isArray(v)) v.forEach(walk);
+      else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) { if (/__c\b|\./.test(k)) m.set(k, (m.get(k) || 0) + 1); walk(x); }
+    };
+    walk(o);
+    return m;
+  };
+  const b = count(before), a = count(after), out = [];
+  for (const [text, n] of b) if ((a.get(text) || 0) < n) out.push({ text, n });
+  return out;
+}
 function fcKindHasOwnWay(cfg) {
   return !!cfg && !cfg.fixable && !cfg.goes;
 }
@@ -3046,8 +3073,8 @@ const FieldCleaner = (() => {
       // org"). The hits are checked against the Tooling list, which is live; an unanswered check keeps them.
       if (qaHits.length) {
         const live = await bg({ type: 'SF_QUERY_ALL', orgUrl: _orgUrl, sid: _sid, tooling: true, _suppressError: true,
-          query: `SELECT DeveloperName FROM QuickActionDefinition WHERE SobjectType = '${obj}'` });
-        const have = live && !live.error ? new Set((live.records || []).map(r => String(r.DeveloperName || '').toLowerCase())) : null;
+          query: `SELECT DeveloperName, NamespacePrefix FROM QuickActionDefinition WHERE SobjectType = '${obj}'` });
+        const have = live && !live.error ? new Set((live.records || []).map(r => ((r.NamespacePrefix ? r.NamespacePrefix + '__' : '') + String(r.DeveloperName || '')).toLowerCase())) : null;   // a package's action is named ns__X here (hunt 2026-12-19: it was dropped as deleted)
         for (const qa of qaHits) if (!have || have.has(bare(qa.name).toLowerCase())) add('QuickAction', qa.name, qa.label || qa.name);
       }
     } catch (e) { miss('quick actions', e); }
@@ -3060,7 +3087,7 @@ const FieldCleaner = (() => {
       msg('Scanning matching rules…');
       // 2026-11-14 (release QA): read through sfQ, which THROWS on an error or an incomplete answer so miss() says the
       // leg — a bare bg() here turned a failed read into 'no matching rule' and unlocked Delete Field.
-      const mriRes = await sfQ(`SELECT Id, Field, MatchingRuleId, MatchingRule.DeveloperName, MatchingRule.MasterLabel ` +
+      const mriRes = await sfQ(`SELECT Id, Field, MatchingRuleId, MatchingRule.DeveloperName, MatchingRule.MasterLabel, MatchingRule.NamespacePrefix ` +
                `FROM MatchingRuleItem WHERE MatchingRule.SobjectType = '${obj}'`, false);
       {
         for (const it of (mriRes?.records || [])) {
@@ -3068,7 +3095,8 @@ const FieldCleaner = (() => {
           const f = String(it.Field || '').toLowerCase();
           if (f === fieldLc || f.endsWith('.' + fieldLc) || (fid15 && f.startsWith(fid15))) {
             add('MatchingRule', it.MatchingRuleId,
-                it.MatchingRule?.MasterLabel || it.MatchingRule?.DeveloperName || it.MatchingRuleId);
+                it.MatchingRule?.MasterLabel || it.MatchingRule?.DeveloperName || it.MatchingRuleId,
+                { _fullName: sftkFcNsFullName(obj, it.MatchingRule?.DeveloperName || '', it.MatchingRule?.NamespacePrefix) });   // its package is read from this name below
           }
         }
       }
@@ -3263,9 +3291,9 @@ const FieldCleaner = (() => {
         }
         if (found.length) {
           const objs = [...new Set(found.map(x => x.child))];
-          const ids = (await sfQ(`SELECT Id, DeveloperName, SobjectType FROM ListView WHERE SobjectType IN (${objs.map(o => `'${String(o).replace(/'/g, "\\'")}'`).join(',')})`, false))?.records || [];
+          const ids = (await sfQ(`SELECT Id, DeveloperName, SobjectType, NamespacePrefix FROM ListView WHERE SobjectType IN (${objs.map(o => `'${String(o).replace(/'/g, "\\'")}'`).join(',')})`, false))?.records || [];
           for (const x of found) {
-            const row = ids.find(v => String(v.SobjectType).toLowerCase() === String(x.child).toLowerCase() && String(v.DeveloperName).toLowerCase() === String(x.dev).toLowerCase());
+            const row = ids.find(v => String(v.SobjectType).toLowerCase() === String(x.child).toLowerCase() && ((v.NamespacePrefix ? v.NamespacePrefix + '__' : '') + v.DeveloperName).toLowerCase() === String(x.dev).toLowerCase());
             if (row) add('ListView', row.Id, `${x.label} (a view of ${x.child})`);
             else miss('list views of child objects', new Error(`the view “${x.label}” of ${x.child} names the field, but its record was not found`));
           }
@@ -3366,18 +3394,30 @@ const FieldCleaner = (() => {
     // setting of a package refuses the query and is passed over.
     if (L.customSettings) try {
       msg('Scanning custom settings…');
-      const sets = (await sfQ('SELECT QualifiedApiName, Label FROM EntityDefinition WHERE IsCustomSetting = true ORDER BY QualifiedApiName LIMIT 200', false))?.records || [];
+      const sets = (await sfQ('SELECT QualifiedApiName, Label FROM EntityDefinition WHERE IsCustomSetting = true ORDER BY QualifiedApiName', false))?.records || [];
       const MAXS = 30;
       let i = 0;
       for (const st of sets.slice(0, MAXS)) {
         msg(`Scanning custom settings… ${++i}/${Math.min(sets.length, MAXS)}`);
-        const r = await bg({ type: 'SF_QUERY', orgUrl: _orgUrl, sid: _sid, tooling: false, _suppressError: true, _silentError: true, query: `SELECT Id, Name, FIELDS(CUSTOM) FROM ${st.QualifiedApiName} LIMIT 200` });
-        for (const row of ((r && !r.error && r.records) || [])) {
+        // FIELDS(CUSTOM) answers 200 rows at most, so a longer setting is read on by Id, up to 25 pages; what is left
+        // is said (hunt 2026-12-19: rows past 200 were neither read nor mentioned)
+        const all = [];
+        let more = false;
+        for (let page = 0, last = ''; page < 25; page++) {
+          const r = await bg({ type: 'SF_QUERY', orgUrl: _orgUrl, sid: _sid, tooling: false, _suppressError: true, _silentError: true, query: `SELECT Id, Name, FIELDS(CUSTOM) FROM ${st.QualifiedApiName}${last ? ` WHERE Id > '${last}'` : ''} ORDER BY Id LIMIT 200` });
+          if (!r || r.error) { more = all.length > 0; break; }
+          all.push(...(r.records || []));
+          more = (r.records || []).length === 200;
+          if (!more) break;
+          last = r.records[199].Id;
+        }
+        if (more) add('CustomSettingRecord', `cs_unread_${st.QualifiedApiName}`, `${st.Label || st.QualifiedApiName}: only its first ${all.length.toLocaleString('en-US')} records were read — search the rest for the field’s name in Setup → Custom Settings → Manage`);
+        for (const row of all) {
           const cols = Object.entries(row).filter(([k, v]) => k !== 'attributes' && k !== 'Id' && typeof v === 'string' && re.test(v)).map(([k]) => k);
           if (cols.length) { add('CustomSettingRecord', row.Id, `${st.Label || st.QualifiedApiName} · ${row.Name || row.Id} (${cols.join(', ')})`); _csRows.set(String(row.Id).slice(0, 15), { sobject: st.QualifiedApiName, cols }); }
         }
       }
-      if (sets.length > MAXS) add('CustomSettingRecord', 'cs_unread_more', `${sets.length - MAXS} more custom settings were not read — the scan reads the first ${MAXS}`);
+      if (sets.length > MAXS) add('CustomSettingRecord', 'cs_unread_more', `${sets.length - MAXS} more custom setting${sets.length - MAXS === 1 ? ' was' : 's were'} not read — the scan reads the first ${MAXS}; look in Setup → Custom Settings for the field’s name in the rest`);
     } catch (e) { miss('custom settings', e); }
 
     // 12. Lead field mapping — a mapped Lead field AND its Account/Contact/
@@ -3500,7 +3540,8 @@ const FieldCleaner = (() => {
 
     if (L.validationRulesOff) try {
       msg('Scanning inactive validation rules…');
-      const rows = (await sfQ(`SELECT Id, ValidationName FROM ValidationRule WHERE EntityDefinition.QualifiedApiName = '${obj}' AND Active = false`, true))?.records || [];
+      const rows = ((await sfQ(`SELECT Id, ValidationName, NamespacePrefix, ManageableState FROM ValidationRule WHERE EntityDefinition.QualifiedApiName = '${obj}' AND Active = false`, true))?.records || [])
+        .filter(r => !fcPkgOfState(r.ManageableState, r.NamespacePrefix));   // a package's own rule is listed by the package leg below, with its mark (hunt 2026-12-19: it stood here too, as the org's own)
       await eachMetadata('ValidationRule', rows, m => re.test(String(m.errorConditionFormula || '')) || sameField(m.errorDisplayField),
         'ValidationRuleInactive', r => `${r.ValidationName} (inactive)`, 'inactive validation rules');
     } catch (e) { miss('inactive validation rules', e); }
@@ -3539,7 +3580,7 @@ const FieldCleaner = (() => {
           });
         }
       };
-      const vr = (await sfQ(`SELECT Id, ValidationName, NamespacePrefix, Active FROM ValidationRule WHERE EntityDefinition.QualifiedApiName = '${obj}' AND NamespacePrefix != null`, true))?.records || [];
+      const vr = ((await sfQ(`SELECT Id, ValidationName, NamespacePrefix, ManageableState, Active FROM ValidationRule WHERE EntityDefinition.QualifiedApiName = '${obj}' AND NamespacePrefix != null`, true))?.records || []).filter(r => fcPkgOfState(r.ManageableState, r.NamespacePrefix));
       await pk('ValidationRule', vr, m => re.test(String(m.errorConditionFormula || '')) || sameField(m.errorDisplayField),
         'ValidationRule', r => r.ValidationName + (r.Active === false ? ' (inactive)' : ''), 'the package’s validation rules');
       const lay = (await sfQ(`SELECT Id, Name, NamespacePrefix FROM Layout WHERE EntityDefinition.QualifiedApiName = '${obj}' AND NamespacePrefix != null`, true))?.records || [];
@@ -3551,7 +3592,7 @@ const FieldCleaner = (() => {
     // installed flow), so each kind is asked for its ManageableState. A kind that cannot be asked keeps its rows unmarked.
     try {
       const byType = new Map();
-      for (const d of (existingDeps || [])) if (d && !d._pkg && FC_PKG_KINDS.has(d.MetadataComponentType) && /^[a-zA-Z0-9]{15,18}$/.test(String(d.MetadataComponentId || ''))) {
+      for (const d of [...(existingDeps || []), ...hits]) if (d && !d._pkg && FC_PKG_KINDS.has(d.MetadataComponentType) && /^[a-zA-Z0-9]{15,18}$/.test(String(d.MetadataComponentId || ''))) {
         if (!byType.has(d.MetadataComponentType)) byType.set(d.MetadataComponentType, []);
         byType.get(d.MetadataComponentType).push(d);
       }
@@ -4117,10 +4158,9 @@ const FieldCleaner = (() => {
             describe: `Put "${reportName}" report back the way it was before this fix`,
             // verified-by: sftkHistoryUndo runs this step through sftkWriteVerified with the re-read below
             msg: { type: 'SF_PATCH', path: `services/data/v62.0/analytics/reports/${reportId}`, body: { reportMetadata: d.reportMetadata } },
-            // Salesforce's Analytics REST API offers no SOQL read for report
-            // metadata (only this describe endpoint, which the undo runner's
-            // query-only re-read cannot call) \u2014 accepted, not re-read.
-            verify: null,
+            // re-read through the report's describe: every column, filter or grouping the fix took out is back
+            verify: { path: `services/data/v62.0/analytics/reports/${reportId}/describe`, pick: 'reportMetadata', holds: fcRemovedTexts(d.reportMetadata, res.meta),
+              text: { ok: `"${reportName}": back the way it was — verified by re-reading the report`, bad: `"${reportName}": accepted by Salesforce, but the report still lacks what the fix took out — open it and check` } },
           }] }
         : { none: 'nothing was accepted by Salesforce, so there is nothing to undo' } });
     }
@@ -4136,6 +4176,20 @@ const FieldCleaner = (() => {
         </div>`;
   }
 
+  // The list drawn again because rows JOINED it (a late answer of Salesforce, the report scan, the text scan). What the
+  // user did on it stays (hunt 2026-12-19): a row already fixed is not brought back as open work, and an ✎ editor
+  // with text in it is moved into the new list as it is — the typed XML was wiped by an answer that came minutes later.
+  async function _redrawJoined(scan) {
+    const fixed = new Set([...document.querySelectorAll('#fcResults .fc-item-fixed')].map(e => e.id.replace(/^fcItem_/, '')));
+    // a fixed flow card stands for every version of that flow the index listed
+    for (const c of _flowCards) if (fixed.has(c.primaryId)) c.versions.forEach(v => fixed.add(v.id));
+    scan.deps = scan.deps.filter(d => !fixed.has(String(d.MetadataComponentId)));
+    const open = [...document.querySelectorAll('#fcResults .fc-xml-panel')].filter(p => p.querySelector('.fc-xml-editor'));
+    const focus = document.activeElement;
+    await renderResults(scan.deps, scan.fieldId);
+    for (const p of open) { const at = eid(p.id); if (at && at !== p) at.replaceWith(p); }
+    if (focus && focus.isConnected && open.some(p => p.contains(focus))) focus.focus();
+  }
   async function renderResults(allDeps, fieldId) {
     const results = eid('fcResults');
     if (!results) return;
@@ -4356,6 +4410,7 @@ const FieldCleaner = (() => {
     html = html.replace('<!--FC_GATE-->', () => gateHtml);
 
     results.innerHTML = html;
+    if (_copyState) renderCopyValues();   // a comparison already made is drawn into the new list (hunt 2026-12-19: the box went blank)
     if (pkgNs) checkEnableDelete();   // a packaged field: the delete stays locked and the note says why
     else if (autoCount > 0 && blockerTotal === 0 && fcScopeNorm(_lastScan && _lastScan.scope) !== 'mentions') checkEnableDelete();   // only "might break" rows may be open: see _openRowSplit
     _wireFolds(results);
@@ -4523,7 +4578,8 @@ const FieldCleaner = (() => {
                 query: `SELECT PermissionsRead, PermissionsEdit FROM FieldPermissions WHERE Id = '${flsId}'` });
               if (!q || q.error) return { ok: false, text: null };
               const row = (q.records || [])[0];
-              return { ok: !!row && !row.PermissionsRead && !row.PermissionsEdit, text: null };
+              // Salesforce deletes a grant with neither Read nor Edit: no row left IS the strip (hunt 2026-12-19)
+              return { ok: !row || (!row.PermissionsRead && !row.PermissionsEdit), text: null };
             },
           });
         } finally {
@@ -4546,6 +4602,7 @@ const FieldCleaner = (() => {
           if (row) { row.classList.add('fc-fls-stripped'); btn.replaceWith(Object.assign(document.createElement('span'), { textContent: '✅ stripped', className: 'fc-fls-done' })); }
         } else {
           btn.disabled = false; btn.textContent = '❌ retry';
+          _friendlyErrorUnder(btn, (wr.raw && wr.raw.error) || 'the org still shows the access, or could not be re-read — check it in Setup → Object Manager → the field → Set Field-Level Security');
         }
       });
     });
@@ -4902,7 +4959,7 @@ const FieldCleaner = (() => {
     // the fresh hits of a fixable kind join the list above, which is drawn again (and this box with it)
     s.joined = await _sweepJoin(s);
     if (_orgSweep !== s) return;
-    if (s.joined) await renderResults(_lastScan.deps, _lastScan.fieldId); else renderOrgSweep();
+    if (s.joined) await _redrawJoined(_lastScan); else renderOrgSweep();
   }
 
   // ── 📊 The report sweep (opt-in) ─────────────────────────────────────────
@@ -5021,12 +5078,8 @@ const FieldCleaner = (() => {
       RefMetadataComponentId: null, RefMetadataComponentName: field, _supplemental: true }));
     s.added = rows.length;
     if (rows.length && _lastScan) {
-      // rows already fixed in this session are not brought back as open work
-      const fixed = new Set([...document.querySelectorAll('#fcResults .fc-item-fixed')].map(e => e.id.replace(/^fcItem_/, '')));
-      // a fixed flow card stands for every version of that flow the index listed
-      for (const c of _flowCards) if (fixed.has(c.primaryId)) c.versions.forEach(v => fixed.add(v.id));
-      _lastScan.deps = [..._lastScan.deps.filter(d => !fixed.has(String(d.MetadataComponentId))), ...rows];
-      await renderResults(_lastScan.deps, _lastScan.fieldId);     // draws this panel again from _rptScan
+      _lastScan.deps = [..._lastScan.deps, ...rows];
+      await _redrawJoined(_lastScan);     // draws this panel again from _rptScan
     } else renderReportScan();
   }
 
@@ -9648,7 +9701,7 @@ const FieldCleaner = (() => {
       try { joined = await _askJoin(scan, fcAskVerdict(r, 1).lines); } catch (_) { /* the box still names them */ }
     }
     if (_lastScan !== scan) return;
-    if (joined) { await renderResults(scan.deps, scan.fieldId); return; }       // draws the box again from scan.ask
+    if (joined) { await _redrawJoined(scan); return; }       // draws the box again from scan.ask
     _paintAsk(ask);
   }
   async function _askJoin(scan, lines) {
@@ -10605,6 +10658,8 @@ const FieldCleaner = (() => {
     const q = s => String(s).replace(/'/g, "\\'");
     const g = await bg({ type: 'SF_TOOLING_GET', orgUrl: _orgUrl, sid: _sid, sobject: spec.tooling, id: componentId, _suppressError: true });
     if (!g || g.error) throw new Error(`"${fullName}" could not be read (${_feText((g && g.error) || 'no answer')}) — nothing is changed without a restore point`);
+    // the component's own namespace: a package's class of the same name answered too, and the org's own read as "still there" (hunt 2026-12-19)
+    const nsIs = ` AND NamespacePrefix = ${g.NamespacePrefix ? `'${q(g.NamespacePrefix)}'` : 'null'}`;
     if (spec.code) {
       if (typeof g[spec.code] !== 'string') throw new Error(`the source of "${fullName}" could not be read — nothing is changed without a restore point`);
       // only a Visualforce page or component carries a <label>; an Apex class or trigger with one is refused (live 2026-11-07: the class restore failed on it)
@@ -10618,8 +10673,8 @@ const FieldCleaner = (() => {
       const file = `${fullName}.${spec.suffix}`;
       const sources = [{ path: `${spec.folder}/${file}`, file, source: g[spec.code] }];
       const build = srcs => sftkMdCodeFiles(type, fullName, (srcs[0] || {}).source, g.ApiVersion, extra);
-      return { sources, files: build(sources), build, byName: `SELECT Id FROM ${spec.tooling} WHERE Name = '${q(fullName)}'`,
-        verifyOf: (path, source) => ({ query: `SELECT Id, ${spec.code} FROM ${spec.tooling} WHERE Name = '${q(fullName)}'`, tooling: true, pick: 'records', where: { field: spec.code, equals: source, loose: true } }) };
+      return { sources, files: build(sources), build, byName: `SELECT Id FROM ${spec.tooling} WHERE Name = '${q(fullName)}'${nsIs}`,
+        verifyOf: (path, source) => ({ query: `SELECT Id, ${spec.code} FROM ${spec.tooling} WHERE Name = '${q(fullName)}'${nsIs}`, tooling: true, pick: 'records', where: { field: spec.code, equals: source, loose: true } }) };
     }
     let resources = [], verifyOf;
     if (spec.bundle === 'lwc') {
@@ -10638,7 +10693,7 @@ const FieldCleaner = (() => {
     const meta = { apiVersion: m.apiVersion || g.ApiVersion, isExposed: m.isExposed, masterLabel: m.masterLabel || g.MasterLabel, description: m.description || g.Description,
       targets: m.targets, targetConfigs: m.targetConfigs };   // an LWC's placements go back too (2026-11-14)
     const build = srcs => sftkMdBundleFiles(type, fullName, srcs.map(s => ({ path: s.path, source: s.source })), meta);
-    return { sources: resources, files: build(resources), build, byName: `SELECT Id FROM ${spec.tooling} WHERE DeveloperName = '${q(fullName)}'`, verifyOf };
+    return { sources: resources, files: build(resources), build, byName: `SELECT Id FROM ${spec.tooling} WHERE DeveloperName = '${q(fullName)}'${nsIs}`, verifyOf };
   }
   // A text diff (code, not XML): the same fold as the XML diff, on the raw lines.
   function _textDiffHtml(before, after) {
@@ -11497,6 +11552,7 @@ const FieldCleaner = (() => {
   function _fcSubject() { return _selObj && _selField ? `${_selObj.api}.${_selField.api}` : ''; }
   // every History entry this tool begins is stamped with the picked field (sftkHistoryBegin asks; no call site names it)
   if (typeof sftkHistorySubjectFor === 'function') sftkHistorySubjectFor('Field Cleaner', _fcSubject);
+  let _undoOneErr = null;   // { subj, id, text } of the last single ↩ Undo that failed
   let _undoAllBusy = false, _undoAllNote = null, _undoAllWired = false;
   function _undoAllSummary(res) {
     const bad = res.failed.length, left = res.total - res.ran;
@@ -11520,21 +11576,28 @@ const FieldCleaner = (() => {
     if (doneHtml !== undefined) _undoAllNote = doneHtml ? { subj, n: list.length, html: doneHtml } : null;
     else if (_undoAllNote && (_undoAllNote.subj !== subj || _undoAllNote.n !== list.length)) _undoAllNote = null;
     doneHtml = _undoAllNote ? _undoAllNote.html : '';
-    if (!list.length && !doneHtml) { host.innerHTML = ''; return; }
+    if (_undoOneErr && _undoOneErr.subj !== subj) _undoOneErr = null;
+    if (!list.length && !doneHtml && !_undoOneErr) { host.innerHTML = ''; return; }
     host.innerHTML = `<div class="fc-undoall">${list.length ? `<span class="fc-undoall-txt">↩ <b>${list.length}</b> change${list.length === 1 ? '' : 's'} made here for <code>${esc(subj)}</code> can be undone.</span>
       <button type="button" class="btn btn-secondary btn-sm" id="fcUndoAllBtn" title="Takes every one of them back, newest first — one confirmation; each step is re-read from the org">↩ Undo all ${list.length}</button>` : ''}
       ${list.length ? `<ol class="fc-undoall-each">${fcUndoLines(list).map(l => `<li class="fc-undoall-li"><span class="fc-undoall-what">${esc(l.title)}</span>${l.when ? `<span class="fc-undoall-when">${esc(l.when)}</span>` : ''}<button type="button" class="btn btn-secondary btn-sm fc-undoall-one" data-undo-id="${esc(l.id)}" title="Takes only this change back — it asks first, each step is re-read from the org, and the list is scanned again">↩ Undo</button></li>`).join('')}</ol>` : ''}
-      ${doneHtml || ''}</div>`;
+      ${_undoOneErr ? `<div class="fc-undoall-err">${esc(_undoOneErr.text)}</div>` : ''}${doneHtml || ''}</div>`;
     eid('fcUndoAllBtn')?.addEventListener('click', () => undoAllForField(list, subj));
     // one change of the list, on its own: the rows fixed before a re-scan have no row left to carry their ↩ Undo
     host.querySelectorAll('.fc-undoall-one').forEach(b => b.addEventListener('click', async () => {
       if (_undoAllBusy) return;
+      _undoOneErr = null;
       host.querySelectorAll('.fc-undoall-one').forEach(x => { x.disabled = true; });
       const r = await sftkHistoryUndo(b.dataset.undoId, {});
       host.querySelectorAll('.fc-undoall-one').forEach(x => { x.disabled = false; });
       if (!r || r.cancelled) return;
-      if (!r.ok) { const li = b.closest('li'); if (li) { let e = li.querySelector('.fc-undoall-err'); if (!e) { e = document.createElement('div'); e.className = 'fc-undoall-err'; li.appendChild(e); } e.textContent = `The undo did not finish: ${r.text || 'no answer'}. Nothing else was changed; try again, or open History.`; } return; }
-      await renderUndoAll();
+      if (!r.ok) {
+        // kept outside the list: the undo writes to History, and every History change draws this bar again — the reason
+        // was erased a moment after it was written (hunt 2026-12-19)
+        _undoOneErr = { subj, id: b.dataset.undoId, text: fcUndoErrText(r) };
+        await renderUndoAll();
+        if (!r.written) return;   // nothing changed in the org: the list stands
+      } else await renderUndoAll();
       const scan = eid('fcScanBtn');
       if (scan && !scan.disabled && subj === _fcSubject()) scan.click();
     }));

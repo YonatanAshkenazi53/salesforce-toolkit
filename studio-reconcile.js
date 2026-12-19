@@ -5683,18 +5683,13 @@ async function reconcileOverwrite(profile, objType, sourceIds, driftBucket, srcS
     if (srcRtIds.length) {
       const [srcRtRes, tgtRtRes] = await Promise.all([
         sendBg({ type: 'SF_QUERY_ALL', tooling: false, orgUrl: srcSess.orgUrl, sid: srcSess.sid,
-                 query: `SELECT Id, DeveloperName FROM RecordType WHERE Id IN (${srcRtIds.map(id => `'${id}'`).join(',')})` }),
+                 query: `SELECT Id, DeveloperName, NamespacePrefix FROM RecordType WHERE Id IN (${srcRtIds.map(id => `'${id}'`).join(',')})` }),
         sendBg({ type: 'SF_QUERY_ALL', tooling: false, orgUrl: tgtSess.orgUrl, sid: tgtSess.sid,
-                 query: `SELECT Id, DeveloperName FROM RecordType WHERE SObjectType = '${objType}'` })
+                 query: `SELECT Id, DeveloperName, NamespacePrefix FROM RecordType WHERE SObjectType = '${objType}'` })
       ]);
-      const tgtByName = {};
-      for (const r of ((tgtRtRes && tgtRtRes.records) || [])) tgtByName[r.DeveloperName] = r.Id;
-      rtRemap = {};
-      const unmatched = [];
-      for (const r of ((srcRtRes && srcRtRes.records) || [])) {
-        rtRemap[r.Id] = tgtByName[r.DeveloperName] || null;
-        if (!rtRemap[r.Id]) unmatched.push(r.DeveloperName);
-      }
+      const rtm = sftkRecordTypeMap(srcRtRes && srcRtRes.records, tgtRtRes && tgtRtRes.records);
+      rtRemap = rtm.map;
+      const unmatched = rtm.unmatched;
       // A failed read is said as a failed read, never as "not in target" (audit 2026-11-11). The record type is left
       // unchanged either way — an unmapped id is never written.
       const rtErr = (!srcRtRes || srcRtRes.error) ? `source: ${(srcRtRes && srcRtRes.error) || 'no answer'}` : ((!tgtRtRes || tgtRtRes.error) ? `target: ${(tgtRtRes && tgtRtRes.error) || 'no answer'}` : '');
@@ -6994,6 +6989,28 @@ function _recRunResultHtml(r, part) {
     + (c.names && c.names.length ? `<div class="ds-refuse-recs">${c.n === 1 ? 'Record' : 'Records'}: ${esc(c.names.join(' · '))}${c.more ? ` · and ${f(c.more)} more, in the list of the object above` : ''}</div>` : '')
     + `<div class="ds-refuse-note">${esc(c.todo)}</div></div>`).join('')}</div>` : '';
   return part === 'table' ? table : part === 'notes' ? facts + cards : table + facts + cards;
+}
+// Source record types → the target's, by API name WITH the namespace (hunt 2026-12-19). RecordType.DeveloperName has no
+// prefix, so the org's own "Partner" and a package's "ns__Partner" on one object answer the same name; matched by it
+// alone, whichever row was read last won and records got the other record type without a word. A source record type
+// with no exact match takes the one record type of that bare name when there is exactly one; two or more are never
+// guessed between. srcRows / tgtRows: [{ Id, DeveloperName, NamespacePrefix }]. → { map: { srcId: tgtId|null },
+// unmatched: [name] }. The same function is in background.js and studio-reconcile.js (a test holds them together). PURE.
+function sftkRecordTypeMap(srcRows, tgtRows) {
+  const full = r => ((r.NamespacePrefix ? r.NamespacePrefix + '__' : '') + r.DeveloperName).toLowerCase();
+  const exact = new Map(), bare = new Map();
+  for (const r of (tgtRows || [])) {
+    exact.set(full(r), r.Id);
+    const b = String(r.DeveloperName).toLowerCase();
+    bare.set(b, (bare.get(b) || []).concat(r.Id));
+  }
+  const map = {}, unmatched = [];
+  for (const r of (srcRows || [])) {
+    const same = bare.get(String(r.DeveloperName).toLowerCase()) || [];
+    map[r.Id] = exact.get(full(r)) || (same.length === 1 ? same[0] : null);
+    if (!map[r.Id]) unmatched.push((r.NamespacePrefix ? r.NamespacePrefix + '__' : '') + r.DeveloperName);
+  }
+  return { map, unmatched };
 }
 // "record" when the drawer holds exactly one, else "records" (owner 2026-12-18: one refused record read
 // "Show records"). PURE.
