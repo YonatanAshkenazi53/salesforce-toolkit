@@ -6831,7 +6831,7 @@ details[data-fold="plan"] > .ds-dep-rec { border: none; border-top: 1px solid va
 .ds-ve-null-on .ds-ve-in { opacity: .45; }
 /* 2026-11-07: a field empty in the source carries the ∅ mark by default; the box says "empty" until a value is typed */
 .ds-ve-empty-dfl .ds-ve-in::placeholder { font-style: italic; opacity: .75; }
-.ds-ve-err { flex-basis: 100%; color: var(--c-err-fg, #b42318); font-size: 11px; min-height: 0; }
+.ds-ve-err { flex-basis: 100%; color: var(--c-critical-fg); font-size: 11px; min-height: 0; }
 .ds-ve-err:empty { display: none; }
 .ds-ve-lkp-cur { font-size: 12px; margin: 3px 0 0; }
 .ds-ve-lkp-in-on { border-color: var(--brand, #1b6fd1); font-weight: 600; }

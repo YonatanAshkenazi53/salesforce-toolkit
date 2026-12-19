@@ -31,7 +31,7 @@ describe('Field Cleaner video chapter (73)', () => {
     expect(chapter).toMatch(/if \(!\(await c\.has\(planBtn\)\)\) throw new Error/);
     expect(chapter).toContain('#fcPlanRepClose');
   });
-  it('says Activity, not History, for the tool\'s changes', () => {
-    expect(SEC).not.toMatch(/tool’s History|kept in History/);
+  it('says History, the name on the button, and never a tool\'s own History', () => {
+    expect(SEC).not.toMatch(/tool’s History|\bActivity\b/);
   });
 });

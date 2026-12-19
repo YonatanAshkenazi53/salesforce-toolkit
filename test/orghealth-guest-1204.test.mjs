@@ -15,7 +15,7 @@ const o = (obj, x) => ({ obj, read: false, create: false, edit: false, del: fals
 
 describe('sftkOhGuestVerdict', () => {
   it('an org with no site, and a site with no active guest user: nothing to read through', () => {
-    expect(F.sftkOhGuestVerdict({ sites: [] })).toEqual({ tone: 'good', headline: 'No Experience Cloud site in this org: there is no guest user to read data', lines: [] });
+    expect(F.sftkOhGuestVerdict({ sites: [] })).toEqual({ tone: 'good', headline: 'No public site in this org: there is no active guest user to read data', lines: [] });
     const v = F.sftkOhGuestVerdict({ sites: [site], profiles: [] });
     expect(v.tone).toBe('good');
     expect(v.headline).toBe('1 site, no active guest user: nobody reaches data without logging in');
@@ -72,7 +72,8 @@ describe('the card', () => {
     const card = OH.slice(a, z);
     expect(a).toBeGreaterThan(0);
     expect(card).toContain('calls: () => 6');
-    expect(card).toContain("return sftkOhGuestVerdict({ sites: [] });");
+    expect(card).toContain("if (!noNetwork && (!net || net.error)) throw");
+    expect(card).not.toContain("return sftkOhGuestVerdict({ sites: [] })");   // the guest users are always read
     expect(card).toContain("FROM User WHERE UserType = 'Guest' AND IsActive = true");
     expect(card).toContain("'SELECT Metadata FROM SharingSettings', true");
     expect(card).not.toMatch(/SF_UPDATE|SF_CREATE|SF_DELETE|sftkWriteVerified|PATCH|POST/);

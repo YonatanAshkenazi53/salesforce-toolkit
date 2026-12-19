@@ -29,7 +29,6 @@ export default async function (h) {
   await h.waitFor("!!document.querySelector('#fcObjInput')", 60000, 500);
   await pick(h, '#fcObjInput', '#fcObjDrop', OBJ);
   await pick(h, '#fcFieldInput', '#fcFieldDrop', FIELD);
-  await h.eval(`document.querySelector('#fcScope [data-scope="all"]')?.click()`); await h.sleep(300);
   await h.eval(`document.querySelector('#fcScanBtn').click()`);
   await h.waitFor("!document.querySelector('#fcScanBtn')?.disabled && !!document.querySelector('#fcOrgSweep')", 600000, 1000);
   await h.sleep(1500);

@@ -6967,8 +6967,8 @@ body.sftk-dark .adbg-badge-limit-crit { background: #3A1518; }
 .fc-sweep-types { margin-top: 4px; font-size: 11px; color: var(--subtext); max-height: 54px; overflow: auto; }
 .fc-sweep-sum { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin: 6px 0; }
 .fc-sweep-pill { display: inline-block; padding: 1px 9px; border-radius: 10px; font-size: 11.5px; font-weight: 600; border: 1px solid var(--border); }
-.fc-sweep-pill-lock { background: rgba(180, 83, 9, .12); color: #b45309; border-color: rgba(180, 83, 9, .35); }
-.fc-sweep-pill-eye { background: rgba(1, 118, 211, .1); color: var(--accent, #0176d3); border-color: rgba(1, 118, 211, .3); }
+.fc-sweep-pill-lock { background: rgba(180, 83, 9, .12); color: var(--warning); border-color: rgba(180, 83, 9, .35); }
+.fc-sweep-pill-eye { background: rgba(1, 118, 211, .1); color: var(--brand); border-color: rgba(1, 118, 211, .3); }
 .fc-sweep-grp { margin-top: 8px; border-top: 1px solid var(--border); padding-top: 6px; }
 .fc-sweep-grp-hd { display: flex; align-items: baseline; gap: 8px; font-weight: 600; }
 .fc-sweep-grp-n { color: var(--subtext); font-weight: 400; }
@@ -7710,7 +7710,7 @@ body.sftk-dark .fc-plan-way.on[data-kind="delete"] { background: #4a1b1f; color:
 .flow-own-tabs { display: flex; gap: 6px; margin: 0 0 8px; border-bottom: 1px solid var(--border); }
 .flow-own-btn { appearance: none; background: none; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; padding: 7px 12px; font: inherit; font-size: 13px; font-weight: 600; color: var(--subtext); cursor: pointer; }
 .flow-own-btn:hover { color: var(--text); }
-.flow-own-btn.active { color: var(--accent, #0176d3); border-bottom-color: var(--accent, #0176d3); }
+.flow-own-btn.active { color: var(--brand); border-bottom-color: var(--brand); }
 .flow-own-btn:focus-visible { outline: 2px solid var(--accent, #0176d3); outline-offset: -2px; }
 .flow-own-n { font-weight: 500; opacity: .8; margin-left: 2px; }
 

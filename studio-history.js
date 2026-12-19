@@ -471,9 +471,12 @@ window.sftkHistActionsFor = function (run) {
   if (!run) return '';
   return _histActionsHtml(run.kind === 'tool' ? _histToolGroups(run) : _histRunGroups(run));
 };
-window.sftkHistExportOne = function (id) {
-  const run = _history.find(r => r.id === id) || (_archShown || []).find(r => r.id === id);
+window.sftkHistExportOne = async function (id) {
+  // the top bar's History also lists the Toolkit's archived entries, which this page's own two lists do not hold
+  const run = _history.find(r => r.id === id) || (_archShown || []).find(r => r.id === id)
+    || (typeof sftkHistoryAll === 'function' ? (await sftkHistoryAll().catch(() => [])).find(r => r && r.id === id) : null);
   if (run) _histShowRunExportModal(run);
+  else if (typeof showToast === 'function') showToast('This entry is no longer in History. Close History and open it again to refresh the list.', 'warning');
 };
 window.sftkHistExportAll = function () { _histShowExportAllModal(); };
 

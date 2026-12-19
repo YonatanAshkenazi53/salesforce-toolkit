@@ -4809,6 +4809,9 @@ function resetOrgState() {
   restoreSelected    = new Set();
   currentMode        = 'delete';
   flowListShortfall  = null;
+  // the "What uses…" result names flow versions of the OLD org: kept, it would say "no flow mentions it" of the new one
+  _flowUses          = null;
+  const usesInput    = document.getElementById('flowUsesInput'); if (usesInput) usesInput.value = '';
   hideScanOfferBar();   // its numbers describe the OLD org
 
   // Clear module lazy-init flags so each tab re-initializes against the new org

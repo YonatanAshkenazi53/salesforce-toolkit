@@ -23,8 +23,9 @@
 function sftkProgFmtSec(s) {
   s = Math.max(0, Math.round(Number(s) || 0));
   if (s < 60) return `${s} s`;
-  if (s < 3600) return `${Math.round(s / 60)} min`;
-  const h = Math.floor(s / 3600), m = Math.round((s - h * 3600) / 60);
+  const t = Math.round(s / 60);                 // whole minutes first: 7,190 s is "2 h", not "1 h 60 min"
+  if (t < 60) return `${t} min`;
+  const h = Math.floor(t / 60), m = t % 60;
   return m ? `${h} h ${m} min` : `${h} h`;
 }
 
@@ -47,8 +48,20 @@ function sftkProgSlowNow(st, now) {
   const usual = sftkProgMedian(st.itemMs) * Math.max(1, st.stepK || 1);
   return cur > Math.max(3 * usual, 10000) ? cur : 0;
 }
+// How much work a run has: the weights of its legs, or the items it has to settle itself. An open run is one piece. PURE.
+function sftkProgUnits(st, settled) {
+  if (st.mode === 'steps') return (st.legs || []).reduce((n, l) => n + (l.weight || 1), 0);
+  if (st.mode === 'count') return Math.max(0, ((settled ? st.done : st.total) || 0) - (st.base || 0));
+  return 1;
+}
+// Last time's pace on THIS run's size. The whole duration of the last run said "about 20 min" of 2 items after a run
+// of 60 (release review 2026-12-19), so a sized run remembers the milliseconds of ONE unit: st.unitMs. PURE.
+function sftkProgFromMemory(st, elapsed) {
+  const ms = (Number(st.unitMs) || 0) * sftkProgUnits(st);
+  return ms > 0 ? Math.max(1, (ms - elapsed) / 1000) : null;
+}
 // The seconds left, or null when nothing honest can be said yet.
-//   st: { mode, startedAt, legs, idx, doneW, doneMs, legAt, done, total, lastMs }
+//   st: { mode, startedAt, legs, idx, doneW, doneMs, legAt, done, total, unitMs (steps, count), lastMs (open) }
 function sftkProgEta(st, now) {
   now = now || Date.now();
   const elapsed = now - st.startedAt;
@@ -56,7 +69,7 @@ function sftkProgEta(st, now) {
     const legs = st.legs || [];
     const left = legs.slice(st.idx).reduce((n, l) => n + (l.weight || 1), 0);
     // the legs done so far say how long a unit of weight takes; nothing before three units are done
-    if (!(st.doneW >= 3) || !(st.doneMs > 0)) return st.lastMs ? Math.max(1, (st.lastMs - elapsed) / 1000) : null;
+    if (!(st.doneW >= 3) || !(st.doneMs > 0)) return sftkProgFromMemory(st, elapsed);
     return Math.max(1, (st.doneMs / st.doneW) * left / 1000 - (now - st.legAt) / 1000);
   }
   if (st.mode === 'count') {
@@ -70,7 +83,7 @@ function sftkProgEta(st, now) {
       return Math.max(1, (med * (total - done) - Math.min(now - st.itemAt, usual)) / 1000);
     }
     if (did >= 3 && elapsed >= 1500) return Math.max(1, (elapsed / did) * (total - done) / 1000);
-    return st.lastMs ? Math.max(1, (st.lastMs - elapsed) / 1000) : null;
+    return sftkProgFromMemory(st, elapsed);
   }
   // open: last time's duration in this org, else nothing
   if (st.lastMs > 0) return Math.max(1, (st.lastMs - elapsed) / 1000);
@@ -93,7 +106,7 @@ function sftkProgLine(st, now) {
   else if (eta === 0) parts.push('finishing…');
   else if (elapsed >= 3) parts.push(`${sftkProgFmtSec(elapsed)} so far`);
   else parts.push('estimating…');
-  if (st.lastMs > 0 && (st.mode === 'open' || eta == null)) parts.push(`last time ${sftkProgFmtSec(st.lastMs / 1000)} here`);
+  if (st.lastMs > 0 && st.mode === 'open') parts.push(`last time ${sftkProgFmtSec(st.lastMs / 1000)} here`);
   const slow = sftkProgSlowNow(st, now);
   if (slow) parts.push(`this one is taking longer than the others (${sftkProgFmtSec(slow / 1000)} so far) — Salesforce is slow to answer; the time left counts the others at their usual pace`);
   if (st.found) parts.push(`${st.found.toLocaleString('en-US')} ${st.foundWord || 'found'} so far`);
@@ -213,7 +226,7 @@ function sftkItemLineText(leg, wrote, sec) {
       legs: (opts.legs || []).map(l => ({ key: l.key || l.label, label: l.label, weight: l.weight || 1 })),
       idx: 0, doneW: 0, doneMs: 0, legAt: Date.now(), startedAt: Date.now(),
       done: opts.done || 0, base: opts.done || 0, total: opts.total > 0 ? opts.total : 0, unit: opts.unit || '',
-      found: 0, foundWord: opts.foundWord || '', note: '', lastMs: 0, finished: false,
+      found: 0, foundWord: opts.foundWord || '', note: '', lastMs: 0, unitMs: 0, finished: false,
       itemMs: [], itemAt: Date.now(), stepK: 1,
     };
     const key = opts.key ? `${opts.key}@${host(opts.orgUrl)}` : '';
@@ -254,7 +267,8 @@ function sftkItemLineText(leg, wrote, sec) {
     drawBar(); line.textContent = sftkProgLine(st);
     // the seconds tick while a step runs; the timer ends with the widget
     const timer = setInterval(() => { if (st.finished || !el.isConnected) { clearInterval(timer); return; } paint(); }, 1000);
-    if (key) lastDuration(key).then(ms => { st.lastMs = ms; paint(); });
+    // a widget may open with no size and be told one later, so both are read
+    if (key) Promise.all([lastDuration(key), lastDuration(`${key}#unit`)]).then(([ms, unit]) => { st.lastMs = ms; st.unitMs = unit; paint(); });
 
     const h = {
       el, state: st,
@@ -283,7 +297,8 @@ function sftkItemLineText(leg, wrote, sec) {
       done() {
         if (st.finished) return h;
         st.finished = true; clearInterval(timer);
-        if (key) keepDuration(key, Date.now() - st.startedAt);
+        const units = sftkProgUnits(st, true);   // what this run settled: a stopped run keeps a right time per item
+        if (key && units > 0) keepDuration(st.mode === 'open' ? key : `${key}#unit`, (Date.now() - st.startedAt) / units);
         return h;
       },
       fail() { st.finished = true; clearInterval(timer); return h; },

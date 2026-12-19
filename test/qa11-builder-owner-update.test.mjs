@@ -40,10 +40,10 @@ describe('a Changed record (update): the running user is never named as the owne
     expect(line({ mapOn: false, many: true, ...U })).toBe('Each record keeps its current owner in npc2 — the update does not change owners. This deployment does not copy owners.');
   });
   it('owners matched: the active user of the same name; with none, the fallback user — or, with none set, the owner stays', () => {
-    expect(line({ mapOn: true, src: { name: 'Omer Paz' }, ...U })).toBe('Will be given to the active user in npc2 named Omer Paz — and when there is no such user, it stays with Rina Gold.');
-    expect(line({ mapOn: true, src: { name: 'Omer Paz' }, fallbackName: 'Admin User', ...U })).toBe('Will be given to the active user in npc2 named Omer Paz — and when there is no such user, the fallback owner Admin User.');
-    expect(line({ mapOn: true, many: true, ...U })).toBe('Each record is given the active user in npc2 with the same name as its owner — and where there is no such user, the record keeps its current owner.');
-    expect(line({ mapOn: true, many: true, fallbackName: 'Admin User', ...U })).toBe('Each record is given the active user in npc2 with the same name as its owner — and where there is no such user, the fallback owner Admin User.');
+    expect(line({ mapOn: true, src: { name: 'Omer Paz' }, ...U })).toBe('Will be given to the active user in npc2 that matches Omer Paz (by Federation ID, e-mail or name) — and when no single user matches, it stays with Rina Gold.');
+    expect(line({ mapOn: true, src: { name: 'Omer Paz' }, fallbackName: 'Admin User', ...U })).toBe('Will be given to the active user in npc2 that matches Omer Paz (by Federation ID, e-mail or name) — and when no single user matches, the fallback owner Admin User.');
+    expect(line({ mapOn: true, many: true, ...U })).toBe('Each record is given the active user in npc2 that matches its owner (by Federation ID, e-mail or name) — and where no single user matches, the record keeps its current owner.');
+    expect(line({ mapOn: true, many: true, fallbackName: 'Admin User', ...U })).toBe('Each record is given the active user in npc2 that matches its owner (by Federation ID, e-mail or name) — and where no single user matches, the fallback owner Admin User.');
   });
   it('a queue is not matched; an owner that could not be read changes nothing', () => {
     expect(line({ mapOn: true, src: { name: 'Support', queue: true }, ...U })).toBe('Will be given to the queue in npc2 with the same API name as Support, when it takes this object — and when there is none, it stays with Rina Gold.');

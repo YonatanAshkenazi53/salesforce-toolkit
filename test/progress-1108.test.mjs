@@ -6,7 +6,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { extractFunctions } from './extract.mjs';
 
-const P = extractFunctions('sftk-progress.js', ['sftkProgFmtSec', 'sftkProgMedian', 'sftkProgSlowNow', 'sftkProgEta', 'sftkProgLine']);
+const P = extractFunctions('sftk-progress.js', ['sftkProgFmtSec', 'sftkProgMedian', 'sftkProgSlowNow', 'sftkProgUnits', 'sftkProgFromMemory', 'sftkProgEta', 'sftkProgLine']);
 const SRC = readFileSync(new URL('../sftk-progress.js', import.meta.url), 'utf8');
 const POP = readFileSync(new URL('../popup.js', import.meta.url), 'utf8');
 const HTML = readFileSync(new URL('../popup.html', import.meta.url), 'utf8');
@@ -32,7 +32,7 @@ describe('sftkProgEta — steps', () => {
     expect(P.sftkProgEta({ mode: 'steps', legs, idx: 0, doneW: 0, doneMs: 0, legAt: 0, startedAt: 0 }, 1000)).toBeNull();
   });
   it('uses the memory of last time until the legs can speak', () => {
-    expect(P.sftkProgEta({ mode: 'steps', legs, idx: 0, doneW: 0, doneMs: 0, legAt: 0, startedAt: 0, lastMs: 20000 }, 5000)).toBe(15);
+    expect(P.sftkProgEta({ mode: 'steps', legs, idx: 0, doneW: 0, doneMs: 0, legAt: 0, startedAt: 0, unitMs: 2000 }, 5000)).toBe(15);
   });
   it('from the legs done: 3 weight in 3 s → 1 s per unit; 7 left minus 1 s already in the leg → 6 s', () => {
     expect(P.sftkProgEta({ mode: 'steps', legs, idx: 1, doneW: 3, doneMs: 3000, legAt: 3000, startedAt: 0 }, 4000)).toBe(6);
@@ -42,7 +42,7 @@ describe('sftkProgEta — steps', () => {
 describe('sftkProgEta — count', () => {
   it('needs three items and 1.5 s, else memory, else nothing', () => {
     expect(P.sftkProgEta({ mode: 'count', startedAt: 0, done: 2, total: 100 }, 5000)).toBeNull();
-    expect(P.sftkProgEta({ mode: 'count', startedAt: 0, done: 2, total: 100, lastMs: 30000 }, 5000)).toBe(25);
+    expect(P.sftkProgEta({ mode: 'count', startedAt: 0, done: 2, total: 100, unitMs: 300 }, 5000)).toBe(25);
     expect(P.sftkProgEta({ mode: 'count', startedAt: 0, done: 10, total: 100 }, 1000)).toBeNull();
   });
   it('the rate so far: 10 of 100 in 5 s → 45 s left', () => {

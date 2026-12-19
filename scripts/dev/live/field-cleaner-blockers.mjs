@@ -43,7 +43,6 @@ export default async function (h) {
   await h.waitFor("!!document.querySelector('#fcObjInput')", 60000, 500);
   await pick(h, '#fcObjInput', '#fcObjDrop', 'Account');
   await pick(h, '#fcFieldInput', '#fcFieldDrop', 'SFTK_Live_Blk__c');
-  await h.eval(`document.querySelector('#fcScope [data-scope="both"]').click()`); await h.sleep(600);
   h.log('cost line:', await dump(h, '#fcApiCost', 300));
   await scan(h, 'scan: everything');
   const got = await groups(h);
@@ -62,7 +61,6 @@ export default async function (h) {
   await h.shot(h.shots + '/fb-1c-blockers-section-2.png');
   await h.eval(`document.querySelector('.fc-howto')?.setAttribute('open', '')`); await scrollTo('.fc-howto'); await h.sleep(500);
   await h.shot(h.shots + '/fb-1d-note.png');
-  await h.eval(`document.querySelector('#fcScope [data-scope="blockers"]').click()`); await h.sleep(600);
   h.log('cost line (blockers):', await dump(h, '#fcApiCost', 300));
   await scan(h, 'scan: what blocks the delete');
   await scrollTo('#fcSectionBlockers'); await h.sleep(500);

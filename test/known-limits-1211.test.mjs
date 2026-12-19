@@ -8,7 +8,9 @@ import { extractFunctions } from './extract.mjs';
 
 const read = f => readFileSync(new URL(`../${f}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const MD = read('CHANGELOG.md');
-const SEC = MD.slice(MD.indexOf('### Known limits'));
+// the limits stand in the section of the version they describe (release review 2026-12-19: they were under 1.0.0)
+const AT = MD.indexOf('### Known limits');
+const SEC = MD.slice(AT, MD.indexOf('\n## ', AT));
 const BULLETS = SEC.split(/\n(?=- )/).slice(1).map(b => b.replace(/\s*\n\s+/g, ' ').trim());
 const bullet = title => {
   const hit = BULLETS.filter(b => b.startsWith(`- **${title}`));

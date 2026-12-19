@@ -60,7 +60,6 @@ export default async function (h) {
   await pick(h, '#fcFieldInput', '#fcFieldDrop', 'SFTK_Pkg_Tag__c');
   await h.waitFor("!document.querySelector('#fcReplInput')?.disabled || !!document.querySelector('#fcReplNote .fc-repl-bad')", 60000, 500);
   await pick(h, '#fcReplInput', '#fcReplDrop', 'SFTK_Pkg_Tag2__c');
-  await h.eval(`document.querySelector('#fcScope [data-scope="both"]')?.click()`); await h.sleep(600);
   await scan(h);
   h.log('path buttons:', JSON.stringify((await pathBtns(h)).map(b => b.text)));
 

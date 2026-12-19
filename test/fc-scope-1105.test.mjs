@@ -49,14 +49,15 @@ describe('the scope', () => {
     const CSF = 'custom setting in the org (the first 30)';   // 2026-11-11: custom-setting records are read for the field's name (👀)
     // QA 1.1 findings 24 and 22: the legs that open one call per item (or per ten) and were counted as one call each
     const CH = '10 child objects of this object', VR = 'inactive validation rule on this object', PA = 'Path on this object', PT = '10 prompt templates in the org', CL = '10 compact layouts on this object', FU = 'workflow field update on this object';
-    expect(F.fcEstimateScanCalls(null)).toEqual({ now: 31, known: false, moreIf: [...FAN, CSF, 'page layout of a parent object', CH, VR, PA, PT, CL, FU] });   // +1 on 2026-11-10: every email template's text is read; +1: the object's search layouts
-    expect(F.fcEstimateScanCalls(null, 'blockers')).toEqual({ now: 17, known: false, moreIf: [...FAN.filter(w => !/list view|quick action|report types/.test(w)), PT, FU] });
-    expect(F.fcEstimateScanCalls(null, 'mentions')).toEqual({ now: 18, known: false, moreIf: [...FAN.slice(0, 4), CSF, 'page layout of a parent object', CH, VR, PA, CL] });
-    expect(F.fcEstimateScanCalls({ flexiPages: 40, listViews: 6, quickActions: 3, reportTypes: 2, customSettings: 0, parentLayouts: 0, childObjects: 0, validationRulesOff: 0, paths: 0, compactLayoutBatches: 0 }, 'mentions')).toEqual({ now: 69, known: true, moreIf: [] });
-    expect(F.fcEstimateScanCalls({ flexiPages: 40, listViews: 6, quickActions: 3, reportTypes: 2, workflowRules: 2, approvals: 1, duplicateRules: 1, customMetadata: 0, promptTemplateBatches: 0, fieldUpdates: 0 }, 'blockers')).toEqual({ now: 61, known: true, moreIf: [] });   // 13 + 40 pages + 2 + 1 + 1
+    const PKG = 'validation rule or page layout a package put on this object';   // release review 2026-12-19: +2 lists, +1 per item
+    expect(F.fcEstimateScanCalls(null)).toEqual({ now: 33, known: false, moreIf: [...FAN, CSF, 'page layout of a parent object', CH, VR, PA, PT, CL, FU, PKG] });   // +1 on 2026-11-10: every email template's text is read; +1: the object's search layouts
+    expect(F.fcEstimateScanCalls(null, 'blockers')).toEqual({ now: 19, known: false, moreIf: [...FAN.filter(w => !/list view|quick action|report types/.test(w)), PT, FU, PKG] });
+    expect(F.fcEstimateScanCalls(null, 'mentions')).toEqual({ now: 20, known: false, moreIf: [...FAN.slice(0, 4), CSF, 'page layout of a parent object', CH, VR, PA, CL, PKG] });
+    expect(F.fcEstimateScanCalls({ flexiPages: 40, listViews: 6, quickActions: 3, reportTypes: 2, customSettings: 0, parentLayouts: 0, childObjects: 0, validationRulesOff: 0, paths: 0, compactLayoutBatches: 0, packageParts: 0 }, 'mentions')).toEqual({ now: 71, known: true, moreIf: [] });
+    expect(F.fcEstimateScanCalls({ flexiPages: 40, listViews: 6, quickActions: 3, reportTypes: 2, workflowRules: 2, approvals: 1, duplicateRules: 1, customMetadata: 0, promptTemplateBatches: 0, fieldUpdates: 0, packageParts: 0 }, 'blockers')).toEqual({ now: 63, known: true, moreIf: [] });   // 13 + 40 pages + 2 + 1 + 1
     // the lead mapping and the Lead/Case rules are read only for those objects: +1 and +3 fixed calls
-    expect(F.fcEstimateScanCalls(null, 'blockers', 'Account').now).toBe(18);
-    expect(F.fcEstimateScanCalls(null, 'blockers', 'Lead').now).toBe(21);
+    expect(F.fcEstimateScanCalls(null, 'blockers', 'Account').now).toBe(20);
+    expect(F.fcEstimateScanCalls(null, 'blockers', 'Lead').now).toBe(23);
   });
 });
 

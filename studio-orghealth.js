@@ -459,14 +459,16 @@ function sftkOhFieldsVerdict(inp) {
 function sftkOhGuestVerdict(inp) {
   inp = inp || {};
   const sites = inp.sites || [], sys = inp.sys || [], objs = inp.objs || [], sh = inp.sharing;
-  if (!sites.length) return { tone: 'good', headline: 'No Experience Cloud site in this org: there is no guest user to read data', lines: [] };
   const f = v => Number(v || 0).toLocaleString('en-US');
   const list = (a, n) => a.slice(0, n || 6).join(', ') + (a.length > (n || 6) ? ' +' + (a.length - (n || 6)) : '');
   const uniq = a => [...new Set(a)];
   const bad = [], warn = [];
   const prof = uniq(inp.profiles || []);
+  // a classic Salesforce Site has a guest user too and no Network row (release review 2026-12-19): the users decide
+  if (!sites.length && !prof.length) return { tone: 'good', headline: 'No public site in this org: there is no active guest user to read data', lines: [] };
   if (!prof.length) return { tone: 'good', headline: f(sites.length) + ' site' + (sites.length === 1 ? '' : 's') + ', no active guest user: nobody reaches data without logging in', lines: sites.slice(0, 6).map(s => s.name + ' (' + (s.status || 'unknown') + ')') };
-  const where = 'Setup > Digital Experiences > All Sites > Builder > Settings > General > Guest User Profile';
+  const classic = 'Setup > Sites > the site > Public Access Settings';
+  const where = sites.length ? 'Setup > Digital Experiences > All Sites > Builder > Settings > General > Guest User Profile (for a Salesforce Site: ' + classic + ')' : classic;
   const api = uniq(sys.filter(x => x.api).map(x => x.name));
   if (api.length) bad.push('API Enabled is on for ' + list(api) + ': a visitor who is not logged in can query every object the profile can read. Switch it off in the System Permissions of each one named. The guest profile is at ' + where + '.');
   const allData = uniq(sys.filter(x => x.viewAllData || x.modifyAllData).map(x => x.name));
@@ -493,7 +495,7 @@ function sftkOhGuestVerdict(inp) {
   const sr = sites.filter(s => s.selfReg).map(s => s.name);
   if (sr.length) warn.push('Self-registration is on for ' + list(sr) + ': anyone can make a member account, and a member sees more than a guest. Keep it only if the site needs it, with the most limited profile and email verification.');
   if (!sh) warn.push('Sharing Settings could not be read, so "Secure guest user record access" and the user visibility switches were not checked. Look at them in Setup > Sharing Settings.');
-  const n = sites.length, on = f(n) + ' site' + (n === 1 ? '' : 's');
+  const n = sites.length, on = n ? f(n) + ' site' + (n === 1 ? '' : 's') : 'No Experience Cloud site, but ' + f(prof.length) + ' guest user profile' + (prof.length === 1 ? '' : 's') + ' of Salesforce Sites';
   if (!bad.length && !warn.length) return { tone: 'good', headline: on + ': the guest user reads no object and holds no risky permission', lines: ['Checked: ' + list(prof) + '. What a page shows through Apex that runs without sharing is not seen by this check.'] };
   return { tone: bad.length ? 'bad' : 'warn',
     headline: on + ': ' + [bad.length ? f(bad.length) + ' to close now' : '', warn.length ? f(warn.length) + ' to review' : ''].filter(Boolean).join(', ') + ' for visitors who are not logged in',
@@ -769,17 +771,16 @@ const OH_CARDS = [
   },
   {
     id: 'guest', icon: '🛡', title: 'What a visitor who is not logged in can reach',
-    what: 'Experience Cloud sites: the permissions of each site\'s guest user, the objects it can read, their Default External Access and the guest switches of Sharing Settings. These settings are what the 2026 data thefts from public sites read through. Read only: nothing is changed.',
+    what: 'Experience Cloud sites and Salesforce Sites: the permissions of each site\'s guest user, the objects it can read, their Default External Access and the guest switches of Sharing Settings. These settings are what the 2026 data thefts from public sites read through. Read only: nothing is changed.',
     calls: () => 6,
     async run(sess) {
       const q = async (query, tooling) => sendBg({ type: 'SF_QUERY_ALL', orgUrl: sess.orgUrl, sid: sess.sid, tooling: !!tooling, _silentError: true, query });
       const fix = { label: 'Open Sharing Settings', setup: '/lightning/setup/SecuritySharing/home' };
       const net = await q('SELECT Id, Name, Status, OptionsSelfRegistrationEnabled, OptionsGuestMemberVisibility, OptionsGuestChatterEnabled FROM Network');
-      // an org without Digital Experiences has no Network object: that is the answer, not a failure
-      if (net && net.error && /Network.*not supported|sObject type .Network./i.test(String(net.error))) return sftkOhGuestVerdict({ sites: [] });
-      if (!net || net.error) throw new Error(net?.error || 'no answer');
-      const sites = (net.records || []).map(n => ({ name: n.Name, status: n.Status, selfReg: !!n.OptionsSelfRegistrationEnabled, guestMembers: !!n.OptionsGuestMemberVisibility, guestApi: !!n.OptionsGuestChatterEnabled }));
-      if (!sites.length) return sftkOhGuestVerdict({ sites: [] });
+      // an org without Digital Experiences has no Network object: no such site, and the guest users are still read
+      const noNetwork = !!(net && net.error && /Network.*not supported|sObject type .Network./i.test(String(net.error)));
+      if (!noNetwork && (!net || net.error)) throw new Error(net?.error || 'no answer');
+      const sites = (noNetwork ? [] : (net.records || [])).map(n => ({ name: n.Name, status: n.Status, selfReg: !!n.OptionsSelfRegistrationEnabled, guestMembers: !!n.OptionsGuestMemberVisibility, guestApi: !!n.OptionsGuestChatterEnabled }));
       const gu = await q("SELECT Id, Profile.Name FROM User WHERE UserType = 'Guest' AND IsActive = true");
       if (!gu || gu.error) throw new Error(gu?.error || 'no answer');
       const guests = gu.records || [];

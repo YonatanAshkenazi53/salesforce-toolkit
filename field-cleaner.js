@@ -518,7 +518,9 @@ function fcPlanPartial(text) {
   const s = String(text == null ? '' : text);
   return /^\s*Not finished:/i.test(s)
     || /\b(?:accepted|deployed|saved|updated|renamed|restored|deleted)\b,? but\b/i.test(s)
-    || /\bunverified\b|stays deleted/i.test(s);
+    || /\bunverified\b|stays deleted/i.test(s)
+    // sent and not answered yet, or a new version saved that could not be switched on (release review 2026-12-19)
+    || /\bSalesforce is still running it\b|\bSalesforce may still apply it\b|\bwas created but could not be activated\b/i.test(s);
 }
 // The key one listed component is known by, for "is it in the list already": a Salesforce Id is compared on its
 // first 15 characters (the 15- and the 18-character form are one record); anything else is a NAME and is compared
@@ -1205,7 +1207,7 @@ function fcScopeLegs(scope, objApi) {
 // counts: { flexiPages, listViews, quickActions, reportTypes, workflowRules,
 // approvals, duplicateRules, customMetadata, entitlements, customSettings,
 // parentLayouts, childObjects, validationRulesOff, paths, promptTemplateBatches,
-// compactLayoutBatches, fieldUpdates } — each a number when known,
+// compactLayoutBatches, fieldUpdates, packageParts } — each a number when known,
 // null/undefined when not. Returns { now, known, moreIf } where `now` is the
 // call floor including every KNOWN leg and `moreIf` names the unknown ones.
 function fcEstimateScanCalls(counts, scope, objApi) {
@@ -1232,12 +1234,14 @@ function fcEstimateScanCalls(counts, scope, objApi) {
     L.promptTemplates      && { count: known(c.promptTemplateBatches), what: '10 prompt templates in the org' },
     L.compactLayouts       && { count: known(c.compactLayoutBatches),  what: '10 compact layouts on this object' },
     L.workflowFieldUpdates && { count: known(c.fieldUpdates),          what: 'workflow field update on this object' },
+    L.flexiPages           && { count: known(c.packageParts),          what: 'validation rule or page layout a package put on this object' },
   ].filter(Boolean);
   // the fixed legs of this scope: field id + the index always; then one list or query per leg that runs
   // + the check-only delete (🩺 Ask Salesforce, every scan that looks for blockers): the deploy and its status read
   let now = 2 + (fcScopeNorm(scope) === 'mentions' ? 0 : 2) + [L.flexiPages, L.listViews, L.compactLayouts, L.quickActions, L.matchingRules, L.workflowFieldUpdates, L.reportTypes,
     L.approvals, L.sharingRules, L.duplicateRules, (L.lwc || L.lwcText), L.apexText, L.apexText, L.relatedLists, L.childListViews, L.promptTemplates, L.aura, L.customMetadata, L.leadMapping, L.paths, L.validationRulesOff, L.emailTemplates, L.searchLayouts, L.entitlements, L.customSettings, L.customLabels].filter(Boolean).length
-    + (L.workflow ? 3 : 0) + (L.objectRules ? 3 : 0);
+    + (L.workflow ? 3 : 0) + (L.objectRules ? 3 : 0)
+    + (L.flexiPages ? 2 : 0);   // the lists of a package's validation rules and layouts on the object
   const moreIf = [];
   for (const l of legs) {
     if (l.count === null) moreIf.push(l.what);
@@ -2289,7 +2293,7 @@ const FieldCleaner = (() => {
     if (_everyRunning || _fixSwap !== null || !_selObj || !_selField) return;
     _everyRunning = true; _subjectSync();
     const subject = _planSubject();
-    let rows = [];
+    let rows = [], gate = null;
     try {
       rows = _planRows().filter(r => !onlyType || r.type === onlyType);
       // running flows are read first, so the plan says what will really happen to each
@@ -2313,11 +2317,11 @@ const FieldCleaner = (() => {
         if (r.why) r.note = `can’t remove: ${String(r.why).split(' — ')[0].replace(/[.\s]+$/, '')}`;
         else if (r.pick === 'leave') r.note = r.sev === 'later' ? 'only Delete clears it, and it does not block' : `only Delete clears it${(!_replOn() && _planCanSwap(r.type, r.id)) ? ', or a replacement field' : ''} — your call`;
       }
+      if (rows.length) gate = await sftkOrgWriteGate(_orgUrl);   // inside the busy time: no row fix can start before the plan opens
     } finally { _everyRunning = false; _subjectSync(); _refreshFixEvery(); }
     if (!rows.length) return;
     const picks = () => rows.map(r => r.pick);
     const goText = () => { const c = fcPlanCounts(picks()); return c.run ? `⚡ Run ${c.run.toLocaleString('en-US')} change${c.run === 1 ? '' : 's'}` : 'Nothing is chosen'; };
-    const gate = await sftkOrgWriteGate(_orgUrl);
     const sure = await sftkConfirmDestructive({
       title: `All at once — ${_selObj.api}.${_selField.api}`,
       icon: '⚡',
@@ -2636,9 +2640,10 @@ const FieldCleaner = (() => {
       ['index', 'the dependency index', 3], ['flexiPages', 'Lightning pages', 10], ['reportTypes', 'report types', 2], ['listViews', 'list views', 3],
       ['compactLayouts', 'compact layouts', 2], ['quickActions', 'quick actions', 3], ['matchingRules', 'matching rules', 1], ['workflowFieldUpdates', 'workflow field updates', 1],
       ['workflow', 'workflow rules', 2], ['approvals', 'approval processes', 2], ['sharingRules', 'sharing rules', 1], ['duplicateRules', 'duplicate rules', 1],
-      ['lwc', 'Lightning web components', 2], ['customMetadata', 'custom metadata records', 2], ['leadMapping', 'lead field mappings', 1], ['objectRules', 'assignment, auto-response and escalation rules', 1],
-      ['paths', 'Paths', 1], ['validationRulesOff', 'inactive validation rules', 1], ['emailTemplates', 'email templates', 2], ['searchLayouts', 'search layouts', 1], ['customLabels', 'custom labels', 1],
-      ['entitlements', 'entitlement processes', 1], ['customSettings', 'custom settings', 2],
+      // from here in the order the scan runs them: the bar only moves forward (_scanProgLeg)
+      ['lwc', 'Lightning web components', 2], ['relatedLists', 'related lists on parent layouts', 2], ['childListViews', 'list views of child objects', 3], ['customMetadata', 'custom metadata records', 2],
+      ['entitlements', 'entitlement processes', 1], ['customSettings', 'custom settings', 2], ['leadMapping', 'lead field mappings', 1], ['objectRules', 'assignment, auto-response and escalation rules', 1],
+      ['paths', 'Paths', 1], ['emailTemplates', 'email templates', 2], ['searchLayouts', 'search layouts', 1], ['validationRulesOff', 'inactive validation rules', 1], ['customLabels', 'custom labels', 1],
     ];
     return all.filter(([k]) => k === 'index' || L[k]).map(([key, label, weight]) => ({ key, label, weight }));
   }
@@ -2650,8 +2655,10 @@ const FieldCleaner = (() => {
   function _scanProgLeg(text) {
     const p = _scanProg; if (!p) return;
     const t = String(text || '').toLowerCase();
-    const i = p.legs.findIndex(l => t.includes(l.label.toLowerCase()));
-    if (i < 0 || i === p.idx) return;
+    // the longest label wins ("list views of child objects" also holds "list views"); never back, so no leg is counted twice
+    let i = -1;
+    p.legs.forEach((l, k) => { if (t.includes(l.label.toLowerCase()) && (i < 0 || l.label.length > p.legs[i].label.length)) i = k; });
+    if (i <= p.idx) return;
     const now = Date.now();
     for (let k = p.idx; k < i; k++) p.doneW += p.legs[k].weight;
     p.doneMs += now - p.legAt; p.legAt = now; p.idx = i;
@@ -6142,6 +6149,11 @@ const FieldCleaner = (() => {
     // its version may be gone): never run a fix on it again.
     if (eid(`fcItem_${componentId}`)?.classList.contains('fc-item-fixed')) return;
     if (_fixSwap !== null) return;
+    // "All at once" is still reading: its plan opens in the same box as this fix's question and would replace it
+    if (_everyRunning && !_planRun) {
+      if (typeof showToast === 'function') showToast('All at once is still reading the items. Wait for its plan to open, then choose there, or close it and fix this row.', 'warning');
+      return;
+    }
     // a new attempt starts clean: the message of the last one would read as this one's result (seen live 2026-11-10)
     eid(`fcItem_${componentId}`)?.querySelectorAll('.fc-item-err').forEach(e => e.remove());
     _fixingRow = String(componentId);

@@ -17,7 +17,6 @@ export default async function (h) {
   await pick(h, '#fcObjInput', '#fcObjDrop', process.env.OBJ || 'dlrs__LookupChild__c');
   await pick(h, '#fcFieldInput', '#fcFieldDrop', process.env.FIELD || 'SFTK_Pkg_Tag__c');
   if (process.env.REPL) await pick(h, '#fcReplInput', '#fcReplDrop', process.env.REPL);
-  await h.eval(`document.querySelector('#fcScope [data-scope="both"]')?.click()`); await h.sleep(400);
   await h.eval(`(() => { document.querySelector('#fcScanBtn').click(); return true; })()`);
   await h.waitFor("!document.querySelector('#fcScanBtn')?.disabled", 600000, 1000);
   await h.waitFor("document.querySelectorAll('.fc-item-pre').length > 0", 240000, 1000).catch(() => {}); await h.sleep(2500);

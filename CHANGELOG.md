@@ -16,9 +16,9 @@ extensions containing root files that start with `_`).
 ## 1.1.0 — 2026-12-17
 
 - **Deploy: a dry run checks every selected record, also above 100,000** (2026-12-17). Choosing Every selected record in the dry run dialog used to stop at 100,000 records of an object. A larger selection is now checked 100,000 at a time, inserts and updates alike. Example: 120,000 records selected, 120,000 checked, none left as not checked.
-- **Deploy: a roll back for an object of any size** (2026-12-17). A restore point used to need the whole target object, up to 250,000 records. For a larger object it now holds the records the run is set to update, relink or delete, and a list of the records the run creates; a roll back restores and deletes exactly those and reads nothing else. Example: 500 updates of an object holding 300,000 records can be rolled back from History.
+- **Deploy: a roll back for an object of any size** (2026-12-17). A restore point used to need the whole target object, up to 250,000 records. For a larger object it now holds the records the run is set to update, relink or delete, and a list of the records the run creates; a roll back restores and deletes exactly those and reads nothing else. Example: 500 updates of an object holding 300,000 records can be rolled back from History. Not covered: a deployment where an object is written by upsert, because an upsert can update records nobody ticked. For an object above 250,000 records such a run asks first; export the records, or switch the write mode to Insert.
 - **Deploy: a large run remembers all its records** (2026-12-17). A run of more than 100,000 inserts remembered the first 100,000 pairs of source and target record; it now remembers up to 250,000 of an object, and a deployment keeps 500,000 for each target.
-- **Deploy: one run passes 100,000 records, and can be rolled back** (2026-12-15). An object with more than 100,000 records to insert or update goes in one run: the scan compares both orgs in parts, the lists show the first 100,000, and All selects the rest with them. A restore point now covers an object of up to 250,000 records, so such a run can be rolled back from History. Child objects follow: the children of every parent are scanned and can be ticked, also under the parents past the list. Run between two scratch orgs: 120,000 records inserted and rolled back, then 120,000 updated and rolled back, each verified by reading the org again, and 3,000 children inserted under 120,000 parents, each under the right one. Above 250,000 records in the target a run asks before it updates, because it has no restore point; export the records first.
+- **Deploy: one run passes 100,000 records, and can be rolled back** (2026-12-15). An object with more than 100,000 records to insert or update goes in one run: the scan compares both orgs in parts, the lists show the first 100,000, and All selects the rest with them. A restore point now covers an object of up to 250,000 records, so such a run can be rolled back from History. Child objects follow: the children of every parent are scanned and can be ticked, also under the parents past the list. Run between two scratch orgs: 120,000 records inserted and rolled back, then 120,000 updated and rolled back, each verified by reading the org again, and 3,000 children inserted under 120,000 parents, each under the right one. A run that changes more than 250,000 records of one object asks before it starts, because it has no restore point; export the records first, or run it in smaller parts.
 - **A fix on a duplicate refusal** (2026-12-14). When a dry run reports that a duplicate rule would refuse a record, the card now offers two ways out. Pair with the record Salesforce names: the two become one record for the deployment, so the next run updates it or leaves it instead of inserting a second one, and the pairing can be taken back. Or, where the rule only alerts, bypass duplicate rules on that object for the run. No rule is switched off or edited.
 - **Custom labels in the Field Cleaner scan** (2026-12-14). A custom label whose text names the field is listed in its own group. It never blocks the delete; the group says what happens to the label and what to do.
 - **Dry run: choose which objects it checks** (2026-12-13). The dry run dialog lists every object of the run with a tick, all ticked. Untick one to leave its records out of this dry run; they stay selected for the real run, and the result names what was left out. A new parent is still sent with its ticked children, because Salesforce cannot check a child without the parent it points at.
@@ -60,14 +60,14 @@ extensions containing root files that start with `_`).
 - **Deploy: a run says whether it did what the dry run said** (2026-11-27). When Deploy runs the same selection a finished dry run checked, the run is compared with it per object and operation, and the refused inserts record by record. The log ends with "Dry run and real run agree", or with what differed and which records; the result is kept on the run in History.
 - **Deploy: a run that was cut off can be rolled back or continued** (2026-11-30). A deployment is now written to History before its first record, so a run that ends with the browser, the extension or the computer stopping leaves an entry marked interrupted. ↩ Roll back takes back what it wrote; ▶ Continue scans and offers what is left. Tested on 50,000 records: the run was killed while writing, all of it was found and rolled back. Deployments from the Deploy page only; Transfer and sequences are not covered yet.
 - **Deploy: a dry run can check every selected record** (2026-11-30). With more than 5,000 records of an object selected, the dry-run dialog asks how much to check: the first 5,000 of each object, as before, or every selected record, up to 100,000. Each choice says how long it will take.
-- **Deploy: one run writes up to 100,000 records of an object** (2026-11-30). A run writes what the lists of the scan hold, and a list held 5,000 records; it now holds 100,000, for inserts and for updates each. A large object goes to Bulk API 2.0 in as many uploads as its size needs, 10 MB each, where it used to be one upload whatever its size. If one upload fails, its records are marked unconfirmed, the uploads after it are not sent, and ↻ Retry failed lists them. A run remembers up to 50,000 written records of an object, so a later scan recognises them. Reading the result files of a Bulk job takes about an eighth of the memory it took. Data Studio reads the records of a large object in parts, where a scan of 100,000 records used to stop on the size of one message.
+- **Deploy: one run writes up to 100,000 records of an object** (2026-11-30). A run writes what the lists of the scan hold, and a list held 5,000 records; it now holds 100,000, for inserts and for updates each. A large object goes to Bulk API 2.0 in as many uploads as its size needs, 10 MB each, where it used to be one upload whatever its size. If one upload fails, its records are marked unconfirmed, the uploads after it are not sent, and ↻ Retry failed lists them. A run remembers up to 250,000 written records of an object, so a later scan recognises them. Reading the result files of a Bulk job takes about an eighth of the memory it took. Data Studio reads the records of a large object in parts, where a scan of 100,000 records used to stop on the size of one message.
 - **Deploy: a dry run finds duplicates inside the run** (2026-11-29). A real run writes in batches, and a duplicate rule compares each record with the batches written before it; a dry run sent an object in one call, so two records of the same run that duplicate each other both passed, and the real run then refused one. The dry run now sends the records that passed once more, dealt into calls that stand for the real run's batches (the deployment's batch size, or 200 through Bulk), and refuses what a duplicate rule would refuse there, saying that the duplicate is another record of the same run.
 - **Deploy: a dry run checks every selected record** (2026-11-27). It used to check the first 200 records of each object. Now the selection is sent in as many rolled-back transactions as it takes, 200 records of an object in each, up to 5,000 of an object; a child always travels with its parent, and the children of a refused parent are not sent. Updates are checked the same way. A record of one transaction is not seen by the rules of another.
 - **Flows: package flows are part of the list** (2026-11-27). A flow installed by a managed package is listed in its place by name, with a lock and the name of its package, and the tabs count it. It still cannot be ticked, deleted, backed up or changed. Workflow rules are listed too, under Other: each with its object, whether it is active, a lock when a package installed it, and a link that opens it in Setup.
 - **PII treatments: a city and a postal code get their own treatment, and every option explains itself** (2026-11-27). A city is written as another city name and a postal code keeps its length and format (digits stay digits, letters stay letters); until now a ticked city or postal code was written as a long code. In the list of treatments, hovering any option says what it does and shows what it would write for a value of that very field; the closed list carries the explanation of the treatment it shows.
 - **Deploy: records a run wrote are recognised again, whatever their values are** (2026-11-26). A run now remembers, for every object of the tree and not the root alone, which source record became which target record; the next scan pairs them from that memory before any field is compared. So a child record written with data blending is no longer listed under Insert a second time. Where the target has the identity field (SFTK_ID__c), each new record also carries its source record's Id, written by the run itself, and every scan reads that field first: the pairing then lives in the org and works from any computer. A run on a target without the field says so and points to Identity… on the Deploy page, where the field is created and the remembered pairs are stamped. The identity field is never compared and never overwritten by an update. The tree shows per object how many records were recognised by the identity field and how many from memory.
 - **Deploy: a dry run checks updates too, and says the operation** (2026-11-26). The updates of changed records are sent in a transaction Salesforce rolls back, like the inserts, so their validation rules, triggers, flows and duplicate rules answer before the real run. The result table has a row per object and operation (Insert, Update), and every refusal card carries the operation next to the reason and the record names. The target is re-read before and after: a record that changed would be reported as an error. Deletes, relinks and pulls are still not checked.
-- **Deploy: a dry run you can read** (2026-11-23). The result is one table at the top: a row per object with how many records were in the dry run, would be written, would be refused and were not checked, and a total that is the headline's number. Under it: the reasons for the refusals, any error, and what a dry run does not cover (it checks inserts only; it takes the first 200 records of an object in each step; a record that duplicates another record of the same run can pass the dry run and be refused in the real run). The step-by-step log is folded below. The engine's notes use plain words.
+- **Deploy: a dry run you can read** (2026-11-23). The result is one table at the top: a row per object with how many records were in the dry run, would be written, would be refused and were not checked, and a total that is the headline's number. Under it: the reasons for the refusals, any error, and what a dry run does not cover (for example, files and deletes). The engine's notes use plain words.
 - **Flows: a kind tab says which flows of a tree it counts** (2026-11-23). Under Screen, Record-Triggered and the other kind tabs a tree is still shown whole; a flow of another kind in it is dimmed and labelled with its kind, and the tree says how many of its flows are of the tab's kind.
 - **Deploy: the owner is found on its own** (2026-11-22). The "Match owners by" boxes are gone. Each owner of the source is looked for in the target by Federation ID, then by email and name, then by email, then by name; a rule that finds more than one user is never taken as an answer, and an owner no rule settles gets the fallback. Inserts and updates use the same rule (an update used to look by name only). The run speaks of owners only when one was not found.
 - **Flows: a managed package flow is marked on Switches too** (2026-11-22), as it already was on API versions and, in its own section, on the list.
@@ -83,7 +83,7 @@ extensions containing root files that start with `_`).
 - **Matching: a suggested rule no longer blames a filled field** (2026-11-21). In Try another rule, a rule of several fields warned that a field adds almost nothing when it was the field before it that was empty, and took points off the rule for both. Each field is now counted on its own.
 - **When the org is out of API calls** (2026-11-21). Every tool was checked against the answer Salesforce gives at the daily limit. Three places said it badly and now say it in words: Org health showed Salesforce's raw answer on each card; the Deploy page showed a message for nine seconds and then read as if no read had been tried, and now keeps the reason on the page, naming the org, until a read finishes; Picklist Manager showed the raw answer in its object list.
 - **Field Cleaner: Edit XML on a page layout and a Lightning page** (2026-11-21). The 🔍 of a layout or a Lightning page has ✎ Edit XML next to ✂ Remove. It is the editor the other kinds have: the XML as the org holds it, ✓ Validate that writes nothing, the changed lines shown before the deploy, a restore point, and ↩ Undo in History. A flow is not edited this way: a flow deploy makes or overwrites a version, so it stays in Flow Builder and under ✂ Remove.
-- **Deploy: disguise every selected record in one action** (2026-11-21). The action bar has 🎭 Disguise the N selected: it reads every record selected for an insert or an update, in every object, and suggests which fields to disguise, each with a real example. One Apply covers them all and saves the rules; a chip next to the selection says how many fields are disguised. Every selected record is read, 200 at a time, up to 2,000 an object, and the window says when it read fewer. Under a PII policy three things changed: an update writes an empty value into a disguised field the source holds empty, where it used to leave what the target had; an update of the source never copies a disguised value back over the real one; and the audit after a run reads back up to 2,000 records an object, where it read 200. A scan now says when the policy disguises a field the record filter names, since records written under it cannot be found by that filter again.
+- **Deploy: blend every selected record in one action** (2026-11-21). The action bar has 🎭 Blend the N selected: it reads every record selected for an insert or an update, in every object, and suggests which fields to blend, each with a real example. One Apply covers them all and saves the rules; a chip next to the selection says how many fields are blended. Every selected record is read, 200 at a time, up to 2,000 an object, and the window says when it read fewer. Under a PII policy three things changed: an update writes an empty value into a blended field the source holds empty, where it used to leave what the target had; an update of the source never copies a blended value back over the real one; and the audit after a run reads back up to 2,000 records an object, where it read 200. A scan now says when the policy blends a field the record filter names, since records written under it cannot be found by that filter again.
 - **Flows: one list, with the kinds of flow on it** (2026-11-21). Versions and Dependencies are one view, Flows. The list has the tabs All, Record-Triggered, Screen, Auto-launched and Scheduled, each with its count, and every flow shows its kind as an icon. A flow that calls subflows is shown with them when it is of the kind picked. The dependency tools are on the list itself (see the entry of 2026-11-22).
 - **Log viewer: text size** (2026-11-21). The A−, A and A+ buttons sit at the right end of the filter row, named Text size.
 - **Deploy: duplicate names are in one place** (2026-11-21). Needs a decision now also lists the names that only one org holds more than once, under the questions: each name with its copies as links, what a run does with them, and a Merge button. The warning above has four short steps, each with its button, and a button that opens the tab. On a child object the warning shows only the two steps that apply.
@@ -122,7 +122,7 @@ extensions containing root files that start with `_`).
 - **Custom metadata records: blocker or not** (2026-11-16). Field Cleaner now reads each custom metadata type and lists a record as a blocker only when the field’s name sits in a relationship column, which is what makes Salesforce refuse the delete. A record that holds the name as plain text is listed under “might break”. Export and backup files are named with your local date. A custom setting value can also be pointed at the replacement field.
 - **Undo on the row** (2026-11-16). A row that Field Cleaner cleared has its own Undo button, which takes back that row’s change after one confirmation and scans the list again. The list of changes and the restore points are no longer on the Field Cleaner page: History lists every change, and its Restore points button opens the saved metadata.
 - **Every row in Field Cleaner has an action** (2026-11-16). The three kinds that only linked to Setup can now be cleared in place: a custom setting record (✂ takes the field’s name out of its value; the value before and after is shown first), an email alert that sends a template using the field (🗑 deletes the alert), and a path (✂ or ⇄ on a step’s key field). Each keeps what it changed and can be undone. A path itself is deleted in Setup: Salesforce does not allow it from outside.
-- **One place for what was done: History** (2026-11-16). The top bar has a single History button; the separate History button of each tool is gone, and the Toolkit’s texts say History where they said History. From History, the Toolkit’s changes can be backed up to a file together with what each Undo needs, restored from that file on this or another browser, and cleared. Clearing removes the record only; nothing in Salesforce is changed.
+- **One place for what was done: History** (2026-11-16). The top bar has a single History button, and the separate History button of each tool is gone: what any tool did is listed there. From History, the Toolkit’s changes can be backed up to a file together with what each Undo needs, restored from that file on this or another browser, and cleared. Clearing removes the record only; nothing in Salesforce is changed.
 - **Field Cleaner: undo everything for a field** (2026-11-15). A bar above the results says how many of the changes made for the picked field can still be undone, and ↩ Undo all takes them back in one go — one confirmation, newest first, each step re-read from the org, with the progress and a line per change. Every fixed row also carries its own ↩ Undo. The ✎ XML and code editors have ✓ Validate: Salesforce checks the edited text exactly as a deploy would and writes nothing. Delete Field unlocks as soon as nothing that blocks is left and Salesforce accepts the delete; a layout, list view, report or template that only loses the field no longer holds it. Deleting a blocker no longer asks for a “permanent” tick — it keeps a restore point and an undo. A choice that is not available in the flow dialog is no longer drawn greyed out; its reason is one folded line.
 - **An example for every masked field** (2026-11-15). The Masked fields window of an object shows, under each field, a real value from the source, what Deploy writes instead, and the record it comes from.
 - **Release check across both apps** (2026-11-15). Flow Access adds a flow to a permission set without touching the set’s other permissions. Field Cleaner no longer edits or lists another object’s field of the same name (list views, field sets, flows, the full metadata scan) and keeps every restore point of a flow fix. Typed numbers with a decimal comma and dates in a local format are refused with the format to use instead of being read wrongly. A typed whole number takes digits only and is never cut to fit. Counts are shown the same way (1,250) in every browser language. Clone Page refuses an API name that is taken. Undo of a layout fix and a partial rollback report exactly what was restored. Parents first orders steps by what each needs. A dropped connection or the daily API limit is named as such. Wider and narrower screens and dark mode got layout and contrast fixes.
@@ -206,9 +206,8 @@ extensions containing root files that start with `_`).
 - **The Matching kit everywhere on the Deploy page.** Every card of "This deployment" says how its records
   are matched and has ✏ matching, which opens that object's full Matching kit — single field, composite,
   external ID, 🧪 Test this key and 💡 Suggestions — right there. A parent outside the deployment gets its
-  own kit too: single field or external ID, the field on both sides, suggestions graded on the live data
-  of both orgs, and Test this key. (A key of several fields for a parent outside the deployment is not
-  offered yet — the lookup that links a child to its parent matches one field; the dialog says so.)
+  own kit too: single field, several fields or external ID, the field on both sides, suggestions graded on the
+  live data of both orgs, and Test this key.
 - **The Deploy page remembers your ticks.** Tick records, refresh, run, open another deployment and
   come back, or close the tab — what you ticked is still ticked. After every scan the page puts back
   each tick whose record is still in the list it was ticked in and drops the ones that are in the target
@@ -227,15 +226,16 @@ extensions containing root files that start with `_`).
   same API name, as before. The bulk dialog (one value for every ticked
   record) keeps its Save button.
 - **🧪 Dry run** on the Deploy page, next to ▶ Deploy: a real write that Salesforce rolls back. The
-  selected inserts go to the target in one transaction together with a record that always fails, so
+  selected inserts and updates go to the target in transactions that each hold a record that always fails, so
   every validation rule, trigger, flow and duplicate rule runs on your real records — parents first,
   each child linked to its parent — and nothing is kept; the run re-reads the org to confirm. The live
   run view and History say, per object, how many would be written, how many Salesforce refused (with
   its own error and the values sent; the record opens in the source org) and how many were not checked
   because their parent would be refused. The selections stay for the ▶ Deploy that follows, and the
   action bar says "dry run passed" for as long as they are the ones checked. Limits, said in the
-  dialog: the first 200 records of each object; deletes, updates and relinks are not part of it;
-  ⏸ pauses are not applied; 🔗 lookups connected after insert and 📎 files are not checked.
+  dialog: the first 5,000 records of each object, or every selected record when you choose so; deletes
+  and relinks are not part of it; 🔗 lookups connected after insert and 📎 files are not checked. The
+  rules and flows ticked in the Automation panel are off while it lasts, and back on when it ends.
 - **🎭 PII treatments** in the deployment builder — seed a sandbox from a Full Copy without the
   real people in it. Suggest reads every object's fields, compliance classification and 200 real rows
   and proposes a treatment per field from what the values look like; each row shows two real values
@@ -298,8 +298,8 @@ extensions containing root files that start with `_`).
   and ⚙ API versions a flow with subflows is drawn as a bordered card — a header with "tick the whole tree" (it
   follows the rows: half-ticked when only some are), "🌳 tree · N flows · M levels deep" (API versions: the oldest
   API in the tree), one line saying what switching the root does — and the subflows nested under the root with a
-  twig per level; inside a card the chips name only flows outside it. The **Flows › Versions list scrolls again**
-: the view's wrapper did not carry the flex column, so the list grew past the tab and
+  twig per level; inside a card the chips name only flows outside it. The **Flows › Versions list scrolls again**:
+  the view's wrapper did not carry the flex column, so the list grew past the tab and
   the flows below the fold could not be reached.
 - **⏻ Flow switches and ⚙ API versions show the flows as a hierarchy** (2026-11-08). A flow that calls
   others has its callees nested under it with a connector, as soon as the dependency map knows the links; a subflow
@@ -403,85 +403,7 @@ extensions containing root files that start with `_`).
   is saved first, ↩ Undo puts the type back, and the change is verified by reading the type back. Reports
   built on the type lose the column, so the reports listed above come first.
 
-## 1.0.0 — 2026-11-02
-
-The first public release. Two tools in one extension, working through the Salesforce tabs
-you already have open — no separate login, no server of ours in between. Anything that
-changes something in Salesforce shows you what it is about to do and asks first; where a
-tool reads the org back afterwards it says "verified", and where it can only report what
-Salesforce answered, it says that instead.
-
-### Open source
-- Data Deployment › Needs a decision: a name with copies on either side offers 🔀 Merge first — the copies in the source, the copies in the target, or both sides one after the other with one re-read at the end. After the merge the name is unique and the pair lands under 🟢 Synced when its values are equal. Different records that share a name are still told apart by hand, below the merge offer.
-- The extension is **open source under the Apache License 2.0** (the LICENSE file, and the Licence
-  page inside the app). The agreement you accept on the first start is version 3: it says so, and
-  keeps the one thing that did not change — what you do to your orgs is your responsibility.
-
-### Toolkit (the popup)
-- **Flows** — every flow with its versions; delete the versions you tick (with a backup
-  offered first, paused interviews and calling flows checked), back up versions as a file,
-  restore a backup as a new Draft.
-- **Dependencies** — what calls what, "what uses…" a field or value, blast radius, call
-  chains, an export. **⏻ Flow switches** turn record-triggered and scheduled flows off and
-  back on at the version that was active. **⚙ API versions** move flows to a newer API
-  version and verify what runs.
-- **Debugger** — start a one-hour trace for a user, read the logs line by line with
-  automation analysis, compare two, open one in its own tab.
-- **Lightning Pages** — every record page and its assignments (org default, app default,
-  app + record type + profile), add or remove them, deactivate, clone, and "who sees what".
-- **Field Cleaner** — everything that references a field (flows, failed flow runs,
-  permission sets, layouts, Lightning pages, reports), fixed automatically where it safely
-  can be; **replace** the field with another one instead of removing it, copy its access
-  and its stored values; deprecate first; delete when nothing is left.
-- **Copy Permissions** — one user's profile, role, permission sets, groups and settings
-  onto another, adding only.
-- **Flow Access** — grant flows to permission sets in one action.
-
-### Data Studio
-
-- **▸ record on the Deploy page.** Every Insert and Changed row opens the whole record — values and lookups in one editor: each writable field with the source's value (and the target's, on a Changed row) and a box for the value it is written with instead — one record, or one value for every ticked record of the list. Each lookup says where it lands in the target (the one record named like the source parent, several — the first wins, or none — empty) and is picked from the target org in the same dialog. Typed values are saved on the deployment per target org and written by ▶ Deploy; the run log and History say how many. A field the PII policy covers keeps its masked value.
-- **🔗 Pair records by hand, redrawn.** The Match review says what a pair does (the record then shows under Changed or Synced instead of Insert), every candidate carries a bar, a % and a word for how alike the names are — the best of three measures: the start they share, the letter pairs in common, the words in common — with the three numbers on hover and "How the % is measured" in the dialog; both records open; a pair made here can be taken back; the memory line says how many pairs are remembered for the target org.
-- **⚠ Needs a decision: merge first.** When a side holds copies, the per-copy "say what it is" question folds behind "Not copies but different records that share a name?" — merge above and skip it.
-- **Flows page, drawn tighter.** The view strip and the Delete · Backup · Restore switch are sized to their words and share one row with the search; the restore drop zone is a card; the action button sits to the right. **Whole flow + subflows:** a flow that calls subflows offers "+ N subflows" — every version of the flow and of every flow down its subflow tree, selected in one click (on delete the parents go first and a subflow another flow still calls is flagged).
-- **Deploy page: "Set one value on the N selected"** replaces "Edit the selected records" — it says what the bulk editor does, carries the count and sleeps at zero; the editor's header says that one value is written to every one of the N records.
-- **Builder: "Check all targets" is gone.** A deployment is checked against every open org from All open orgs; the schema check stays in the import dialog, where a tree from another org needs it.
-- **Plain words where codes were.** A scan on an expired session says which org to sign in to again instead of "SESSION_EXPIRED"; a merge that could not delete a copy says why in the sentence instead of "see the lines".
-- **Field Cleaner: a flow fix can be undone from History.** The version that used the field comes back from its restore point as the active version (Salesforce numbers it anew); the fixed version stays as an obsolete version; the other deleted versions are under ↩ Restore points below the results, and the backup zip, when ticked, is on disk — the entry says all of it. The confirmation says that the way back exists.
-- **"No undo" says why.** A disabled undo prints its reason next to the button — in History, in History and in a tool's own list — instead of a hover title only.
-- **🔀 Merge, with many copies.** The copies are rows, not columns — twelve read like two: each row says what tells it apart (its values in the fields that differ), when it was made and changed, how many fields it has filled, with "oldest", "newest", "most filled" and the one ticked for you (the fullest, the oldest when they tie). Each field that differs lists its DISTINCT values, each with the copies that hold it — a lookup such as the owner shown by name — plus a value you type; the record that stays is marked on every field.
-- **Parents first, visibly at work.** Each parent object's row carries a bar while its alignment is read — live on the one being read, quiet with "waiting · N ahead of it" on the rest — and the rows settle one by one as the checks finish; the card no longer looks frozen on first load.
-- **🧾 History, in both top bars — the one history.** One feed of everything the Toolkit and Data Studio did, and when — grouped by day, then by the tool or deployment, with a search, an app filter and ⬇ Export all. Every line carries its actions: in Data Studio the run's fix · undo · open · report groups (roll back, retry, continue, which records, deploy, profile, report) and ↩ Undo of a tool's change; in the Toolkit ↩ Undo and ⬇ Report of a tool's change. History left Data Studio's sidebar; its full cards open from a group's "details".
-- **History, easier to use.** Each run says in one sentence what it did and what failed, and its actions sit in labelled groups: fix (continue, retry), undo (roll back, which records), open (deploy, profile), report.
-- **🔒 Masked fields can be unmasked.** The "N masked" chip on an object opens the list of its masked fields, says in plain words what masking does (a pseudonym or empty — never the real value, the source untouched), and unmasks one field or all of them.
-- **Parents synced, with the records.** The parents card lists, for each outside parent object, the aligned records — the source record, the target record it lands on, and the field they are matched by.
-- **All open orgs shows its progress.** Scan names the deployment being scanned and marks that cell while it runs.
-- **⚠ Needs a decision, redrawn.** Each shared name shows the two orgs side by side — the copies in the source, the copies in the target, each side with its own 🔀 Merge button — and, for each source copy, one sentence to complete: it is the same record as #1 in the target, a new record, or not decided yet. **🔀 Merge all** walks every name whose org holds copies, one merge at a time, each with its own picker and confirmation; Cancel stops the walk. The merge dialog says what a person picks by (oldest, most filled) and takes all of one copy's values with one click; how the merge is done folds away.
-- **Connected Orgs** — the orgs open in Chrome; rename, lock writes, or treat an org as
-  production everywhere.
-- **Data Deployment** — a saved deployment (a root object, the objects under it, how a
-  record is recognised in the other org) opens on the 🚀 Deploy page: both orgs are read,
-  every record sorted into insert / changed / only in target / synced / needs a decision,
-  nothing ticked for you. A whole tree goes in one run, parents first; lookups connect;
-  record-triggered flows, validation rules and duplicate rules can be paused or bypassed
-  for the run (and what cannot be bypassed is said); ↻ Retry failed; the 🪪 identity field
-  makes matching exact across orgs. A long run can be ⏸ paused after the batch in flight and
-  ▶ continued later with the records not reached; closing the tab mid-run asks first.
-  One button ticks every record the target lacks, in every object read, parents before children.
-  Where a name exists more than once in one org, 🔀 **Merge** makes it one record: you choose
-  the record that stays and, for every field that differs, the value it keeps; the copies are
-  merged into it (Salesforce's own merge for Accounts, Contacts, Leads and Cases; for other
-  objects what hangs under a copy is moved first, then the copy deleted) and both orgs are read
-  again. A merge cannot be undone — the dialog says so.
-- **All open orgs** — every deployment against every open org at a glance.
-- **History** — every run with its counts, exports as CSV or JSON, and ↩ Roll back, which
-  deletes what a run created and restores what it changed, then verifies.
-- **Org Compare** — record counts of any objects between two orgs, by name, external id or
-  a field you choose.
-- **Org health** — one card per finding, each with its API cost first.
-
 ### Known limits
-- A Toolkit tool's changes are listed in that tool's History; Data Studio's History lists
-  deployments and rollbacks.
 - A rollback cannot undo automation that already ran; hard-deleted records cannot come
   back; a Draft flow rewritten in place by ⚙ API versions has no previous copy to restore.
 - Bulk API 2.0 cannot bypass duplicate rules, and no API passes a rule set to Block.
@@ -588,3 +510,86 @@ Salesforce answered, it says that instead.
   records are never created on the way: a lookup at one is matched, not copied. The Contact
   that belongs to a Person Account is left out and counted, because Salesforce creates it
   with the account.
+
+## 1.0.0 — 2026-11-02
+
+The first public release. Two tools in one extension, working through the Salesforce tabs
+you already have open — no separate login, no server of ours in between. Anything that
+changes something in Salesforce shows you what it is about to do and asks first; where a
+tool reads the org back afterwards it says "verified", and where it can only report what
+Salesforce answered, it says that instead.
+
+### Open source
+- Data Deployment › Needs a decision: a name with copies on either side offers 🔀 Merge first — the copies in the source, the copies in the target, or both sides one after the other with one re-read at the end. After the merge the name is unique and the pair lands under 🟢 Synced when its values are equal. Different records that share a name are still told apart by hand, below the merge offer.
+- The extension is **open source under the Apache License 2.0** (the LICENSE file, and the Licence
+  page inside the app). The agreement you accept on the first start is version 3: it says so, and
+  keeps the one thing that did not change — what you do to your orgs is your responsibility.
+
+### Toolkit (the popup)
+- **Flows** — every flow with its versions; delete the versions you tick (with a backup
+  offered first, paused interviews and calling flows checked), back up versions as a file,
+  restore a backup as a new Draft.
+- **Dependencies** — what calls what, "what uses…" a field or value, blast radius, call
+  chains, an export. **⏻ Flow switches** turn record-triggered and scheduled flows off and
+  back on at the version that was active. **⚙ API versions** move flows to a newer API
+  version and verify what runs.
+- **Debugger** — start a one-hour trace for a user, read the logs line by line with
+  automation analysis, compare two, open one in its own tab.
+- **Lightning Pages** — every record page and its assignments (org default, app default,
+  app + record type + profile), add or remove them, deactivate, clone, and "who sees what".
+- **Field Cleaner** — everything that references a field (flows, failed flow runs,
+  permission sets, layouts, Lightning pages, reports), fixed automatically where it safely
+  can be; **replace** the field with another one instead of removing it, copy its access
+  and its stored values; deprecate first; delete when nothing is left.
+- **Copy Permissions** — one user's profile, role, permission sets, groups and settings
+  onto another, adding only.
+- **Flow Access** — grant flows to permission sets in one action.
+
+### Data Studio
+
+- **▸ record on the Deploy page.** Every Insert and Changed row opens the whole record — values and lookups in one editor: each writable field with the source's value (and the target's, on a Changed row) and a box for the value it is written with instead — one record, or one value for every ticked record of the list. Each lookup says where it lands in the target (the one record named like the source parent, several — the first wins, or none — empty) and is picked from the target org in the same dialog. Typed values are saved on the deployment per target org and written by ▶ Deploy; the run log and History say how many. A field the PII policy covers keeps its masked value.
+- **🔗 Pair records by hand, redrawn.** The Match review says what a pair does (the record then shows under Changed or Synced instead of Insert), every candidate carries a bar, a % and a word for how alike the names are — the best of three measures: the start they share, the letter pairs in common, the words in common — with the three numbers on hover and "How the % is measured" in the dialog; both records open; a pair made here can be taken back; the memory line says how many pairs are remembered for the target org.
+- **⚠ Needs a decision: merge first.** When a side holds copies, the per-copy "say what it is" question folds behind "Not copies but different records that share a name?" — merge above and skip it.
+- **Flows page, drawn tighter.** The view strip and the Delete · Backup · Restore switch are sized to their words and share one row with the search; the restore drop zone is a card; the action button sits to the right. **Whole flow + subflows:** a flow that calls subflows offers "+ N subflows" — every version of the flow and of every flow down its subflow tree, selected in one click (on delete the parents go first and a subflow another flow still calls is flagged).
+- **Deploy page: "Set one value on the N selected"** replaces "Edit the selected records" — it says what the bulk editor does, carries the count and sleeps at zero; the editor's header says that one value is written to every one of the N records.
+- **Builder: "Check all targets" is gone.** A deployment is checked against every open org from All open orgs; the schema check stays in the import dialog, where a tree from another org needs it.
+- **Plain words where codes were.** A scan on an expired session says which org to sign in to again instead of "SESSION_EXPIRED"; a merge that could not delete a copy says why in the sentence instead of "see the lines".
+- **Field Cleaner: a flow fix can be undone from History.** The version that used the field comes back from its restore point as the active version (Salesforce numbers it anew); the fixed version stays as an obsolete version; the other deleted versions are under ↩ Restore points below the results, and the backup zip, when ticked, is on disk — the entry says all of it. The confirmation says that the way back exists.
+- **"No undo" says why.** A disabled undo prints its reason next to the button — in History, in Deployment history and in a tool's own list — instead of a hover title only.
+- **🔀 Merge, with many copies.** The copies are rows, not columns — twelve read like two: each row says what tells it apart (its values in the fields that differ), when it was made and changed, how many fields it has filled, with "oldest", "newest", "most filled" and the one ticked for you (the fullest, the oldest when they tie). Each field that differs lists its DISTINCT values, each with the copies that hold it — a lookup such as the owner shown by name — plus a value you type; the record that stays is marked on every field.
+- **Parents first, visibly at work.** Each parent object's row carries a bar while its alignment is read — live on the one being read, quiet with "waiting · N ahead of it" on the rest — and the rows settle one by one as the checks finish; the card no longer looks frozen on first load.
+- **🧾 History, in both top bars — the one history.** One feed of everything the Toolkit and Data Studio did, and when — grouped by day, then by the tool or deployment, with a search, an app filter and ⬇ Export all. Every line carries its actions: in Data Studio the run's fix · undo · open · report groups (roll back, retry, continue, which records, deploy, profile, report) and ↩ Undo of a tool's change; in the Toolkit ↩ Undo and ⬇ Report of a tool's change. History left Data Studio's sidebar; its full cards open from a group's "details".
+- **History, easier to use.** Each run says in one sentence what it did and what failed, and its actions sit in labelled groups: fix (continue, retry), undo (roll back, which records), open (deploy, profile), report.
+- **🔒 Masked fields can be unmasked.** The "N masked" chip on an object opens the list of its masked fields, says in plain words what masking does (a pseudonym or empty — never the real value, the source untouched), and unmasks one field or all of them.
+- **Parents synced, with the records.** The parents card lists, for each outside parent object, the aligned records — the source record, the target record it lands on, and the field they are matched by.
+- **All open orgs shows its progress.** Scan names the deployment being scanned and marks that cell while it runs.
+- **⚠ Needs a decision, redrawn.** Each shared name shows the two orgs side by side — the copies in the source, the copies in the target, each side with its own 🔀 Merge button — and, for each source copy, one sentence to complete: it is the same record as #1 in the target, a new record, or not decided yet. **🔀 Merge all** walks every name whose org holds copies, one merge at a time, each with its own picker and confirmation; Cancel stops the walk. The merge dialog says what a person picks by (oldest, most filled) and takes all of one copy's values with one click; how the merge is done folds away.
+- **Connected Orgs** — the orgs open in Chrome; rename, lock writes, or treat an org as
+  production everywhere.
+- **Data Deployment** — a saved deployment (a root object, the objects under it, how a
+  record is recognised in the other org) opens on the 🚀 Deploy page: both orgs are read,
+  every record sorted into insert / changed / only in target / synced / needs a decision,
+  nothing ticked for you. A whole tree goes in one run, parents first; lookups connect;
+  record-triggered flows, validation rules and duplicate rules can be paused or bypassed
+  for the run (and what cannot be bypassed is said); ↻ Retry failed; the 🪪 identity field
+  makes matching exact across orgs. A long run can be ⏸ paused after the batch in flight and
+  ▶ continued later with the records not reached; closing the tab mid-run asks first.
+  One button ticks every record the target lacks, in every object read, parents before children.
+  Where a name exists more than once in one org, 🔀 **Merge** makes it one record: you choose
+  the record that stays and, for every field that differs, the value it keeps; the copies are
+  merged into it (Salesforce's own merge for Accounts, Contacts, Leads and Cases; for other
+  objects what hangs under a copy is moved first, then the copy deleted) and both orgs are read
+  again. A merge cannot be undone — the dialog says so.
+- **All open orgs** — every deployment against every open org at a glance.
+- **History** — every run with its counts, exports as CSV or JSON, and ↩ Roll back, which
+  deletes what a run created and restores what it changed, then verifies.
+- **Org Compare** — record counts of any objects between two orgs, by name, external id or
+  a field you choose.
+- **Org health** — one card per finding, each with its API cost first.
+
+### Known limits
+- A Toolkit tool's changes are listed in that tool's History; Data Studio's History lists
+  deployments and rollbacks.
+- A rollback cannot undo automation that already ran; hard-deleted records cannot come
+  back; a Draft flow rewritten in place by ⚙ API versions has no previous copy to restore.
+- Bulk API 2.0 cannot bypass duplicate rules, and no API passes a rule set to Block.

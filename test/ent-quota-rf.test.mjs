@@ -155,11 +155,11 @@ describe('fcEstimateScanCalls (field-cleaner.js)', () => {
   // query, report-type list, workflow rule + alert + outbound-message lists
   // (3), approval-process list, sharing-rules read, duplicate-rule query,
   // LWC source query, custom-metadata list, Path query. Eight legs fan out.
-  it('pre-scan (nothing discovered yet): the 31-call floor (2026-12-14: +1, the custom labels) plus ten unknown legs (2026-11-11: +1, the list of custom settings; 2026-11-19: +1, every parent layout)', () => {
+  it('pre-scan (nothing discovered yet): the 33-call floor (2026-12-14: +1, the custom labels) plus ten unknown legs (2026-11-11: +1, the list of custom settings; 2026-11-19: +1, every parent layout)', () => {
     const e = fcEstimateScanCalls(null);
-    expect(e.now).toBe(31);   // +2 on 2026-11-18: Apex classes and triggers are read for the field in a string   // +2 on 2026-11-10: the check-only delete (Ask Salesforce) rides every scan;   // +1 on 2026-11-10: the email-template read; +1 the same day: the object's search layouts
+    expect(e.now).toBe(33);   // +2 on 2026-11-18: Apex classes and triggers are read for the field in a string   // +2 on 2026-11-10: the check-only delete (Ask Salesforce) rides every scan;   // +1 on 2026-11-10: the email-template read; +1 the same day: the object's search layouts
     expect(e.known).toBe(false);
-    expect(e.moreIf).toHaveLength(16);   // QA 1.1 findings 24 and 22: six more legs open one call per item (or per ten) and are named
+    expect(e.moreIf).toHaveLength(17);   // QA 1.1 findings 24 and 22: six more legs open one call per item (or per ten) and are named
     expect(e.moreIf).toContain('inactive validation rule on this object');
     expect(e.moreIf).toContain('page layout of a parent object');   // 2026-11-19: no bound on the related-list read — its cost is said
     expect(e.moreIf).toContain('Lightning page in the org');
@@ -169,25 +169,25 @@ describe('fcEstimateScanCalls (field-cleaner.js)', () => {
   });
 
   it('every discovered leg moves from "more if" into the floor at 1 call per item', () => {
-    const e = fcEstimateScanCalls({ flexiPages: 40, listViews: 6, quickActions: 3, reportTypes: 2, workflowRules: 0, approvals: 0, duplicateRules: 0, customMetadata: 0, customSettings: 0, parentLayouts: 0, childObjects: 0, validationRulesOff: 0, paths: 0, promptTemplateBatches: 0, compactLayoutBatches: 0, fieldUpdates: 0 });
-    expect(e.now).toBe(31 + 40 + 6 + 3 + 2);
+    const e = fcEstimateScanCalls({ flexiPages: 40, listViews: 6, quickActions: 3, reportTypes: 2, workflowRules: 0, approvals: 0, duplicateRules: 0, customMetadata: 0, customSettings: 0, parentLayouts: 0, childObjects: 0, validationRulesOff: 0, paths: 0, promptTemplateBatches: 0, compactLayoutBatches: 0, fieldUpdates: 0, packageParts: 0 });
+    expect(e.now).toBe(33 + 40 + 6 + 3 + 2);
     expect(e.known).toBe(true);
     expect(e.moreIf).toEqual([]);
   });
 
   it('a partially known scan counts what it knows and names what it does not', () => {
     const e = fcEstimateScanCalls({ flexiPages: 40 });
-    expect(e.now).toBe(71);
+    expect(e.now).toBe(73);
     expect(e.known).toBe(false);
-    expect(e.moreIf).toHaveLength(15);
+    expect(e.moreIf).toHaveLength(16);
     expect(e.moreIf).not.toContain('Lightning page in the org');
   });
 
   it('junk counts are unknown, not zero — absence of an answer is not an answer', () => {
     const e = fcEstimateScanCalls({ flexiPages: 'many', listViews: -2, quickActions: NaN, reportTypes: 'some', workflowRules: 'few', approvals: -1, duplicateRules: {}, customMetadata: 'none' });
-    expect(e.now).toBe(31);   // +1 on 2026-11-10: the email-template read; +1 the same day: the object's search layouts
+    expect(e.now).toBe(33);   // +1 on 2026-11-10: the email-template read; +1 the same day: the object's search layouts
     expect(e.known).toBe(false);
-    expect(e.moreIf).toHaveLength(16);
+    expect(e.moreIf).toHaveLength(17);
   });
 });
 
@@ -199,7 +199,7 @@ describe('fcScanBudgetLine (field-cleaner.js)', () => {
 
   it('quotes "≈N now, plus 1 for each …" — never a fake total — before discovery', () => {
     const line = fcScanBudgetLine(preScan, null);
-    expect(line.text).toMatch(/^≈31 API calls now, plus 1 for each /);
+    expect(line.text).toMatch(/^≈33 API calls now, plus 1 for each /);
     expect(line.text).toContain('Lightning page in the org');
     expect(line.text).toContain('list view on this object');
     expect(line.text).toContain('create/update quick action on this object');
@@ -207,8 +207,8 @@ describe('fcScanBudgetLine (field-cleaner.js)', () => {
   });
 
   it('a fully known cost drops the conditional clause', () => {
-    const line = fcScanBudgetLine(fcEstimateScanCalls({ flexiPages: 40, listViews: 6, quickActions: 3, reportTypes: 2, workflowRules: 0, approvals: 0, duplicateRules: 0, customMetadata: 0, customSettings: 0, parentLayouts: 0, childObjects: 0, validationRulesOff: 0, paths: 0, promptTemplateBatches: 0, compactLayoutBatches: 0, fieldUpdates: 0 }), null);
-    expect(line.text).toBe('≈82 API calls');
+    const line = fcScanBudgetLine(fcEstimateScanCalls({ flexiPages: 40, listViews: 6, quickActions: 3, reportTypes: 2, workflowRules: 0, approvals: 0, duplicateRules: 0, customMetadata: 0, customSettings: 0, parentLayouts: 0, childObjects: 0, validationRulesOff: 0, paths: 0, promptTemplateBatches: 0, compactLayoutBatches: 0, fieldUpdates: 0, packageParts: 0 }), null);
+    expect(line.text).toBe('≈84 API calls');
   });
 
   it('no budget reader → just the estimate, no meter and no "unavailable" noise', () => {
@@ -224,7 +224,7 @@ describe('fcScanBudgetLine (field-cleaner.js)', () => {
 
   it('reader answered → the meter rides beside the estimate, labeled', () => {
     const line = fcScanBudgetLine(preScan, { label: 'this org', budget: { max: 100, remaining: 90 } });
-    expect(line.text).toContain('≈31 API calls now');
+    expect(line.text).toContain('≈33 API calls now');
     expect(line.text).toContain('this org has 90 of 100 daily API calls remaining');
     expect(line.warn).toBe(false);
   });
@@ -238,7 +238,7 @@ describe('fcScanBudgetLine (field-cleaner.js)', () => {
   });
 
   it('floor equal to remaining does not warn', () => {
-    const line = fcScanBudgetLine(preScan, { label: 'this org', budget: { max: 100, remaining: 31 } });
+    const line = fcScanBudgetLine(preScan, { label: 'this org', budget: { max: 100, remaining: 33 } });
     expect(line.warn).toBe(false);
   });
 });

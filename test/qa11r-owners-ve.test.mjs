@@ -53,7 +53,7 @@ describe('the sentence of the Owner row, with a fallback queue that does not tak
   });
   it('a Changed record keeps its owner', () => {
     const t = line({ mapOn: true, src: { name: 'Omer Paz' }, fallbackName: s.name, tgtL: 'npc2', upd: true, tgtName: 'Noa Bar' });
-    expect(t).toBe('Will be given to the active user in npc2 named Omer Paz — and when there is no such user, it stays with Noa Bar.');
+    expect(t).toBe('Will be given to the active user in npc2 that matches Omer Paz (by Federation ID, e-mail or name) — and when no single user matches, it stays with Noa Bar.');
   });
 });
 

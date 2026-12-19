@@ -51,7 +51,6 @@ export default async function (h) {
   await h.eval(`chrome.storage.local.set({ sftk_history: [] }).then(() => true)`);
   await pick(h, '#fcObjInput', '#fcObjDrop', 'dlrs__LookupChild__c');
   await pick(h, '#fcFieldInput', '#fcFieldDrop', 'SFTK_Pkg_Tag__c');
-  await h.eval(`document.querySelector('#fcScope [data-scope="both"]')?.click()`); await h.sleep(600);
   await scan(h);
 
   // every listed kind: what its rows offer

@@ -2873,6 +2873,14 @@ function sftkBigUpdateNoRestoreLine(obj, n, cap, tgtLabel, held) {
     + `To keep a way back, export these records from ${tgtLabel} first (Setup → Data Export, or a report of the fields this deployment writes). `
     + `For example, a field this run overwrites on all ${N(n)} records keeps its old values only in such an export.`;
 }
+// PURE. The same question for a deployment that writes by upsert (release review 2026-12-19): an upsert can update a
+// record nobody ticked, so above the limit not even the touched records can be kept, and an insert has no way back either.
+function sftkUpsertNoRestoreLine(obj, n, cap, tgtLabel, held) {
+  const N = v => Number(v || 0).toLocaleString('en-US');
+  return `${obj}: ${tgtLabel} holds ${N(held)} ${obj} records — more than the ${N(cap)} rows a restore point reads — and this deployment writes by upsert, which can update records you did not tick. So this run of ${N(n)} insert${Number(n) === 1 ? '' : 's'} cannot be rolled back from History. `
+    + `To keep a way back, take the upsert off in the deployment builder (write mode Insert), or export the records of ${tgtLabel} first (Setup → Data Export). `
+    + `For example, an upsert that finds a record with the same external ID overwrites its fields, and the old values stay only in such an export.`;
+}
 async function runReconcile(profile, objType, buckets, opts) {
   // refused before the confirmation, before any pause (beforeWrites) and before this page's log is touched
   { const busy = sftkRecRunBusyLine(window._sftkRunActive, !!(opts && opts.probe === true)); if (busy) { showToast(busy, 'warning', 7000); return; } }
@@ -3110,6 +3118,7 @@ async function runReconcile(profile, objType, buckets, opts) {
   // moment of writing. A complete scan produces no lines, no extra dialog and
   // no behaviour change at all.
   const capWarnLines = [];
+  let _noRestoreWhat = 'update';
   let _noRestoreLine = '';   // its own block and its own dialog banner — it is not about a cut list
   // 2026-12-15 (live, 120,000 updates in one run): more updates of one object than a restore point reads means the
   // target holds more rows than that too, so this run has no way back from History — asked BEFORE it writes, not
@@ -3126,6 +3135,10 @@ async function runReconcile(profile, objType, buckets, opts) {
   const _rootTouchN = _undoTouch ? (_undoTouch[objType] || []).length : Infinity;
   if (!PROBE && _undoCap && ovwIds.length && _tgtHeld > _undoCap && _rootTouchN > _undoCap) {
     _noRestoreLine = sftkBigUpdateNoRestoreLine(objType, ovwIds.length, _undoCap, orgLabel(profile.targetOrg), _tgtHeld);
+  } else if (!PROBE && _undoCap && !_undoTouch && pushIds.length && _tgtHeld > _undoCap) {
+    // written by upsert somewhere in the tree: the run may update records nobody ticked, so nothing can be kept beforehand
+    _noRestoreWhat = 'run';
+    _noRestoreLine = sftkUpsertNoRestoreLine(objType, pushIds.length, _undoCap, orgLabel(profile.targetOrg), _tgtHeld);
   }
   let capWarnTail = '';
   try {
@@ -3156,7 +3169,7 @@ async function runReconcile(profile, objType, buckets, opts) {
     }
   } catch (_) { capWarnLines.length = 0; }   // never block a run on the warning builder
   const noRestoreBlock = _noRestoreLine
-    ? `<div class="ds-rec-norestore" style="margin-top:10px;padding:10px 12px;background:#fffbeb;border-left:3px solid #f59e0b;border-radius:4px;font-size:12px;color:#92400e">⚠ <strong>No way back from History for this update</strong><div style="margin-top:6px">${esc(_noRestoreLine)}</div></div>`
+    ? `<div class="ds-rec-norestore" style="margin-top:10px;padding:10px 12px;background:#fffbeb;border-left:3px solid #f59e0b;border-radius:4px;font-size:12px;color:#92400e">⚠ <strong>No way back from History for this ${_noRestoreWhat}</strong><div style="margin-top:6px">${esc(_noRestoreLine)}</div></div>`
     : '';
   const capWarnBlock = capWarnLines.length
     ? `<div style="margin-top:10px;padding:10px 12px;background:#fffbeb;border-left:3px solid #f59e0b;border-radius:4px;font-size:12px;color:#92400e">
@@ -3377,7 +3390,7 @@ async function runReconcile(profile, objType, buckets, opts) {
         : (!pullIds.length && !updSrcIds.length && capWarnLines.length)
           ? '⚠ Confirm — this run is based on a truncated scan'
           : (pullIds.length || updSrcIds.length) ? '← Confirm writes into source'
-          : _noRestoreLine ? '⚠ Confirm the run — this update cannot be rolled back'
+          : _noRestoreLine ? `⚠ Confirm the run — this ${_noRestoreWhat} cannot be rolled back`
           : plainRun.total ? '🎭 Confirm the run — some records are not blended'
           : '⚖ Confirm the run';
     const planBlock = planLines.length
@@ -3445,7 +3458,7 @@ async function runReconcile(profile, objType, buckets, opts) {
           ? { html: '🔥 <strong>Permanent</strong> — hard-deleted records are purged from the Recycle Bin and cannot be recovered.', needsCheckbox: true }
           : { html: '♻ <strong>Recoverable</strong> — deleted records go to the Recycle Bin and can be restored for 15 days.', needsCheckbox: false })
         : _noRestoreLine
-          ? { html: `⚠ <strong>No restore point for ${esc(objType)}</strong> — the update of ${ovwIds.length.toLocaleString('en-US')} records cannot be rolled back from History. Export them first; the details are below.`, needsCheckbox: true }
+          ? { html: `⚠ <strong>No restore point for ${esc(objType)}</strong> — ${_noRestoreWhat === 'run' ? 'this run, which writes by upsert,' : `the update of ${ovwIds.length.toLocaleString('en-US')} records`} cannot be rolled back from History. Export them first; the details are below.`, needsCheckbox: true }
         : sftkRunRestoreNote(typeof _settings !== 'undefined' ? _settings : null),
       confirmLabel: 'Proceed',
       extraHtml: bodyHtml,
@@ -6684,7 +6697,7 @@ function sftkProbeHowHtml() {
     + ul(['The records go to Salesforce in one transaction together with a record that always fails, so every record is evaluated and nothing is kept.',
       'Triggers and flows really run. What they did is rolled back with it, and the e-mails and queued jobs they started are cancelled.'])
     + `<div class="ds-dryrun-kind">Limits</div>`
-    + ul(['<strong>How many:</strong> up to 5,000 records of each object, or up to 100,000 when you choose every selected record.',
+    + ul(['<strong>How many:</strong> the first 5,000 records of each object, or every selected record when you choose so. Above 100,000 records of an object they are checked 100,000 at a time, and a record of one part is not seen by the rules of another. When a child object carries hand-picked records, only the first 100,000 of its parent object are checked: to check them all, dry-run the parent object on its own.',
       '<strong>Transactions of 200:</strong> a large selection takes several, and a record of one transaction is not seen by the rules of another.',
       '<strong>Five objects a transaction:</strong> a deployment of more objects takes several, each child with its own parents. A record more than five object levels below the top is not checked, and its line says what to do.',
       '<strong>Updates</strong> are checked in a transaction of their own, after the inserts.',

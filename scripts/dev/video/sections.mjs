@@ -103,7 +103,7 @@ const typedConfirm = (c, word) => confirmShared(c, { word });
 // ↩ Undo the newest change of the open tool, from the tool's own History (top bar)
 async function undoInTool(c, caption) {
   const { h, rec } = c;
-  // 2026-11-16: no History button — Activity (top bar), then "this tool only"
+  // 2026-11-16: no History button of its own — History (top bar), then "this tool only"
   await h.waitFor("!!document.querySelector('#sftkFeedBtn')", 30000, 500);
   await rec.click('#sftkFeedBtn', 900);
   await h.waitFor("!!document.querySelector('[data-feed-tool]')", 30000, 300);
@@ -310,7 +310,7 @@ export const SECTIONS = [
     await rec.say('Old versions can be backed up to a zip file, deleted in bulk, and restored from that backup later.', 5000);
     if (await c.has('.flow-whole-btn')) {
       await rec.point('.flow-whole-btn', 900);
-      await rec.say('Or a whole flow at once. Before anything is deleted, a restore point is kept in Activity: Undo brings the flow back, the version that was active, active again.', 8000);
+      await rec.say('Or a whole flow at once. Before anything is deleted, a restore point is kept in History: Undo brings the flow back, the version that was active, active again.', 8000);
     }
     if (await c.has('.flow-int-chip')) {
       await rec.point('.flow-int-chip', 900);
@@ -396,7 +396,7 @@ export const SECTIONS = [
     await rec.fast(() => h.waitFor("/switched (OFF|ON)|❌|stale/.test(document.querySelector('#depFbOut')?.innerText || '')", 600000, 1000));
     await rec.scrollTo('#depFbOut', 'center');
     await rec.say('Each flow is switched off and then read back from the org. The active versions are remembered, so switching on restores exactly those.', 6500);
-    await undoInTool(c, 'The change is now in Activity, under this tool. Undo writes the earlier state back: here, the three flows on again.');
+    await undoInTool(c, 'The change is now in History, under this tool. Undo writes the earlier state back: here, the three flows on again.');
     // read the list again: the three flows must be ON
     await h.eval(`(() => { window.__sftkOldCb = document.querySelector('.dep-fb-cb'); document.querySelector('#depFbReload')?.click(); return true; })()`);
     await rec.fast(async () => { await h.waitFor("document.querySelectorAll('.dep-fb-cb').length > 0 && document.querySelector('.dep-fb-cb') !== window.__sftkOldCb", 300000, 1000); await h.sleep(1200); });
@@ -428,7 +428,7 @@ export const SECTIONS = [
     await rec.fast(() => h.waitFor("/refused the package|changed across/.test(document.querySelector('#depAvLog')?.innerText || '')", 600000, 1500));
     await rec.scrollTo('#depAvLog', 'center');
     await rec.say('Done: the new version is the active one.', 4500);
-    await undoInTool(c, 'This too is in Activity, under this tool. Undo makes the previous version the active one again.');
+    await undoInTool(c, 'This too is in History, under this tool. Undo makes the previous version the active one again.');
   } },
 
   { id: 'debugger', title: 'Debugger', writes: true,
@@ -974,7 +974,7 @@ export const SECTIONS = [
       await rec.say('It lists what the first user has that the second lacks — here the role — and what they already share. Tick what to copy.');
       await rec.reveal('#ucPreview');
       await rec.point('#ucCopyBtn', 1300);
-      await rec.say('It asks once, reads the user back afterwards to confirm, and the copy is in Activity, under this tool, with its Undo.');
+      await rec.say('It asks once, reads the user back afterwards to confirm, and the copy is in History, under this tool, with its Undo.');
     } },
 
   { id: 'flow-access', title: 'Flow Access', run: async c => {
@@ -1362,11 +1362,12 @@ export const SECTIONS = [
           await waitScanned(c);
           await h.sleep(1200);
           await rec.scrollTo('.ds-dep-tabs', 'center');
-          await rec.say('Done, both recorded in Activity. Both orgs are read again once: one record on each side now, compared like any other pair, and the tab is empty.', 8000);
+          await rec.say('Done, both recorded in History. Both orgs are read again once: one record on each side now, compared like any other pair, and the tab is empty.', 8000);
         }
       }
     }
     // what can be taken out of the way for a run (shown, then switched back off: this tour runs without them)
+    await fold('opts', true);   // the run options are a closed fold since 2026-12-04
     if (await c.has('#dsDepRulePause')) {
       await rec.scrollTo('#dsRecRunBtn', 'center');
       await rec.say('Before a run, you can take the target’s automation out of the way, on just the objects being written.', 4500);
@@ -1381,8 +1382,8 @@ export const SECTIONS = [
       await show('#dsDepRulePause', '#dsDepPausePanel', 'Pause validation rules. The page lists the active rules on these objects. They are switched off after you confirm and back on as soon as the writes end.', 7000);
       await show('#dsDepFlowPause', '#dsDepPausePanel', 'Pause record-triggered flows. They are switched off before the first write and back on at their exact versions afterwards, also when a run fails or is stopped.', 7000);
       if (await c.has('#dsDepDupRules')) {
-        await rec.scrollTo('#dsDepDupRules', 'center');
-        await rec.point('#dsDepDupRules', 1200);
+        await rec.scrollTo('#dsDepDupeBypass', 'center');   // the select itself is hidden
+        await rec.point('#dsDepDupeBypass', 1200);
         await rec.say('Duplicate rules: respect them, so a record a rule flags is not written and the run says so, or bypass them for this deployment.', 6500);
         // what Bulk API 2.0 can and cannot do (user 2026-10-16: 'you didn't explain what bulk api 2 supports
         // and what it's not' / 'does bulk api supports batch sizes and threads?' — it does not: background.js ignores both)
@@ -1408,7 +1409,7 @@ export const SECTIONS = [
             await rec.scrollTo('#dsDepEngineNote', 'center');
             await rec.point('#dsDepEngineNote', 900);
             await rec.say('Choose Bulk API 2.0 and the page says it: batch size and threads are gone, and the duplicate rules are the target’s to run.', 6500);
-            await rec.click('#dsDepDupRules', 600);
+            await rec.point('#dsDepDupeBypass', 600);
             await choose('#dsDepDupRules', 'bypass', "!!document.querySelector('#dsDepEngineNote.ds-dep-enginenote-warn') && !!document.querySelector('#dsDepBatch')");
             await rec.point('#dsDepEngineNote', 900);
             await rec.say('Choose Bypass as well, and the page says the deployment moves to Collections calls, with batch size and threads back. Nothing is decided quietly.', 7000);
@@ -1476,7 +1477,7 @@ export const SECTIONS = [
     await rec.fast(() => h.waitFor("!!document.querySelector('#dsRecProgress') && (document.querySelector('#dsRecProgress').innerText || '').length > 10", 60000, 300).catch(() => {}));
     await rec.scrollTo('#dsRecProgress', 'start');
     await rec.say('The run, as it happens: the restore point first, then the accounts, batch after batch — Salesforce’s answer for every record, and the count climbing.', 8500);
-    await rec.say('Then the contacts, each connected to its new account. A refusal is named with its reason and never counted as done. Pause stops after the batch in flight; Activity continues the run later.', 9500);
+    await rec.say('Then the contacts, each connected to its new account. A refusal is named with its reason and never counted as done. Pause stops after the batch in flight; History continues the run later.', 9500);
     const t0 = Date.now();
     await rec.fast(async () => { while ((await h.eval('_history.length')) <= before && Date.now() - t0 < 1200000) await h.sleep(500); }, { video: 10 });
     if ((await h.eval('_history.length')) <= before) throw new Error('the deployment did not finish');
@@ -1529,7 +1530,7 @@ export const SECTIONS = [
       await rec.click('#sftkConfirmGo', 600);
       await prodGate(c);
       await rec.fast(async () => { for (let i = 0; i < 120 && !(await h.eval(`_history.length > ${hist}`)); i++) await h.sleep(1000); await h.sleep(1500); });
-      await rec.say('Done, and recorded in Activity with an undo — the field can be emptied again from there.', 5000);
+      await rec.say('Done, and recorded in History with an undo — the field can be emptied again from there.', 5000);
     }
     await h.closeModal();
     await h.sleep(400);
@@ -1551,7 +1552,7 @@ export const SECTIONS = [
     await rec.click('#sftkFeedBtn', 1200);
     await h.waitFor("document.querySelectorAll('#sftkFeedList [data-dsaction]').length > 0", 20000, 400);
     await h.sleep(600);
-    await rec.say('Activity keeps every run, by day: what was written, and on each line what you can do with it — retry what failed, roll back, open the deployment, download a report by name.', 8000);
+    await rec.say('History keeps every run, by day: what was written, and on each line what you can do with it — retry what failed, roll back, open the deployment, download a report by name.', 8000);
     if (!(await c.has('#sftkFeedList [data-dsaction="rollbackRun"]:not([disabled])'))) throw new Error('no rollback offered for the run');
     const rbBefore = await h.eval(`_history.filter(x => x.kind === 'rollback').length`);
     await rec.click('#sftkFeedList [data-dsaction="rollbackRun"]:not([disabled])', 800);
@@ -1599,14 +1600,14 @@ export const SECTIONS = [
     if (await c.has('[data-ring-rec]')) { await rec.point('[data-ring-rec]', 1200); await rec.say('From a cell you open that deployment against that org, and fix it there.', 4000); }
   } },
 
-  { id: 'activity', title: 'Activity', run: async c => {
+  { id: 'activity', title: 'History', run: async c => {
     const { h, rec } = c;
     if (!(await c.has('.ds-nav-btn'))) await c.studio('');
     await rec.click('#sftkFeedBtn', 1200);
     // the list is drawn (groups, or the empty words on a fresh profile) — the chapter never waits on a group that is not there
     await h.waitFor("!!document.querySelector('#sftkFeedList') && !/Reading…/.test(document.querySelector('#sftkFeedList').innerText || '')", 20000, 400);
     await h.sleep(800);
-    await rec.say('Activity, in the top bar of both pages: everything the Toolkit and Data Studio did, by day, then by the tool or the deployment.', 6500);
+    await rec.say('History, in the top bar of both pages: everything the Toolkit and Data Studio did, by day, then by the tool or the deployment.', 6500);
     if (await c.has('#sftkFeedList .sftk-feed-group')) await rec.point('#sftkFeedList .sftk-feed-group', 1200);
     await rec.say('Every line carries what you can do with it: fix what did not finish, undo it, open the deployment, download its report. An undo that is not possible says why.', 7500);
     if (await c.has('[data-feed-app="Toolkit"]')) {

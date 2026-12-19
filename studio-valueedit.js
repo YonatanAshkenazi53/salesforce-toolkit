@@ -42,10 +42,10 @@ function sftkVeOwnerLine(o) {
     ? `Each record keeps its current owner in ${tl} — the update does not change owners. This deployment does not copy owners.`
     : `Stays with ${cur} in ${tl} — the update does not change the owner. This deployment does not copy owners — pick a user or a queue here to give the record to someone else.`;
   const fb = x.fallbackName ? `the fallback owner ${x.fallbackName}` : '';
-  if (x.many) return `Each record is given the active user in ${tl} with the same name as its owner — and where there is no such user, ${fb || 'the record keeps its current owner'}.`;
+  if (x.many) return `Each record is given the active user in ${tl} that matches its owner (by Federation ID, e-mail or name) — and where no single user matches, ${fb || 'the record keeps its current owner'}.`;
   if (!x.src) return `Stays with ${cur} in ${tl} — the source record’s owner could not be read, so the update does not change the owner.`;
   if (x.src.queue) return `Will be given to the queue in ${tl} with the same API name as ${x.src.name}, when it takes this object — and when there is none, ${fb || `it stays with ${cur}`}.`;
-  return `Will be given to the active user in ${tl} named ${x.src.name} — and when there is no such user, ${fb || `it stays with ${cur}`}.`;
+  return `Will be given to the active user in ${tl} that matches ${x.src.name} (by Federation ID, e-mail or name) — and when no single user matches, ${fb || `it stays with ${cur}`}.`;
 }
 // WHO THE RECORD BELONGS TO AFTER THE WRITE, as one name — shown first on the Owner row, before the sentence that
 // explains it (owner 2026-11-27: "i want to see who the final owner will be on the actual write. in the right side").

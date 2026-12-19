@@ -450,7 +450,12 @@ async function sftkWnVersionBoot() {
     brand.appendChild(v);
   }
   let last = '';
-  try { const d = await chrome.storage.local.get(SFTK_WN_RAN_KEY); last = (d && d[SFTK_WN_RAN_KEY]) || ''; } catch (_) { return; }
+  // Version 1.0.0 never stored the version it ran as. Its licence gate did store when the terms were accepted, which a
+  // first install has not done yet when this runs: so terms without a version mean the update came from 1.0.0.
+  try {
+    const d = (await chrome.storage.local.get([SFTK_WN_RAN_KEY, 'sftk_terms_accepted'])) || {};
+    last = d[SFTK_WN_RAN_KEY] || (d.sftk_terms_accepted && d.sftk_terms_accepted.acceptedAt ? '1.0.0' : '');
+  } catch (_) { return; }
   const n = sftkWnUpdateNotice(version, last);
   const remember = () => { try { chrome.storage.local.set({ [SFTK_WN_RAN_KEY]: version }); } catch (_) { /* asked again next open */ } };
   if (n.store) remember();

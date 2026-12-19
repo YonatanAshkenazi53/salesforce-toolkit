@@ -25,7 +25,6 @@ export default async function (h) {
   await pick(h, '#fcFieldInput', '#fcFieldDrop', 'SFTK_Live_Blk__c');
   await h.waitFor("!document.querySelector('#fcReplInput')?.disabled || !!document.querySelector('#fcReplNote .fc-repl-bad')", 60000, 500);
   await pick(h, '#fcReplInput', '#fcReplDrop', 'SFTK_Live_Blk2__c');
-  await h.eval(`document.querySelector('#fcScope [data-scope="mentions"]').click()`); await h.sleep(300);
   await h.eval(`document.querySelector('#fcScanBtn').click()`);
   await h.waitFor("!document.querySelector('#fcScanBtn')?.disabled", 600000, 1000); await h.sleep(2000);
   const rows = await h.eval(`[...document.querySelectorAll('.fc-fix-pair[data-type="EmailTemplate"]')].map(p => ({ id: p.dataset.id, name: p.dataset.name, btns: [...p.querySelectorAll('button')].map(b => b.textContent.trim()) }))`);

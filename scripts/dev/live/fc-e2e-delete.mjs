@@ -20,7 +20,6 @@ export default async function (h) {
   await h.waitFor("!!document.querySelector('#fcObjInput')", 60000, 500);
   await pick(h, '#fcObjInput', '#fcObjDrop', 'Account');
   await pick(h, '#fcFieldInput', '#fcFieldDrop', 'SFTK_Live_Blk__c');
-  await h.eval(`document.querySelector('#fcScope [data-scope="blockers"]').click()`); await h.sleep(300);
   await scan(h);
   h.log('before:', await h.eval(`document.querySelector('.fc-status-hd')?.innerText.replace(/\\s+/g, ' ')`));
   // 1. every 🗑

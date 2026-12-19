@@ -58,21 +58,23 @@ export default async function (h) {
   // ↩ Roll back sequence — the newest History entry (same session: History lives in the profile's storage)
   await h.waitFor("!!document.querySelector('[data-dsaction=\"rollbackRun\"]:not([disabled])')", 20000, 500);
   await h.eval(`document.querySelector('[data-dsaction="rollbackRun"]:not([disabled])').click()`);
-  await h.waitFor("!!document.querySelector('#dsUndoTyped') || (!!document.querySelector('#dsUndoPlan')?.innerText && !document.querySelector('#dsUndoGo'))", 300000, 1000);
+  // Roll back is a page: the plan is ready when Go exists, or the page says what is wrong (retry-and-rollback.mjs)
+  await h.waitFor("!!document.querySelector('#dsRbGo') || !!document.querySelector('.ds-rec-card-bad')", 300000, 1000);
   await h.sleep(1000);
-  h.log('ROLLBACK PLAN:', await dump(h, '#dsUndoPlan', 4000));
-  const forced = await h.eval(`(() => { let n = 0; document.querySelectorAll('[data-undo-force]').forEach(c => { c.checked = true; n++; }); return n; })()`);
-  h.log('force boxes:', forced);
-  const word = await h.eval(`(document.querySelector('#dsUndoTyped')?.placeholder || '')`);
-  h.log('typed word asked:', JSON.stringify(word));
-  if (!word) return;
-  await h.eval(`(() => { const i = document.querySelector('#dsUndoTyped'); i.value = ${JSON.stringify(word)}; i.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
-  await h.sleep(300);
+  h.log('ROLLBACK PAGE:', await dump(h, '.ds-dep-plan', 4000));
+  h.log('force boxes ticked:', await h.eval(`(() => { let n = 0; document.querySelectorAll('[data-rb-pick^="force|"]').forEach(c => { if (!c.checked) { c.click(); n++; } }); return n; })()`));
+  if (!(await h.eval(`!!document.querySelector('#dsRbGo') && !document.querySelector('#dsRbGo').disabled`))) throw new Error('Roll back cannot start: its Go button is missing or disabled');
   const rbBefore = await h.eval(`_history.filter(x => x.kind === 'rollback').length`);
-  await h.eval(`document.querySelector('#dsUndoGo')?.click()`);
-  for (let i = 0; i < 600; i++) { if (await h.eval(`_history.filter(x => x.kind === 'rollback').length > ${rbBefore}`)) break; await h.sleep(1000); }
+  await h.eval(`document.querySelector('#dsRbGo').click()`);
+  await h.waitFor("!!document.querySelector('#sftkConfirmGo')", 20000, 300); await h.sleep(300);
+  await h.eval(`(() => { const a = document.querySelector('#sftkConfirmAck'); if (a && !a.checked) a.click(); return true; })()`); await h.sleep(300);
+  await h.eval(`document.querySelector('#sftkConfirmGo').click()`); await h.sleep(500);
+  if (await h.eval(`!!document.querySelector('#sftkConfirmProd')`)) {
+    await h.eval(`(() => { const i = document.querySelector('#sftkConfirmProd'); i.value = i.placeholder; i.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`); await h.sleep(300);
+    await h.eval(`document.querySelector('#sftkConfirmProdGo').click()`);
+  }
+  await h.waitFor(`_history.filter(x => x.kind === 'rollback').length > ${rbBefore}`, 600000, 1000);
   await h.sleep(2000);
-  h.log('ROLLBACK LOG:', await dump(h, '#dsUndoLog', 2500));
   await h.shot(h.shots + '/seq-rollback.png');
   await h.eval(`(() => { if (typeof closeModal === 'function') closeModal(); return true; })()`); await h.sleep(500);
   await h.eval(`navigateToView('history')`); await h.sleep(1500);

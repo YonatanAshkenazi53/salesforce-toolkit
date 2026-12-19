@@ -182,7 +182,7 @@ describe('an update of more records than a restore point reads', () => {
     // its own block, title and banner: it is not a "truncated scan" notice, and the dialog must not promise a restore point
     expect(REC).toContain("_noRestoreLine = sftkBigUpdateNoRestoreLine(objType, ovwIds.length, _undoCap, orgLabel(profile.targetOrg), _tgtHeld);");
     expect(REC).not.toContain('capWarnLines.push(sftkBigUpdateNoRestoreLine(');
-    expect(REC).toContain("'⚠ Confirm the run — this update cannot be rolled back'");
+    expect(REC).toContain('`⚠ Confirm the run — this ${_noRestoreWhat} cannot be rolled back`');
     expect(REC).toContain('<strong>No restore point for ${esc(objType)}</strong>');
     expect(REC).toContain("capWarnLines.length || _noRestoreLine || _fp");
   });

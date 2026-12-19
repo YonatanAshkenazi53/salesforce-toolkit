@@ -24,7 +24,6 @@ export default async function (h) {
   await h.waitFor("!!document.querySelector('#fcObjInput')", 60000, 500);
   await pick(h, '#fcObjInput', '#fcObjDrop', 'Account');
   await pick(h, '#fcFieldInput', '#fcFieldDrop', 'SFTK_Live_Blk__c');
-  await h.eval(`document.querySelector('#fcScope [data-scope="blockers"]').click()`); await h.sleep(300);
   await h.eval(`document.querySelector('#fcScanBtn').click()`);
   await h.waitFor("!document.querySelector('#fcScanBtn')?.disabled", 600000, 1000); await h.sleep(1500);
   const id = await h.eval(`(() => { const p = [...document.querySelectorAll('.fc-del-pair[data-type="ValidationRule"]')].find(x => x.dataset.name === ${JSON.stringify(VR)}); return p ? p.dataset.id : null; })()`);
