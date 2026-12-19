@@ -64,7 +64,9 @@ function histRecordDetailNote(entry, countsOnly) {
   const hasArrays = sums.some(s =>
     (s.targetRecords && s.targetRecords.length) ||
     (s.failedRecords && s.failedRecords.length) ||
-    (s.failedSourceIds && s.failedSourceIds.length));
+    (s.failedSourceIds && s.failedSourceIds.length) ||
+    (s.deletedRecords && s.deletedRecords.length) ||
+    (s.restoredRecords && s.restoredRecords.length));
   if (hasArrays) return null;
   const t = histRunTotals(entry);
   if (!(t.created + t.updated + t.deleted + t.pulled + t.failed + t.notProcessed)) return null;
@@ -131,6 +133,14 @@ function histRunToCsvRows(entry, opts) {
         histFieldContext(isObj ? fi.fields : null), bulk, ''));
       recRows++;
     }
+    // ↩ what a rollback deleted and put back is kept by name
+    for (const d of (s.deletedRecords || [])) { rows.push(mk(obj, 'deleted', d && d.id, d && d.name, '', '', bulk, '')); recRows++; }
+    for (const r of (s.restoredRecords || [])) { rows.push(mk(obj, 'restored', r && r.id, r && r.name, '', '', bulk, r && r.partial ? 'restored in part' : '')); recRows++; }
+    if (s.recordsCapped) {
+      const msg = `${obj}: only the first ${s.recordsCapped} deleted and restored records are kept by name — the counts are complete`;
+      rows.push(mk(obj, 'note', '', '', '', '', bulk, msg));
+      notes.push(msg + '.');
+    }
     const activity = t.created + t.updated + t.deleted + t.pulled + t.failed + t.notProcessed;
     if (!recRows && activity > 0) {
       const bits = [];
@@ -147,8 +157,10 @@ function histRunToCsvRows(entry, opts) {
       notes.push(`${obj}: ${why}.`);
     }
     const writtenStored = (s.targetRecords || []).length;
-    if (writtenStored && t.created > writtenStored) {
-      const msg = `${obj}: detail stored for ${writtenStored} of ${t.created} written records — history keeps at most 200 per object`;
+    // everything written into the target: a run of updates was cut at 200 without a word (release review 2026-12-19)
+    const written = t.created + t.updated - t.updatedSource;
+    if (writtenStored && written > writtenStored) {
+      const msg = `${obj}: detail stored for ${writtenStored} of ${written} written records — ${writtenStored >= 200 ? 'history keeps at most 200 per object' : 'the ids of the others (updated or relinked child records) are not kept in history'}`;
       rows.push(mk(obj, 'note', '', '', '', '', bulk, msg));
       notes.push(msg + '.');
     }
@@ -179,7 +191,7 @@ function histHistoryCsvRows(entries, opts) {
       ? ` | …and ${errs.length - shown.length} more — the JSON export carries the full list` : '');
     const note = histRecordDetailNote(e, !!o.countsOnly);
     const hasArrays = Object.values(e.summary || {}).some(s => s && typeof s === 'object' &&
-      ((s.targetRecords || []).length || (s.failedRecords || []).length || (s.failedSourceIds || []).length));
+      ((s.targetRecords || []).length || (s.failedRecords || []).length || (s.failedSourceIds || []).length || (s.deletedRecords || []).length || (s.restoredRecords || []).length));
     return [
       e.id || '', e.kind || 'transfer', e.profileName || '', e.status || '',
       e.dryRun === true ? 'true' : 'false', e.scheduledRun ? 'true' : 'false',
@@ -816,9 +828,11 @@ function renderHistory() {
               }
               const failedIns = (s.failedSourceIds || []).filter(f => f && typeof f === 'object' && f.id);
               if (srcBase && failedIns.length) {
+                // the list is cut at 200: the label says the real count (seen live 2026-12-19: "200 failed" of 250)
+                const insN = Math.max(failedIns.length, s.insertedFailed || 0);
                 out.push(`
               <details class="ds-history-links ds-history-links-failed">
-                <summary>✗ ${esc(obj)}: ${failedIns.length} ${run.kind === 'dryrun' ? 'would be refused' : 'failed insert(s)'} — open the SOURCE record in ${esc(orgLabel(srcBase))}</summary>
+                <summary>✗ ${esc(obj)}: ${insN.toLocaleString('en-US')} ${run.kind === 'dryrun' ? 'would be refused' : 'failed insert(s)'} — open the SOURCE record in ${esc(orgLabel(srcBase))}${insN > failedIns.length ? ` (first ${failedIns.length} listed)` : ''}</summary>
                 <div class="ds-history-links-list">
                   ${failedIns.map(fr =>
                     `<a href="${esc(srcBase)}/${esc(fr.id)}" target="_blank" rel="noopener" title="${esc(fr.error || '')}">${esc(fr.label || fr.id)}</a>`
@@ -1165,7 +1179,7 @@ function _histShowRunExportModal(run) {
     countsOnly: !!_settings.countsOnly, sourceLabel: srcLabel, targetLabel: tgtLabel,
   });
   const oi = header.indexOf('outcome');
-  const recordRows = rows.filter(r => r[oi] === 'written' || r[oi] === 'failed-update' || r[oi] === 'failed-insert').length;
+  const recordRows = rows.filter(r => /^(?:written|deleted|restored|failed-)/.test(String(r[oi]))).length;
   const fnameBase = histExportFilename(run);
   sftkDialog({
       title: `⬇ Run report`,

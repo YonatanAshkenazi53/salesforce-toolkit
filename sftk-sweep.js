@@ -646,11 +646,24 @@ function sftkSweepRun(files, forms) {
   // closes on its own line is copied whole (its text may name the object: dynamic SOQL), and only outside one do
   // /* … */, <!-- … --> and // start a comment. A quote with no partner on its line (an apostrophe in markup text)
   // is plain text. "://" is a URL, as before.
-  const noComments = t => {
+  // A JavaScript regular expression that starts at i, whole, or '' — /^\/*/ holds the two characters that open a
+  // comment, and everything after it was taken for one (release review 2026-12-19). Only where an expression can start:
+  // after an operator, an opening bracket or a keyword. Apex has no such literals, so only LWC JavaScript asks.
+  const regexAt = (s, i, before) => {
+    if (s[i + 1] === '/' || s[i + 1] === '*') return '';
+    const prev = before.replace(/\s+$/, '');
+    if (prev && !/[(,=:[!&|?{};+\-*%~^<>]$/.test(prev) && !/(?:^|[^\w$.])(?:return|typeof|case|in|of|delete|void|throw|new|else|do)$/.test(prev)) return '';
+    const re = /\/(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n[])+\/[a-z]*/y;
+    re.lastIndex = i;
+    const m = re.exec(s);
+    return m ? m[0] : '';
+  };
+  const noComments = (t, js) => {
     const s = String(t || '');
     let out = '', i = 0;
     while (i < s.length) {
       const ch = s[i];
+      if (js && ch === '/') { const r = regexAt(s, i, out.slice(-40)); if (r) { out += r; i += r.length; continue; } }
       if (ch === "'" || ch === '"') {
         let j = i + 1;
         while (j < s.length && s[j] !== ch && s[j] !== '\n') j += s[j] === '\\' ? 2 : 1;
@@ -691,12 +704,13 @@ function sftkSweepRun(files, forms) {
   // copied whole as in noComments(); a JavaScript template literal may run over lines. Visualforce is left out on
   // purpose: a page evaluates {!…} wherever it stands, an HTML or script comment included.
   const COMMENTED = new Set(['ApexClass', 'ApexTrigger', 'LightningComponentBundle']);
-  const blankComments = t => {
+  const blankComments = (t, js) => {
     const s = String(t || '');
     const blank = x => x.replace(/[^\n]/g, ' ');
     let out = '', i = 0;
     while (i < s.length) {
       const ch = s[i];
+      if (js && ch === '/') { const r = regexAt(s, i, out.slice(-40)); if (r) { out += r; i += r.length; continue; } }
       if (ch === "'" || ch === '"') {
         let j = i + 1;
         while (j < s.length && s[j] !== ch && s[j] !== '\n') j += s[j] === '\\' ? 2 : 1;
@@ -822,7 +836,7 @@ function sftkSweepRun(files, forms) {
     if (!lines.length) continue;
     let any = false;
     const owner = ownerOf(path, text);
-    const codeNamesObj = !objWord || objWord.test(noComments(text));
+    const codeNamesObj = !objWord || objWord.test(noComments(text, path.startsWith('lwc/') || /\/lwc\//.test(path)));
     let blanked = null;   // the file with its comments blanked, made on the first code hit
     let fo = null;
     for (const h of lines) {
@@ -830,7 +844,7 @@ function sftkSweepRun(files, forms) {
       if (!k) continue;
       const qualified = !!(forms && forms.qualified && forms.qualified.test(h.text));
       if (k.type === 'DocText') { /* 2026-11-15: plain text — already 👀 with its own true reason, not "another object's field" */ }
-      else if (COMMENTED.has(k.type) && commentOnly(blanked == null ? (blanked = blankComments(text)) : blanked, h)) k = { ...k, type: 'DocText', label: DT.label, sev: DT.sev, why: DT.why, section: 'named only in a code comment' };
+      else if (COMMENTED.has(k.type) && commentOnly(blanked == null ? (blanked = blankComments(text, k.type === 'LightningComponentBundle')) : blanked, h)) k = { ...k, type: 'DocText', label: DT.label, sev: DT.sev, why: DT.why, section: 'named only in a code comment' };
       else if (objectOnly(path, h.text)) continue;   // every mention names the object, not the field
       else if (pcOurs(h.text)) { /* the person-account spelling is ours for certain: it keeps its kind */ }
       else if (objLc && owner && !isOwn(owner) && !qualified && !pathMayBeOurs(h.text, owner)

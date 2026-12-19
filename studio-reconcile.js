@@ -2264,7 +2264,9 @@ function sftkDryVsReal(dry, real) {
       const partial = n(d.unreached) + n(d.earlier) + n(d.unbuilt) + n(d.deep) > 0 || n(d.sampledOf) > n(d.probed);
       const dl = ids(DS[o] && DS[o].failedSourceIds), rl = ids(r.failedSourceIds);
       const dset = new Set(dl.map(x => x.id)), rset = new Set(rl.map(x => x.id));
-      const onlyReal = rl.filter(x => !dset.has(x.id)), onlyDry = dl.filter(x => !rset.has(x.id));
+      // counts-only mode keeps no names: a dry run that refused some and lists none is compared by its counts alone
+      const noNames = !dl.length && n(d.refused) > 0;
+      const onlyReal = noNames ? [] : rl.filter(x => !dset.has(x.id)), onlyDry = dl.filter(x => !rset.has(x.id));
       const row = { obj: o, op: 'Insert', dryW: n(d.wouldWrite), dryR: n(d.refused), dryNotChecked: n(d.cascade), realW: n(r.inserted), realR: n(r.insertedFailed),
         partial, onlyReal: onlyReal.slice(0, 20), onlyDry: onlyDry.slice(0, 20) };
       // the children of a refused parent: the dry run does not send them, a real run does not insert them — it may
@@ -2895,8 +2897,11 @@ async function runReconcile(profile, objType, buckets, opts) {
   // covered. No restore point, no pauses, no rescan: nothing changes.
   const PROBE = !!(opts && opts.probe === true);
   // 🧪 → ▶ the finished dry run of THIS selection, if there is one: the run is compared with it at its end
+  // what it writes under, read before anything changes: the ⏸ ticks, the duplicate rules choice, typed values
+  const _runCond = typeof _depRunCond === 'function' ? _depRunCond(profile) : '';
   const _dryBefore = (!PROBE && window._sftkProbeLast && window._sftkProbeLast.id && !window._sftkProbeLast.incomplete
-    && window._sftkProbeLast.key === sftkProbeSelKey(profile.id, _recSel, _recChildSel)) ? window._sftkProbeLast.id : null;
+    && window._sftkProbeLast.key === sftkProbeSelKey(profile.id, _recSel, _recChildSel)
+    && (window._sftkProbeLast.cond === undefined || window._sftkProbeLast.cond === _runCond)) ? window._sftkProbeLast.id : null;
   const probeUpd = {};   // 🧪 obj → { probed, wouldWrite, refused, unchecked, sampledOf } — the updates a dry run checked (2026-11-26)
   window._sftkProbePaused = PROBE ? ((opts && opts.probePaused) || null) : null;
   const probeAgg = {};   // obj → merged verdict counts (History, toast)
@@ -4200,7 +4205,7 @@ async function runReconcile(profile, objType, buckets, opts) {
             if (q0?.error) throw new Error(q0.error);
             for (const rec of (q0.records || [])) {
               srcKeyByChild.set(rec.Id, rec[rel]
-                ? sftkMatchKey(rec[rel], { fields: pmSrcFields, normalize: pmNorm }) : '');
+                ? sftkMatchKey(rec[rel], { fields: pmSrcFields, normalize: pmNorm, requireAll: pm?.requireAll === true }) : '');
             }
           }
           fullKeys = true;
@@ -4234,7 +4239,7 @@ async function runReconcile(profile, objType, buckets, opts) {
             continue;
           }
           const kk = fullKeys
-            ? sftkMatchKey(rec, { fields: pmTgtFields, normalize: pmNorm })
+            ? sftkMatchKey(rec, { fields: pmTgtFields, normalize: pmNorm, requireAll: pm?.requireAll === true })
             : sftkMatchKey(rec, { fields: [tgtMatch], normalize: pmNorm });
           if (kk && !parentByKey.has(kk)) parentByKey.set(kk, rec.Id);
         }
@@ -4524,7 +4529,7 @@ async function runReconcile(profile, objType, buckets, opts) {
   if (PROBE) {
     probeExpected[objType] = treePushIds.length;
     for (const st of bring.steps) probeExpected[st.refObj] = (probeExpected[st.refObj] || 0) + st.ids.length;   // the parents brought along
-    for (const a of childActs) { const o = a.node.objectType || a.node.childSObject; probeExpected[o] = (probeExpected[o] || 0) + a.groupA.length + a.groupB.length; }
+    for (const a of childActs) { const o = a.node.objectType || a.node.childSObject; probeExpected[o] = (probeExpected[o] || 0) + a.groupA.length + a.groupB.length + a.groupC.length; }
   }
   const probeReach = sftkProbeReach(probeAgg, probeExpected, probeIncomplete);
   probeTotals.unbuilt = probeReach.unbuiltTotal; probeTotals.selected = probeReach.selected;
@@ -4666,7 +4671,7 @@ async function runReconcile(profile, objType, buckets, opts) {
     eid('dsRunPauseBar')?.remove();
     showToast(`🧪 ${pv.incomplete ? pv.head : 'Dry run'}: ${verdict}`, runStatus === 'success' ? 'success' : runStatus === 'partial' ? 'warning' : 'error', 7000);
     // the action bar says it next to ▶ Deploy, for as long as the selection is the one checked
-    window._sftkProbeLast = { id: runId, key: sftkProbeSelKey(profile.id, _recSel, _recChildSel) + (_pOff ? `|without:${[..._pOff].sort().join(',')}` : ''), status: runStatus, totals: pt, at: Date.now(), ...(pv.incomplete ? { incomplete: true } : {}), ...(netStop ? { net: true } : {}) };
+    window._sftkProbeLast = { id: runId, key: sftkProbeSelKey(profile.id, _recSel, _recChildSel) + (_pOff ? `|without:${[..._pOff].sort().join(',')}` : ''), cond: _runCond, status: runStatus, totals: pt, at: Date.now(), ...(pv.incomplete ? { incomplete: true } : {}), ...(netStop ? { net: true } : {}) };
     try { recPort?.disconnect(); } catch (_) {}
     // the selections stay — the point of a dry run is the ▶ Deploy that follows
     // the result comes into view by itself when it is not on the screen (owner 2026-12-04: "when dry run is finished,
@@ -5370,7 +5375,7 @@ async function _recProbeUpdates(objType, payloads, rowMeta, tgtSess, dupFields, 
   const out = { probe: true, total: payloads.length, checked: 0, ok: 0, failed: 0, failedRecords: [], okRecords: [], errors: [...(warnings || [])], broke: false };
   if (lookupDups && lookupDups.length) out.lookupDups = lookupDups;   // a lookup key more than one target record carries: the dry run's card offers the merge too
   if (!all.length) return out;
-  const bypass = !!(dupFields && dupFields.dupBypass && (!Array.isArray(dupFields.dupBypassObjects) || !dupFields.dupBypassObjects.length || dupFields.dupBypassObjects.includes(objType)));
+  const bypass = !!(dupFields && dupFields.dupBypass && (!Array.isArray(dupFields.dupBypassObjects) || dupFields.dupBypassObjects.includes(objType)));
   const labelOf = new Map((rowMeta || []).map(m => [m.id, m.label]));
   let unread = false;
   for (let at = 0; at < all.length && !out.broke; at += 200) {

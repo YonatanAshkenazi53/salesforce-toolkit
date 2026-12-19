@@ -86,7 +86,7 @@ describe('finding 43 — what was switched off since the page opened stays off',
     expect(flowsOn([{ apiName: 'F', version: 2 }], undefined).gone).toHaveLength(1);
   });
   it('both hooks read the org again before the switch, say what they left alone, and stop the run when the read fails', () => {
-    const i = DEP.indexOf('async function _depReconcile('), j = DEP.indexOf('async function _depRun(');
+    const i = DEP.indexOf('async function _depReconcile('), j = DEP.indexOf('async function _depRunPaused(');
     const rec = DEP.slice(i, DEP.indexOf('\n}\n', i)), run = DEP.slice(j, DEP.indexOf('\n}\n', j));
     expect(rec.indexOf('await sftkVrPauseList(sess,')).toBeGreaterThan(-1);
     expect(rec.indexOf('await sftkVrPauseList(sess,')).toBeLessThan(rec.indexOf('pausedR = await sftkVrPauseOff('));

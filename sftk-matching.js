@@ -130,6 +130,7 @@ function sftkMatchKey(record, matching) {
   const norm = m.normalize || {};
   const parts = fields.map(f => sftkNormalizeValue(sftkPathValue(record, f), norm));
   if (!parts.some(p => p !== '')) return '';
+  if (m.requireAll && parts.some(p => p === '')) return '';
   return parts.join(String.fromCharCode(1));
 }
 
@@ -147,7 +148,11 @@ function sftkMatchingFromNode(node) {
       normalize: { ...(m.normalize || {}) },
       // most specific first (user 2026-10-23): a composite key where a record that leaves a later
       // component empty is matched by the components it has — see sftkTieredPairs
-      tiered: strategy === 'composite' && m.tiered === true
+      tiered: strategy === 'composite' && m.tiered === true,
+      // …and the other answer, "every field must be filled": a record with an empty part has no key, so two records
+      // with no phone are not one record (release review 2026-12-19). A rule the scan picked by itself (auto) keeps
+      // pairing on what there is.
+      requireAll: strategy === 'composite' && m.tiered !== true && m.auto !== true
     };
   }
   return {

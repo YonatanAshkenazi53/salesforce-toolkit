@@ -72,6 +72,7 @@ function sftkMatchKey(record, matching) {
   const norm = m.normalize || {};
   const parts = fields.map(f => sftkNormalizeValue(sftkPathValue(record, f), norm));
   if (!parts.some(p => p !== '')) return '';
+  if (m.requireAll && parts.some(p => p === '')) return '';
   return parts.join(String.fromCharCode(1));
 }
 
@@ -3654,8 +3655,8 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
       const STEP     = useBulk ? payloads.length : (PROBE ? Math.max(1, payloads.length) : BATCH_SIZE);   // a dry run hands the whole object over as one list; sftkProbeWindows deals it into transactions
       if (useBulk) {
         diagnostics.push(payloads.length >= BULK_MIN
-          ? `${objType}: ${payloads.length} record(s) ≥ ${BULK_MIN} — using Bulk API 2.0 (an async job for each 50 MB of records).`
-          : `${objType}: Bulk API 2.0 forced by engine settings — an async job for each 50 MB of the ${payloads.length} record(s).`);
+          ? `${objType}: ${payloads.length} record(s) ≥ ${BULK_MIN} — using Bulk API 2.0 (an async job for each 10 MB of records).`
+          : `${objType}: Bulk API 2.0 forced by engine settings — an async job for each 10 MB of the ${payloads.length} record(s).`);
         usedBulk = true;
       } else if (payloads.length >= BULK_MIN && !dupBypass) {
         diagnostics.push(`${objType}: kept on synchronous Collections by engine settings (${payloads.length} record(s) would normally go Bulk at ≥ ${BULK_MIN}) — slower, but per-record errors are immediate.`);
@@ -6223,14 +6224,15 @@ async function sfErrorText(res, url) {
 
 async function sfDelete(orgUrl, sid, path) {
   const url = `${orgUrl}/${path}`;
-  const { ok, body } = await sfFetchWithProxy(orgUrl, sid, url, { method: 'DELETE' });
+  const { ok, body, resent } = await sfFetchWithProxy(orgUrl, sid, url, { method: 'DELETE' });
   if (ok) return { success: true };  // 200 or 204
   let parsed;
   try { parsed = JSON.parse(body); } catch (_) { parsed = body; }
   if (Array.isArray(parsed) && parsed[0]?.errorCode === 'CANNOT_DELETE_MANAGED_COMPONENT') {
     throw new Error('CANNOT_DELETE_MANAGED_COMPONENT');
   }
-  throw new Error(typeof parsed === 'string' ? parsed : JSON.stringify(parsed));
+  // sent twice: "not found" may be the answer to the second send of a delete that went through
+  throw sftkResentError(new Error(typeof parsed === 'string' ? parsed : JSON.stringify(parsed)), resent);
 }
 
 async function sfGetMetadata(orgUrl, sid, id) {
@@ -6264,9 +6266,17 @@ async function sfApexRun(orgUrl, sid, apex) {
   const code = String(apex || '');
   if (!code.trim()) throw new Error('no Apex to run');
   const url = `${orgUrl}/services/data/${API_VERSION}/tooling/executeAnonymous/?anonymousBody=${encodeURIComponent(code)}`;
-  const { ok, status, body } = await sfFetchWithProxy(orgUrl, sid, url);
-  if (!ok) throw new Error(sfErrorMsg(status, body, url));
-  return JSON.parse(body);
+  let res;
+  try { res = await sfFetchWithProxy(orgUrl, sid, url); }
+  catch (e) {
+    // it went out and no answer came in time: the code may still have run (release review 2026-12-19)
+    if (/timed out after/i.test(String((e && e.message) || e))) { try { e.sftkSubmitted = true; } catch (_) { /* a frozen error */ } }
+    throw e;
+  }
+  const { ok, status, body, resent } = res;
+  if (!ok) throw sftkResentError(new Error(sfErrorMsg(status, body, url)), resent);
+  // sent twice: a refusal in this answer may be about the second send only (the first one merged the copies)
+  return resent ? { ...JSON.parse(body), resent: true } : JSON.parse(body);
 }
 
 async function sfToolingGet(orgUrl, sid, sobject, id) {
@@ -7473,7 +7483,10 @@ async function sfBulkQuery(orgUrl, sid, soql, opts = {}) {
 // (about 100 MB of CSV). Until 2026-11-30 an object went up as one CSV whatever its size (owner: "If we choose bulk
 // api why don't we support a lot more"). The records are now cut into uploads of at most SFTK_BULK_UPLOAD_BYTES of
 // CSV, a job each, one after the other.
-const SFTK_BULK_UPLOAD_BYTES = 50 * 1024 * 1024;
+// 10 MB since 2026-12-19 (it was 50): Chrome may stop an extension's worker when a request takes more than 30 seconds
+// to be answered, and 50 MB in 30 seconds asks for 14 Mbit/s of upload. 10 MB is also the size of one batch inside
+// Salesforce, so nothing is processed slower.
+const SFTK_BULK_UPLOAD_BYTES = 10 * 1024 * 1024;
 
 // The UTF-8 size of a string without building it (a Hebrew letter is 2 bytes, an emoji 4). PURE.
 function sftkUtf8Len(s) {
@@ -7567,8 +7580,10 @@ async function sfBulkIngestOne(orgUrl, sid, opts) {
 
   try {
     // 2. upload the CSV batch
+    const csv = sftkRecordsToCsv(rows, columns);
     const put = await sfFetchWithProxy(orgUrl, sid, `${jobUrl}/batches`, {
-      method: 'PUT', body: sftkRecordsToCsv(rows, columns), headers: { 'Content-Type': 'text/csv' },
+      method: 'PUT', body: csv, headers: { 'Content-Type': 'text/csv' },
+      sftkTimeoutMs: Math.max(30000, Math.ceil(sftkUtf8Len(csv) / 125)),   // as long as 1 Mbit/s of upload needs
     });
     if (!put.ok) throw new Error(sfErrorMsg(put.status, put.body, `${jobUrl}/batches`));
 

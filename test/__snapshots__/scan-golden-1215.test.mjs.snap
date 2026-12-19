@@ -4213,6 +4213,7 @@ exports[`today's scan, record by record > root, a composite key with normalisati
       "emailLower": true,
       "trim": true,
     },
+    "requireAll": true,
     "strategy": "composite",
     "tgtFields": [
       "Name",
@@ -4399,26 +4400,6 @@ exports[`today's scan, record by record > root, a composite key with normalisati
         "targetId": "a0T000000000189AAA",
       },
       "sourceId": "a0S000000000189AAA",
-    },
-    {
-      "matchKey": "r190@x.example",
-      "sourceId": "a0S000000000190AAA",
-    },
-    {
-      "matchKey": "r191@x.example",
-      "sourceId": "a0S000000000191AAA",
-    },
-    {
-      "matchKey": "r192@x.example",
-      "sourceId": "a0S000000000192AAA",
-    },
-    {
-      "matchKey": "r193@x.example",
-      "sourceId": "a0S000000000193AAA",
-    },
-    {
-      "matchKey": "r194@x.example",
-      "sourceId": "a0S000000000194AAA",
     },
     {
       "matchKey": "Record 200r200@x.example",
@@ -4820,6 +4801,31 @@ exports[`today's scan, record by record > root, a composite key with normalisati
       "matchKey": "Record 299r299@x.example",
       "sourceId": "a0S000000000299AAA",
     },
+    {
+      "matchKey": "r190@x.example",
+      "partKey": true,
+      "sourceId": "a0S000000000190AAA",
+    },
+    {
+      "matchKey": "r191@x.example",
+      "partKey": true,
+      "sourceId": "a0S000000000191AAA",
+    },
+    {
+      "matchKey": "r192@x.example",
+      "partKey": true,
+      "sourceId": "a0S000000000192AAA",
+    },
+    {
+      "matchKey": "r193@x.example",
+      "partKey": true,
+      "sourceId": "a0S000000000193AAA",
+    },
+    {
+      "matchKey": "r194@x.example",
+      "partKey": true,
+      "sourceId": "a0S000000000194AAA",
+    },
   ],
   "nearMisses": 5,
   "objectType": "Vol__c",
@@ -5050,6 +5056,7 @@ exports[`today's scan, record by record > root, a composite key with normalisati
     },
     {
       "matchKey": "r9200@x.example",
+      "partKey": true,
       "targetId": "a0T000000009200AAA",
     },
   ],

@@ -255,6 +255,8 @@ async function sftkOpenValueEditor(p, obj, node, srcIds, tgtId, label, mode, onS
   // — said on the row and left alone by Save unless the user acts on it (2026-11-14: Save erased those values)
   const mixedOv = f => many && !f.reference && sameOv(f) === undefined && ids.some(id => f.name in ovOf(id));
   const lkpOf = id => (typeof sftkLkpOvGet === 'function') ? sftkLkpOvGet(node, p.targetOrg, id) : {};
+  // what is changed on the one record of the dialog: typed values, the owner, the record type and picked lookups
+  const nChanged = () => Object.keys(sftkValOvGet(node, p.targetOrg, ids[0])).length + Object.keys(lkpOf(ids[0])).length;
   const sameLkp = f => { const vs = ids.map(id => lkpOf(id)[f.name] || ''); return vs.every(v => v === vs[0]) ? vs[0] : (vs.some(Boolean) ? '__mixed__' : ''); };
   const nameOf = id => (typeof _lkpNameCache !== 'undefined' && _lkpNameCache.get(id)) || id;
   // the picked record, said under the field (user 2026-10-31: "see it selected under the field and not using the red needle")
@@ -488,7 +490,7 @@ async function sftkOpenValueEditor(p, obj, node, srcIds, tgtId, label, mode, onS
     err.textContent = bad;
     if (v === undefined) sftkValOvClear(node, p.targetOrg, ids[0], field); else sftkValOvSet(node, p.targetOrg, ids[0], field, v);
     await saveNode();
-    const n = Object.keys(sftkValOvGet(node, p.targetOrg, ids[0])).length;
+    const n = nChanged();
     const stEl = eid('dsVeStatus'); if (stEl) stEl.textContent = n ? `✏ ${n} changed value${n === 1 ? '' : 's'} — saved` : 'saved as you type';
     const only = eid('dsVeOnly'); if (only) { only.disabled = !n && !host.querySelector('.ds-ve-lkp-in-on'); only.parentElement.lastChild.textContent = ` only my changed values (${n})`; }
     const ca = eid('dsVeClearAll'); if (ca) ca.disabled = !n;
@@ -525,7 +527,7 @@ async function sftkOpenValueEditor(p, obj, node, srcIds, tgtId, label, mode, onS
   // ── lookups: picked from the target org, saved at once, for every record of the dialog ──
   const saveNode = async () => { if (!p.ephemeral && typeof storageSaveProfiles === 'function') await storageSaveProfiles(); };
   // ── the record type: a pick is saved at once for every record of the dialog, like a lookup ──
-  const rtStatus = () => { if (many) return; const n = Object.keys(sftkValOvGet(node, p.targetOrg, ids[0])).length; const stEl = eid('dsVeStatus'); if (stEl) stEl.textContent = n ? `✏ ${n} changed value${n === 1 ? '' : 's'} — saved` : 'saved as you type'; const ca = eid('dsVeClearAll'); if (ca) ca.disabled = !n; };
+  const rtStatus = () => { if (many) { const ca0 = eid('dsVeClearAll'); if (ca0) ca0.disabled = false; return; } const n = nChanged(); const stEl = eid('dsVeStatus'); if (stEl) stEl.textContent = n ? `✏ ${n} changed value${n === 1 ? '' : 's'} — saved` : 'saved as you type'; const ca = eid('dsVeClearAll'); if (ca) ca.disabled = !n; };
   host.querySelectorAll('[data-ve-rt]').forEach(sel => sel.addEventListener('change', async () => {
     const v = sel.value === '__mixed__' ? null : sel.value, tr = sel.closest('tr');
     if (v === null) return;
@@ -622,6 +624,7 @@ async function sftkOpenValueEditor(p, obj, node, srcIds, tgtId, label, mode, onS
       wireClear(box);
       const landEl = box.querySelector('[data-ve-land]'); if (landEl) landEl.style.display = 'none';   // a pick beats the name bridge
       res.style.display = 'none'; inp.value = hName; inp.classList.add('ds-ve-lkp-in-on');
+      rtStatus();
       showToast(`📌 ${field} → ${hName} for ${many ? `${ids.length.toLocaleString('en-US')} records` : 'this record'} — saved.`, 'success', 4000);
       if (typeof onSaved === 'function') onSaved();
     }));
@@ -701,15 +704,19 @@ async function sftkOpenValueEditor(p, obj, node, srcIds, tgtId, label, mode, onS
       }
     })();
   });
+  // the row of a lookup with no pick: where matching lands it
+  function lkpReset(box) {
+    box.querySelector('.ds-ve-lkp-cur').innerHTML = matchLine(box.dataset.veLkp);
+    const inp0 = box.querySelector('.ds-ve-lkp-in'); if (inp0) { inp0.value = box.dataset.veAuto || ''; inp0.classList.remove('ds-ve-lkp-in-on'); }
+    const landEl = box.querySelector('[data-ve-land]'); if (landEl) landEl.style.display = '';
+    const tr = box.closest('tr'); if (tr) tr.classList.remove('ds-ve-row-on');
+  }
   function wireClear(box) {
     box.querySelectorAll('[data-ve-lkp-clear]').forEach(b => b.addEventListener('click', async () => {
       const field = b.dataset.veLkpClear;
       for (const id of ids) if (typeof sftkLkpOvClear === 'function') sftkLkpOvClear(node, p.targetOrg, id, field);
       await saveNode();
-      box.querySelector('.ds-ve-lkp-cur').innerHTML = matchLine(field);
-      const inp0 = box.querySelector('.ds-ve-lkp-in'); if (inp0) { inp0.value = box.dataset.veAuto || ''; inp0.classList.remove('ds-ve-lkp-in-on'); }
-      const landEl = box.querySelector('[data-ve-land]'); if (landEl) landEl.style.display = '';
-      const tr = box.closest('tr'); if (tr) tr.classList.remove('ds-ve-row-on');
+      lkpReset(box); rtStatus();
       if (typeof onSaved === 'function') onSaved();
     }));
   }
@@ -744,7 +751,11 @@ async function sftkOpenValueEditor(p, obj, node, srcIds, tgtId, label, mode, onS
     if (typeof onSaved === 'function') onSaved();
   });
   eid('dsVeClearAll')?.addEventListener('click', async () => {
-    for (const id of ids) sftkValOvClear(node, p.targetOrg, id);
+    // every change the dialog holds: a picked lookup too — it stayed, under a message that everything was removed
+    for (const id of ids) {
+      sftkValOvClear(node, p.targetOrg, id);
+      if (typeof sftkLkpOvClear === 'function') for (const f of Object.keys(lkpOf(id))) sftkLkpOvClear(node, p.targetOrg, id, f);
+    }
     await saveNode();
     if (many) closeModal();
     else {
@@ -754,6 +765,7 @@ async function sftkOpenValueEditor(p, obj, node, srcIds, tgtId, label, mode, onS
       });
       // the owner and the record type stood in the same list of picks: they are gone too, and their rows say so
       host.querySelectorAll('[data-ve-own]').forEach(b => { if (b._veReset) b._veReset(); });
+      host.querySelectorAll('[data-ve-lkp]').forEach(lkpReset);
       host.querySelectorAll('[data-ve-rt]').forEach(sel => { sel.value = ''; const tr = sel.closest('tr'); if (tr) tr.classList.remove('ds-ve-row-on'); const x = tr && tr.querySelector('[data-ve-rt-clear]'); if (x) x.style.visibility = 'hidden'; });
       const stEl = eid('dsVeStatus'); if (stEl) stEl.textContent = 'saved as you type';
       const ca = eid('dsVeClearAll'); if (ca) ca.disabled = true;

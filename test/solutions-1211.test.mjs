@@ -51,7 +51,7 @@ const LIST = [
   [BG, '🎭 data blending: ${[pc.hashed', null, 'counts of what was written blended'],
   [BG, 'embed org-local rich-text images (rtaImage)', 'until re-uploaded there'],
   [BG, 'and Bulk API 2.0 cannot bypass them', null, 'handled: the records go through synchronous calls'],
-  [BG, 'using Bulk API 2.0 (an async job for each 50 MB of records)', null, 'how the records are written'],
+  [BG, 'using Bulk API 2.0 (an async job for each 10 MB of records)', null, 'how the records are written'],
   [BG, 'kept on synchronous Collections by engine settings', null, 'how the records are written'],
   [BG, 'written ${BATCH_SIZE} at a time', null, 'how the records are written'],
   [BG, 'batches in parallel (engine settings)', 'lower Threads if you see UNABLE_TO_LOCK_ROW'],
@@ -98,6 +98,7 @@ const LIST = [
   [BG, '📎 files — ${stats.copied} copied', null, 'counts; each failure has its own error line'],
 
   // ── studio-scan.js — the scan's warnings (memWarnings) ──
+  [SC, 'a field of the match key (${srcKeyFields.join(\' + \')}) empty', 'To match by the fields that are filled: ✏ Edit → Records → Matching, and answer Yes.'],
   [SC, 'doesn\'t exist on ${objType} in the source org', 'Set an explicit key in 🎯 Pick Records → Matching.'],
   [SC, 'doesn\'t exist on ${objType} in the target org', 'Set an explicit key in 🎯 Pick Records → Matching.'],
   [SC, 'Name field — matched by ${fb.fields.join(\' + \')} for this scan', 'Keep it, or pick another: ✏ Edit → Records → Matching → 💡 Suggestions'],
@@ -273,6 +274,8 @@ const LIST = [
   [DP, 'Nothing was paired: this deployment is not a saved one', 'Save the deployment, press 🧪 Dry run again, and pair from its card.'],
   [DP, 'pairing(s) could not be taken back', 'Press the button again; if it stays, reload this page.'],
   [DP, "'Nothing was paired. ' + takenTxt", 'Press 🧪 Dry run again and pair from its card.'],
+  [DP, 'showToast(_DEP_PAUSE_BUSY', null, 'A run into this org is in progress: the text itself says to wait and where a leftover is listed'],
+  [DP, 'Nothing was changed: the flows of', 'Press the button again.'],
   [DP, 'The pairing could not be remembered, so nothing changed', 'Press the button again; if it stays, reload this page and press 🧪 Dry run again.'],
   [DP, 'paired with the record Salesforce names, and both orgs were read again', 'Tick what you deploy and press 🧪 Dry run again'],
   [DP, 'could not be read again, so the lists on this page are the old ones', 'Open both orgs in Chrome tabs and press Rescan'],

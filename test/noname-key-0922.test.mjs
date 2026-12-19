@@ -60,7 +60,7 @@ describe('a child scan that collides on most rows re-keys with the composite, on
   it('is guarded: child scans only, nothing configured, not already re-keyed, half or more colliding', () => {
     expect(SC).toContain("if (scope && !hasMatchingCfg && !scope._rekeyed && _keyCollisions && (srcRes.records || []).length) {");
     expect(SC).toContain('if (collidingSrc * 2 >= srcRowsN) {');
-    expect(SC).toContain("const res2 = await runDiffScan(profile, { ...node, matching: { strategy: fb.strategy, fields: fb.fields, normalize: fb.normalize } }, { ...scope, _rekeyed: true }, opts);");   // opts: the large-object switch travels with the re-key (2026-12-15)
+    expect(SC).toContain("const res2 = await runDiffScan(profile, { ...node, matching: { strategy: fb.strategy, fields: fb.fields, normalize: fb.normalize, auto: true } }, { ...scope, _rekeyed: true }, opts);");   // opts: the large-object switch travels with the re-key (2026-12-15)
     expect(SC).toContain('source records share the same ${srcKeyFields.join(\' + \')} — matched by ${fb.fields.join(\' + \')} instead for this scan.');
   });
   it('the fallback used for it skips the (non-unique) name field, so a PricebookEntry keys on its two parents', () => {

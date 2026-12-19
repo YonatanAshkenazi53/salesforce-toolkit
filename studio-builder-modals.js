@@ -1616,6 +1616,7 @@ async function openRecordPickerModal(pathStr) {
       document.querySelectorAll('[data-match-adopt]').forEach(b => b.addEventListener('click', () => {
         const s = suggestions.find(x => x.sig === b.dataset.matchAdopt);
         if (!s) return;
+        if (s.fields[0] !== matchFields[0]) node.matchFieldTgt = null;   // another first field: its target name follows the field mapping again
         matchStrategy  = s.strategy;
         matchFields    = [...s.fields];
         matchTiered    = s.tiered === true;
@@ -1673,7 +1674,7 @@ async function openRecordPickerModal(pathStr) {
             try {
               const sess = await getOrgSession(u);
               if (!sess?.sid) { extras.push({ org: u, counts: null, err: `org not open — open ${orgLabel(u)} in a Chrome tab` }); continue; }
-              const c = await _matchOrgKeyCounts(objType, sess, tgtFieldsFor(u), s.normalize || {}, s.strategy);
+              const c = await _matchOrgKeyCounts(objType, sess, tgtFieldsFor(u), s.normalize || {}, s.strategy, s.tiered === true);
               extras.push(c.error ? { org: u, counts: null, err: c.error } : { org: u, counts: c, err: null });
             } catch (e) {
               extras.push({ org: u, counts: null, err: e?.message || String(e) });
@@ -2512,7 +2513,7 @@ async function _matchOrgKeyCounts(objType, sess, fields, normalize, strategy, ti
       _suppressError: true,
       query: `SELECT ${['Id', ...flds].join(',')} FROM ${objType} LIMIT 2000` });
     if (q?.error) return { error: q.error };
-    const counts = sftkKeyCountsFromRecords(q.records || [], { strategy, fields: flds, normalize: normalize || {} });
+    const counts = sftkKeyCountsFromRecords(q.records || [], { strategy, fields: flds, normalize: normalize || {}, requireAll: strategy === 'composite' && !tiered });
     counts.sampled = (q.records || []).length >= 2000;
     // a key of several fields: how many records hold it up to each field; a tiered key keeps the
     // parts so the cross-org preview can run the scan's own pairing (2026-10-23)

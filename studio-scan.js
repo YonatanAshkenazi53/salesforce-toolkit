@@ -1030,8 +1030,8 @@ async function runDiffScan(profile, node = null, scope = null, opts = null) {
   // Per-side key configs — same strategy + normalization, only the field
   // NAMES differ per side. Every key below comes from sftkMatchKey with one
   // of these two configs (THE invariant: scan and writers share this).
-  const srcMatching = { strategy: nodeMatching.strategy, fields: srcKeyFields, normalize: nodeMatching.normalize || {}, tiered: nodeMatching.tiered === true && srcKeyFields.length > 1 };
-  const tgtMatching = { strategy: nodeMatching.strategy, fields: tgtKeyFields, normalize: nodeMatching.normalize || {}, tiered: nodeMatching.tiered === true && tgtKeyFields.length > 1 };
+  const srcMatching = { strategy: nodeMatching.strategy, fields: srcKeyFields, normalize: nodeMatching.normalize || {}, tiered: nodeMatching.tiered === true && srcKeyFields.length > 1, requireAll: nodeMatching.requireAll === true };
+  const tgtMatching = { strategy: nodeMatching.strategy, fields: tgtKeyFields, normalize: nodeMatching.normalize || {}, tiered: nodeMatching.tiered === true && tgtKeyFields.length > 1, requireAll: nodeMatching.requireAll === true };
 
   // Per-lookup compare maps (from the node's resolution config, else Name).
   // Reference fields are compared by the RELATED record's match field, not the
@@ -1372,7 +1372,7 @@ async function runDiffScan(profile, node = null, scope = null, opts = null) {
       const fb = sftkMatchingFallback((srcDescFull?.fields || []).filter(f => !(f && f.nameField && !f.autoNumber)),
         { lookupResolutions: node?.lookupResolutions, parentField: scope.parentField, parentKeyPath });
       if (fb && fb.fields.length > 1 && fb.fields.join('|') !== srcKeyFields.join('|')) {
-        const res2 = await runDiffScan(profile, { ...node, matching: { strategy: fb.strategy, fields: fb.fields, normalize: fb.normalize } }, { ...scope, _rekeyed: true }, opts);
+        const res2 = await runDiffScan(profile, { ...node, matching: { strategy: fb.strategy, fields: fb.fields, normalize: fb.normalize, auto: true } }, { ...scope, _rekeyed: true }, opts);
         if (res2 && !res2.error) {
           res2.warnings = [`${objType}: ${collidingSrc} of ${srcRowsN} source records share the same ${srcKeyFields.join(' + ')} — matched by ${fb.fields.join(' + ')} instead for this scan. Keep it: ✏ Edit → Records → Matching → 💡 Suggestions.`, ...(res2.warnings || [])].slice(0, 10);
           return res2;
@@ -1588,19 +1588,28 @@ async function runDiffScan(profile, node = null, scope = null, opts = null) {
     for (const [k, tr] of tp.extras) _twinsExtra.push([k, tr]);
     for (const [anchor, g] of tp.groups) { _ambKeys.push(anchor); _sGrp.set(anchor, g.srcs); _tGrp.set(anchor, g.tgts); }
   } else {
+  // "every field must be filled" (release review 2026-12-19): a record with an empty part equals no other record, so it
+  // is listed as missing or as extra and never paired — two John Smiths with no phone were taken for one person
+  const partKey = (r, cfg) => (cfg.requireAll ? sftkMatchKey(r, { ...cfg, requireAll: false }) : '');
+  const _partSrc = new Map(), _partTgt = new Set();
   for (const r of (srcRes.records || [])) {
     if (memPairedSrc.has(r.Id)) continue;     // M3c — matched from memory (or ➕ insert as new)
     const k = sftkMatchKey(r, srcMatching);
-    if (k === '') { _blankSrc++; continue; }
+    if (k === '') { const pk = partKey(r, srcMatching); if (pk) { _twinsNew.push([pk, r, true]); _partSrc.set(pk, (_partSrc.get(pk) || 0) + 1); } else _blankSrc++; continue; }
     if (!_sGrp.has(k)) _sGrp.set(k, []);
     _sGrp.get(k).push(r);
   }
   for (const r of (tgtRes.records || [])) {
     if (memPairedTgt.has(r.Id)) continue;     // M3c — matched from memory
     const k = sftkMatchKey(r, tgtMatching);
-    if (k === '') { _blankTgt++; continue; }
+    if (k === '') { const pk = partKey(r, tgtMatching); if (pk) { _twinsExtra.push([pk, r, true]); _partTgt.add(pk); } else _blankTgt++; continue; }
     if (!_tGrp.has(k)) _tGrp.set(k, []);
     _tGrp.get(k).push(r);
+  }
+  const _partBoth = [..._partSrc].filter(([k]) => _partTgt.has(k));
+  if (_partBoth.length) {
+    const n = _partBoth.reduce((t, x) => t + x[1], 0);
+    memWarnings.push(`${objType}: ${n} source record${n === 1 ? ' leaves' : 's leave'} a field of the match key (${srcKeyFields.join(' + ')}) empty, and the target holds ${n === 1 ? 'a record' : 'records'} with the same other values, for example "${sftkMatchKeyLabel(_partBoth[0][0]).replace(/^(?: · )+|(?: · )+$/g, '')}". Your rule asks for every field to be filled, so ${n === 1 ? 'it is' : 'they are'} listed as missing in the target and deploying inserts ${n === 1 ? 'it' : 'them'} beside. To match by the fields that are filled: ✏ Edit → Records → Matching, and answer Yes.`);
   }
   const _keyClass = sftkScanKeyClasses(new Map([..._sGrp].map(([k, a]) => [k, a.length])), new Map([..._tGrp].map(([k, a]) => [k, a.length])));
   for (const [k, cls] of _keyClass) {
@@ -1798,9 +1807,9 @@ async function runDiffScan(profile, node = null, scope = null, opts = null) {
   // an insert (source) or in-target-only (target); the user's ➕ insert-as-new
   // records join the inserts; a key both orgs hold more than once is listed
   // under ⚠ Ambiguous with its candidate target records, and nothing else.
-  for (const [k, sr] of _twinsNew) missingInTarget.push({ ..._srcRow(k, sr), dupKey: true });
+  for (const [k, sr, part] of _twinsNew) missingInTarget.push({ ..._srcRow(k, sr), ...(part ? { partKey: true } : { dupKey: true }) });
   for (const sr of forcedNew) missingInTarget.push({ ..._srcRow(sftkMatchKey(sr, srcMatching) || '(insert as new)', sr), forcedNew: true });
-  for (const [k, tr] of _twinsExtra) onlyInTarget.push({ matchKey: k, targetId: tr.Id, dupKey: true });
+  for (const [k, tr, part] of _twinsExtra) onlyInTarget.push({ matchKey: k, targetId: tr.Id, ...(part ? { partKey: true } : { dupKey: true }) });
   const ambiguous = [];
   for (const k of _ambKeys) {
     const srcs = _sGrp.get(k) || [], tgts = _tGrp.get(k) || [];
@@ -2138,7 +2147,8 @@ async function runDiffScan(profile, node = null, scope = null, opts = null) {
       fields:    [...srcMatching.fields],
       tgtFields: [...tgtMatching.fields],
       normalize: { ...(srcMatching.normalize || {}) },
-      ...(srcMatching.tiered ? { tiered: true } : {})
+      ...(srcMatching.tiered ? { tiered: true } : {}),
+      ...(srcMatching.requireAll ? { requireAll: true } : {})
     },
     // M3a — rows excluded because every key component was blank.
     ...((_blankSrc + _blankTgt) ? { blankKeys: { rows: _blankSrc + _blankTgt, src: _blankSrc, tgt: _blankTgt } } : {}),
@@ -2341,7 +2351,7 @@ async function scanReconcileChild(profile, pathKey) {
       parentMatching = {
         strategy: pm.strategy, fields: pm.fields,
         tgtFields: sftkMatchingTgtFields(pNode, pm),
-        normalize: pm.normalize
+        normalize: pm.normalize, ...(pm.requireAll ? { requireAll: true } : {})
       };
     } catch (_) { parentMatching = null; }
   }

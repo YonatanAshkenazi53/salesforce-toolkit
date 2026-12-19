@@ -192,6 +192,31 @@ async function sftkFlowPauseOff(sess, flows, send) {
 
 // ▶ Switch paused flows back on (the end of a run, or a leftover from a closed
 // tab). A flow without defId/version (older memory) is looked up by name.
+// The remembered flows that are really off NOW (release review 2026-12-19: the page closed, someone activated v4 in
+// Setup, and the button put v3 back). → { off: [flow], on: [flow] }; throws when the org cannot be read — then nothing
+// may be written. A flow the org does not know stays in `off`: sftkFlowPauseOn says so by name.
+async function sftkFlowPausedStillOff(sess, flows, send) {
+  const bg = typeof send === 'function' ? send : sendBg;
+  const id15 = v => String(v || '').slice(0, 15);
+  const known = flows.filter(f => f.defId), byName = flows.filter(f => !f.defId);
+  const bare = f => (f.pkg && String(f.apiName).startsWith(f.pkg + '__') ? String(f.apiName).slice(f.pkg.length + 2) : f.apiName);
+  const read = async where => {
+    const q = await bg({ type: 'SF_QUERY_ALL', orgUrl: sess.orgUrl, sid: sess.sid, _silentError: true,
+      query: `SELECT DurableId, ApiName, NamespacePrefix, ActiveVersionId FROM FlowDefinitionView WHERE ${where}` });
+    if (!q || q.error) throw new Error((q && q.error) || 'no answer');
+    return (q.records || []).filter(r => r.ActiveVersionId);
+  };
+  const active = [
+    ...(known.length ? await read(`DurableId IN (${known.map(f => _sftkFpLit(f.defId)).join(',')})`) : []),
+    ...(byName.length ? await read(`ApiName IN (${byName.map(f => _sftkFpLit(bare(f))).join(',')})`) : []),
+  ];
+  const ids = new Set(active.map(r => id15(r.DurableId)));
+  const names = new Set(active.map(r => (r.NamespacePrefix ? r.NamespacePrefix + '__' : '') + r.ApiName));
+  const isOn = f => (f.defId ? ids.has(id15(f.defId)) : names.has(f.apiName));
+  const on = flows.filter(isOn);
+  if (on.length) await _sftkFpMemory(m => { for (const f of on) delete m[f.apiName]; return m; }, sftkOrgKey(sess.orgUrl));
+  return { off: flows.filter(f => !isOn(f)), on };
+}
 async function sftkFlowPauseOn(sess, flows, send) {
   const bg = typeof send === 'function' ? send : sendBg;
   const orgKey = sftkOrgKey(sess.orgUrl);
@@ -229,4 +254,5 @@ if (typeof window !== 'undefined') {
   window.sftkFlowPauseOff = sftkFlowPauseOff;
   window.sftkFlowPauseOn = sftkFlowPauseOn;
   window.sftkFlowPausedLeftovers = sftkFlowPausedLeftovers;
+  window.sftkFlowPausedStillOff = sftkFlowPausedStillOff;
 }

@@ -395,6 +395,7 @@ async function _rbGo() {
     reversibility: 'recycle',
     undoHint: 'Deleted records go to the Recycle Bin (15 days). Restored values overwrite today’s values — the restore point keeps nothing newer, so write down anything you want to keep first.',
     confirmLabel: '↩ Roll back',
+    revWord: lines.some(l => / — delete /.test(l.label)) ? 'Recycle Bin · 15 days' : 'Overwrites values',   // the chip said "Permanent" above "Recoverable"
     revOverride: { cls: 'sftk-rev-recycle', html: '♻ <strong>Recoverable</strong> — deleted records go to the Recycle Bin and can be restored for 15 days.', needsCheckbox: true, ack: 'I understand and want to proceed' },
     production: ctx.prod ? { label: ctx.prodLabel } : null,
   });

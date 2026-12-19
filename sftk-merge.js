@@ -346,9 +346,10 @@ async function sftkMergeRun(ctx) {
         journal: c.journal,
         write: async () => {
           const res = await send({ type: 'SF_APEX_RUN', orgUrl: c.orgUrl, sid: c.sid, apex });
-          if (res && res.error) return { error: sftkMergeApexRefusal(res.error) };
+          const mark = { ...(res && res.resent ? { resent: true } : {}), ...(res && res.submitted ? { submitted: true } : {}) };   // the org is read again before this counts as refused
+          if (res && res.error) return { error: sftkMergeApexRefusal(res.error), ...mark };
           if (!res || res.compiled === false) return { error: `the merge code did not compile: ${(res && res.compileProblem) || 'no answer'}` };
-          if (res.success === false) return { error: sftkMergeApexRefusal(res.exceptionMessage || 'the merge was refused') };
+          if (res.success === false) return { error: sftkMergeApexRefusal(res.exceptionMessage || 'the merge was refused'), ...mark };
           return res;
         },
         verify: async () => {

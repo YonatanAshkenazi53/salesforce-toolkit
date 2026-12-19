@@ -3390,6 +3390,27 @@ function _depProbePaused(p) {
   return { rules: vp.map(r => ({ name: r.name, object: r.object })), flows: fp.map(f => ({ label: f.label || f.apiName, object: f.object })),
     rulesOn: !!_depRulePause.on, flowsOn: !!_depFlowPause.on };
 }
+// THE CONDITIONS A RUN WRITES UNDER, as one text: what is switched off on the objects it writes, the duplicate rules
+// choice, and the values and lookups typed for this target. A dry run speaks for a selection under its conditions: a
+// rule unticked after it passed, and "every record would be written" stayed on the screen (release review 2026-12-19).
+// PURE: o = { flows, rules: [{ label | name, object }], dupe, nodes: [{ path, values, lookups }] }
+function sftkRunCondSig(o) {
+  const c = o || {}, names = l => (l || []).map(x => `${x.object}.${x.name || x.label}`).sort();
+  const kept = b => Object.entries(b || {}).filter(([, v]) => v && typeof v === 'object' && Object.keys(v).length).map(([id, v]) => [id, Object.entries(v).sort((a, d) => (a[0] < d[0] ? -1 : 1))]).sort((a, d) => (a[0] < d[0] ? -1 : 1));
+  const nodes = (c.nodes || []).map(n => [n.path, kept(n.values), kept(n.lookups)]).filter(n => n[1].length || n[2].length);
+  const d = c.dupe;
+  return JSON.stringify([names(c.flows), names(c.rules), d ? (Array.isArray(d.objects) ? [...d.objects].sort() : 'all') : 'respect', nodes]);
+}
+function _depRunCond(p) {
+  const written = sftkDeployWrittenObjects(sftkDeployObjects(p.tree), _recSel, _recChildSel);
+  const off = _depProbePaused(p), nodes = [];
+  (function walk(n, path) {
+    if (!n) return;
+    nodes.push({ path, values: typeof sftkValOvBucket === 'function' ? sftkValOvBucket(n, p.targetOrg) : null, lookups: typeof sftkLkpOvBucket === 'function' ? sftkLkpOvBucket(n, p.targetOrg) : null });
+    (n.children || []).forEach((c, i) => walk(c, `${path}.${i}`));
+  })(p.tree, '0');
+  return sftkRunCondSig({ flows: off.flows, rules: off.rules, dupe: _depDupePauseOpts(p, written), nodes });
+}
 // What the 🧪 dry run is started with. It carries the SAME duplicate-rule choice as the real run (QA 1.1 #44): a
 // dry run that bypassed duplicate rules on every object passed records the real run then refused on an object left
 // "Respected" in the ⏸ panel. Since 2026-12-06 the dry run goes through _depRun, so the ticked rules and flows are off for it too.
@@ -3611,6 +3632,7 @@ function _depPausePaint(p) {
   }));
   _depPauseSyncBoxes();
   _depAutoRemember(p);
+  if (!_depSumBusy && window._sftkProbeLast) _depSummary(p, null, null);   // a tick changed: the dry run's chip speaks for the ticks it ran with
 }
 
 // 🔁 duplicate rules: listed when the Duplicate rules choice is Bypass, so the
@@ -3684,17 +3706,41 @@ async function _depFlowPauseWire(p) {
 
 // Flows a run paused and never switched back on (the tab closed mid-run):
 // said at the top of the page, with the one button that fixes it.
+// A run writes what it switches off into the memory these cards read, and switches it back on itself. So while one runs,
+// here or in another Data Studio tab (it holds a lock for the target), there is no leftover and no button: pressed in
+// the middle of a run it turned the automation back on under the remaining records (release review 2026-12-19).
+const SFTK_PAUSE_LOCK = 'sftk-autopause-';
+async function _depPauseBusy(p) {
+  if (window._sftkRunActive) return true;
+  if (typeof navigator === 'undefined' || !navigator.locks) return false;
+  try { return ((await navigator.locks.query()).held || []).some(l => l.name === SFTK_PAUSE_LOCK + _orgKey(p.targetOrg)); } catch (_) { return false; }
+}
+const _DEP_PAUSE_BUSY = 'A run into this org is in progress and switches its automation back on itself when it ends. Wait for it to finish; if something is still off then, this card lists it again.';
 async function _depFlowLeftovers(p) {
   const host = eid('dsDepFlowLeft');
   if (!host || typeof sftkFlowPausedLeftovers !== 'function') return;
   const left = await sftkFlowPausedLeftovers(p.targetOrg);
+  if (await _depPauseBusy(p)) { host.innerHTML = ''; return; }
   const names = Object.keys(left);
   if (!names.length) { host.innerHTML = ''; return; }
   host.innerHTML = `<div class="ds-rec-card ds-rec-card-bad"><div class="ds-rec-card-hd"><span class="ds-rec-card-ico">⏸</span><span class="ds-rec-card-title">${names.length} record-triggered flow(s) in ${esc(orgLabel(p.targetOrg))} are still OFF</span></div>
     <div class="ds-rec-card-line">A deployment switched them off and did not get to switch them back on (the page closed during the run): ${names.map(n => `${esc(left[n].label || n)} <span class="ds-subtext">(${esc(left[n].object || '')} · v${esc(String(left[n].version))})</span>`).join(', ')}.</div>
     <div class="ds-rec-card-line"><button class="ds-btn ds-btn-sm ds-btn-primary" id="dsDepFlowLeftOn">▶ Switch them back on</button></div></div>`;
   eid('dsDepFlowLeftOn')?.addEventListener('click', async () => {
-    const flows = names.map(n => ({ apiName: n, label: left[n].label || n, object: left[n].object || '', version: left[n].version, defId: left[n].defId || '' }));
+    let flows = names.map(n => ({ apiName: n, label: left[n].label || n, object: left[n].object || '', version: left[n].version, defId: left[n].defId || '' }));
+    if (await _depPauseBusy(p)) { showToast(_DEP_PAUSE_BUSY, 'warning', 8000); return; }
+    const sess = await getOrgSession(p.targetOrg);
+    if (!sess) { showToast(`${orgLabel(p.targetOrg)} is not open in a Chrome tab — open it first`, 'warning', 6000); return; }
+    // what is active NOW comes first: a flow someone activated since is left at the version it has
+    try {
+      const now = await sftkFlowPausedStillOff(sess, flows);
+      flows = now.off;
+      if (now.on.length) showToast(`${now.on.map(f => f.label).join(', ')}: already active in ${orgLabel(p.targetOrg)} — left as ${now.on.length === 1 ? 'it is' : 'they are'}.`, 'info', 8000);
+    } catch (e) {
+      showToast(`Nothing was changed: the flows of ${orgLabel(p.targetOrg)} could not be read (${(e && e.message) || e}). Press the button again.`, 'error', 9000);
+      return;
+    }
+    if (!flows.length) { _depFlowLeftovers(p); return; }
     const gate = await sftkOrgWriteGate(p.targetOrg, _orgs);
     const sure = await sftkConfirmDestructive({
       title: `▶ Switch ${flows.length} flow(s) back on in ${orgLabel(p.targetOrg)}`, icon: '▶',
@@ -3704,8 +3750,7 @@ async function _depFlowLeftovers(p) {
       production: gate.production ? { label: gate.label } : null,
     });
     if (!sure) return;
-    const sess = await getOrgSession(p.targetOrg);
-    if (!sess) { showToast(`${orgLabel(p.targetOrg)} is not open in a Chrome tab — open it first`, 'warning', 6000); return; }
+    if (await _depPauseBusy(p)) { showToast(_DEP_PAUSE_BUSY, 'warning', 8000); return; }
     const r = await sftkFlowPauseOn(sess, flows);
     showToast(r.failed.length ? `⚠ ${r.done.length} back on; ${r.failed.length} NOT: ${r.failed.join(' · ')} — press the button again, or activate them in Setup of the target (Flows)` : `▶ ${r.done.length} flow(s) back on — verified by re-reading the org`, r.failed.length ? 'error' : 'success', r.failed.length ? 15000 : 7000);
     _depFlowLeftovers(p);
@@ -3751,6 +3796,7 @@ async function _depRuleLeftovers(p) {
   const host = eid('dsDepRuleLeft');
   if (!host || typeof sftkVrPausedLeftovers !== 'function') return;
   const left = await sftkVrPausedLeftovers(p.targetOrg);
+  if (await _depPauseBusy(p)) { host.innerHTML = ''; return; }
   const ids = Object.keys(left);
   if (!ids.length) { host.innerHTML = ''; return; }
   host.innerHTML = `<div class="ds-rec-card ds-rec-card-bad"><div class="ds-rec-card-hd"><span class="ds-rec-card-ico">⏸</span><span class="ds-rec-card-title">${ids.length} validation rule(s) in ${esc(orgLabel(p.targetOrg))} are still OFF</span></div>
@@ -3758,6 +3804,7 @@ async function _depRuleLeftovers(p) {
     <div class="ds-rec-card-line"><button class="ds-btn ds-btn-sm ds-btn-primary" id="dsDepRuleLeftOn">▶ Switch them back on</button></div></div>`;
   eid('dsDepRuleLeftOn')?.addEventListener('click', async () => {
     const rules = ids.map(i => ({ id: i, name: left[i].name || i, object: left[i].object || '', ...(left[i].pkg ? { pkg: left[i].pkg, fullName: left[i].fullName } : {}) }));   // a packaged rule is read by its full name (2026-11-19)
+    if (await _depPauseBusy(p)) { showToast(_DEP_PAUSE_BUSY, 'warning', 8000); return; }
     const gate = await sftkOrgWriteGate(p.targetOrg, _orgs);
     const sure = await sftkConfirmDestructive({
       title: `▶ Switch ${rules.length} validation rule(s) back on in ${orgLabel(p.targetOrg)}`, icon: '▶',
@@ -3767,6 +3814,7 @@ async function _depRuleLeftovers(p) {
       production: gate.production ? { label: gate.label } : null,
     });
     if (!sure) return;
+    if (await _depPauseBusy(p)) { showToast(_DEP_PAUSE_BUSY, 'warning', 8000); return; }
     const sess = await getOrgSession(p.targetOrg);
     if (!sess) { showToast(`${orgLabel(p.targetOrg)} is not open in a Chrome tab — open it first`, 'warning', 6000); return; }
     const r = await sftkVrPauseOn(sess, rules);
@@ -3855,6 +3903,13 @@ async function _depReconcile(p, objType, buckets, opts) {
 // after its confirmation and they are switched back on when it returns, in a
 // finally (a failed or stopped run switches them back too).
 async function _depRun(p, objType, buckets, extra) {
+  const go = () => _depRunPaused(p, objType, buckets, extra);
+  if (typeof navigator === 'undefined' || !navigator.locks) return go();
+  // shared: two tabs may run into one org. Chrome lets go of it when the page is gone (_depPauseBusy reads it).
+  try { return await navigator.locks.request(SFTK_PAUSE_LOCK + _orgKey(p.targetOrg), { mode: 'shared' }, go); }
+  finally { if (_currentView === 'deploy') { _depFlowLeftovers(p); _depRuleLeftovers(p); } }   // what a run left off shows once its lock is gone
+}
+async function _depRunPaused(p, objType, buckets, extra) {
   const fpAll = _depFlowPause.on && _depFlowPause.list && _depFlowPause.list.flows.length ? _depFlowPause.list : null;
   // only the flows on the objects this run writes (2026-10-03) — a flow on an object with nothing selected stays on
   const writtenF = sftkDeployWrittenObjects(sftkDeployObjects(p.tree), _recSel, _recChildSel);
@@ -3954,16 +4009,18 @@ function sftkProbeHint(last) {
 }
 
 // ── the action bar: what ▶ Deploy will do, in words ───────────────────────
+let _depSumBusy = false;   // the ⏸ panel paints the bar and the bar paints the panel: once each
 function _depSummary(p, objTypeOrNull, objByPathOrNull) {
   // the ⏸ panel says which objects the run writes — it follows every tick (2026-11-08)
-  if (eid('dsDepPausePanel') && typeof _depPausePaint === 'function') _depPausePaint(p);
+  _depSumBusy = true;
+  try { if (eid('dsDepPausePanel') && typeof _depPausePaint === 'function') _depPausePaint(p); } finally { _depSumBusy = false; }
   const objType = objTypeOrNull || p.tree?.objectType || p.tree?.childSObject || '?';
   const objByPath = objByPathOrNull || Object.fromEntries(sftkDeployObjects(p.tree).map(o => [o.pathKey, o.obj]));
   const s = sftkDeploySelection(_recSel, _recChildSel, objType, objByPath);
   const el = eid('dsDepSummary'), run = eid('dsRecRunBtn');
   // 🧪 the last dry run's verdict rides along while the ticked inserts are the ones it checked
   const last = window._sftkProbeLast;
-  const ph = (last && s.total && typeof sftkProbeSelKey === 'function' && last.key === sftkProbeSelKey(p.id, _recSel, _recChildSel)) ? sftkProbeHint(last) : null;
+  const ph = (last && s.total && typeof sftkProbeSelKey === 'function' && last.key === sftkProbeSelKey(p.id, _recSel, _recChildSel) && (last.cond === undefined || last.cond === _depRunCond(p))) ? sftkProbeHint(last) : null;
   const probeHint = ph ? `<span class="ds-rec-tag ${ph.cls} ds-dep-probe-hint" title="${esc(ph.title)}">${esc(ph.text)}</span>` : '';
   if (el) el.innerHTML = s.total ? s.parts.map(x => `<span class="ds-diff-chip">${esc(x)}</span>`).join(' ') + probeHint : '<span class="ds-dep-muted">Nothing selected — tick records above. ▶ Deploy writes only what you select.</span>';
   const pk = sftkDeployProbeKind(ph ? last : null);

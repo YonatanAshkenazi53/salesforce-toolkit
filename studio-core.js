@@ -687,6 +687,9 @@ function _historyStripCountsOnly(entries) {
     // what was ticked, per tree path, is a list of record ids too (QA 2026-11-13: counts-only left them in storage —
     // the price is that a stopped run cannot offer Continue in counts-only mode)
     delete h.selected;
+    // the dry run against the run, record by record: names and ids too. Copied, never emptied in place: the page still
+    // draws the rows it holds after the save (release review 2026-12-19)
+    if (h.dryCompare && Array.isArray(h.dryCompare.rows)) h.dryCompare = { ...h.dryCompare, rows: h.dryCompare.rows.map(r => ({ ...r, onlyReal: [], onlyDry: [] })) };
     if (h.summary) for (const obj of Object.values(h.summary)) {
       if (obj && typeof obj === 'object') {
         delete obj.targetRecords; delete obj.failedRecords; delete obj.failedSourceIds;

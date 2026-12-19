@@ -51,7 +51,7 @@ describe('the scan, the Deploy page and the ring are wired to the bucket', () =>
     expect(SC).toContain("const row = { ..._srcRow(k, sr), candidates: tgts.map(t => t.Id) };");
     expect(SC).toContain('ambiguous:     ambiguous.slice(0, BUCKET_CAP),');
     expect(SC).not.toContain('if (scope && _dupKeys.has(k)) continue;');
-    expect(SC).toContain("for (const [k, sr] of _twinsNew) missingInTarget.push({ ..._srcRow(k, sr), dupKey: true });");
+    expect(SC).toContain("for (const [k, sr, part] of _twinsNew) missingInTarget.push({ ..._srcRow(k, sr), ...(part ? { partKey: true } : { dupKey: true }) });");
   });
   it('"insert as new" is a match-memory value: out of key matching, straight into Insert', () => {
     expect(MT).toContain("const SFTK_MEM_NEW = '__insert_as_new__';");

@@ -279,6 +279,12 @@ function renderBuilder() {
     const sel  = eid('dsProfileOwnerFallback');
     const hint = eid('dsProfileOwnerHint');
     if (!sel) return;
+    // the list belongs to one target: another target empties it first, also when that org cannot be read — the old
+    // target's users stood there and a pick saved a User Id the new one does not have (release review 2026-12-19)
+    const forTgt = _editingProfile.targetOrg, tgtKey = forTgt ? _orgKey(forTgt) : '';
+    if (sel.dataset.org !== undefined && sel.dataset.org !== tgtKey) _ownerFallbackSelectReset();
+    sel.dataset.org = tgtKey;
+    const stale = () => !sel.isConnected || !_editingProfile || _editingProfile.targetOrg !== forTgt;   // a late answer of the target before
     if (!_editingProfile.targetOrg) {
       if (hint) hint.textContent = 'Pick a target org to choose another user or a queue.';
       return;
@@ -298,6 +304,7 @@ function renderBuilder() {
     // Still one round-trip — an org under the cap sees exactly what it saw.
     const q = await sendBg({ type: 'SF_QUERY', tooling: false, orgUrl: sess.orgUrl, sid: sess.sid,
       query: `SELECT Id, Name, Username, Email, Alias FROM User WHERE IsActive = true AND UserType = 'Standard' ORDER BY Name` });
+    if (stale()) return;
     if (q?.error || !Array.isArray(q?.records)) {
       if (hint) hint.textContent = `Couldn't load users: ${q?.error || 'no response'}`;
       return;
@@ -333,6 +340,7 @@ function renderBuilder() {
     }
     // 'restore' = a real, usable user the cap hid. Pin it at the top so the
     // select shows the truth instead of falling back to the placeholder.
+    if (stale()) return;
     const pinned = saved.action === 'restore' && saved.user ? saved.user : null;
     const opt = u => `<option value="${esc(u.Id)}" data-name="${esc(u.Name)}"${u.Id === cur ? ' selected' : ''}>` +
       `${esc(u.Name)}${u.Username ? ` (${esc(u.Username)})` : ''}${bldOwnerIsMe(u.Id, me) ? ' — you today; stays this user whoever runs it' : ''}${pinned && u.Id === pinned.Id ? ' — not in the list below' : ''}</option>`;
@@ -419,9 +427,7 @@ function renderBuilder() {
           if (rule && !bldPiiRuleFor(prof.piiPolicy, node.objectType, t)) { prof.piiPolicy[`${node.objectType}.${t}`] = { ...rule }; carriedRules++; }
         }
         node.fieldMappings = inv;
-        const mf = node.matchField, mft = node.matchFieldTgt;
-        node.matchField    = mft || mf || null;
-        node.matchFieldTgt = mf  || mft || null;
+        sftkSwapNodeMatching(node, fm);
         if (node.recordIds?.length) { clearedPicks += node.recordIds.length; node.recordIds = null; }
         if (node._meta) node._meta.count = null;   // stale — was counted in the old source
         (node.children || []).forEach(walk);
@@ -491,6 +497,19 @@ const OWNER_FALLBACK_OPTION_LIMIT = 500;
 //   capped       — true when rows exist that the dropdown does NOT show
 //   pageComplete — true when `records` is every matching row, so an id that
 //                  is absent from it really is absent (no lookup needed)
+// ⇄ The matching rule of a node, turned round with the orgs: every field of the rule by the name the new source calls it
+// (the OLD mapping, fm: source → target), the first one by the target name set for it. It used to stay on the old
+// source's names, and the scan asked the new source for them (release review 2026-12-19). Changes the node.
+function sftkSwapNodeMatching(node, fm) {
+  const map = fm || {}, mf = node.matchField, mft = node.matchFieldTgt;
+  const rule = node.matching && Array.isArray(node.matching.fields) ? node.matching.fields.filter(Boolean) : [];
+  const first = rule[0] || mf || null;
+  const toNew = f => (f && f === first && mft) ? mft : (map[f] || f);   // excluded (null) and unmapped fields keep their name
+  node.matchField = mf ? toNew(mf) : (mft || null);
+  node.matchFieldTgt = first || mft || null;
+  if (rule.length) node.matching = { ...node.matching, fields: rule.map(toNew) };
+  if (node.upsert && node.upsert.field) node.upsert = { ...node.upsert, field: toNew(node.upsert.field) };
+}
 function bldOwnerFallbackList(records, totalSize, limit, pageDone) {
   const all = Array.isArray(records) ? records : [];
   const cap = Number.isFinite(limit) && limit > 0 ? limit : all.length;

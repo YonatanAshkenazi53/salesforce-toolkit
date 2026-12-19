@@ -35,8 +35,8 @@ describe('cutting an object into Bulk uploads by the size of its CSV', () => {
     const R = [{ Name: 'a' }, { Name: 'b'.repeat(5000) }, { Name: 'c' }];
     expect(pure.sftkBulkParts(R, 1000)).toEqual([[0, 1], [1, 2], [2, 3]]);
   });
-  it('the limit of one upload is 50 MB of CSV, under the 100 MB Salesforce takes', () => {
-    expect(BG).toContain('const SFTK_BULK_UPLOAD_BYTES = 50 * 1024 * 1024;');
+  it('the limit of one upload is 10 MB of CSV: it goes up in 30 s on 3 Mbit/s', () => {
+    expect(BG).toContain('const SFTK_BULK_UPLOAD_BYTES = 10 * 1024 * 1024;');
   });
 });
 

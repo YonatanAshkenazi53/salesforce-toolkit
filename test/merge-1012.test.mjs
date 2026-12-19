@@ -208,6 +208,18 @@ describe('sftkMergeRun — native: the values first, then Salesforce\'s own merg
     expect(r.text).toMatch(/0 of 1 copies merged/);
     expect(r.lines[0]).toMatch(/refused.*Author Apex/);
   });
+  it('a merge that timed out, or whose second send was refused, is read from the org: the copy is gone, so it is done', async () => {
+    for (const ans of [{ error: 'Request timed out after 30 s', submitted: true }, { compiled: true, success: false, exceptionMessage: 'invalid id', resent: true }]) {
+      const ctx = runner(); let gone = false;
+      const send = async msg => {
+        if (msg.type === 'SF_APEX_RUN') { gone = true; return ans; }
+        if (msg.type === 'SF_QUERY_ALL') return { records: msg.query.includes(`'${B}'`) ? (gone ? [] : [{ Id: B }]) : [{ Id: A }] };
+        throw new Error('unexpected ' + msg.type);
+      };
+      const r = await ctx.sftkMergeRun({ send, orgUrl: 'u', sid: 's', obj: 'Account', label: 'Account', name: 'Dup', survivorId: A, dupIds: [B], body: {}, native: true, journal: journal() });
+      expect(r.ok, JSON.stringify(ans)).toBe(true); expect(r.deleted).toEqual([B]);
+    }
+  });
   it('a merge that compiled but left the copy in place is not called done', async () => {
     const ctx = runner();
     const send = async msg => {
