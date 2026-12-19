@@ -6613,9 +6613,10 @@ const FieldCleaner = (() => {
       if (note) note.textContent = `🔒 Auto-fixes done, but ${blockerTotal} manual blocker(s) remain — clear them in Setup and re-scan.`;
     } else {
       // some are fixed, some are open: the count follows without a re-scan (backlog 2026-11-02)
-      const openN = new Set([...remaining].map(b => b.dataset.id)).size;
+      // only the ones that hold the delete: it counted the list views too ("Fix the 3", live 2026-12-19, where one flow blocked)
+      const openN = open.blockers;
       const note = eid('fcDeleteNote');
-      if (note && /^⚠ Fix the /.test(note.textContent.trim())) note.textContent = `⚠ Fix the ${openN} fixable item${openN === 1 ? '' : 's'} below first.`;
+      if (note && /^⚠ Fix the /.test(note.textContent.trim())) note.textContent = `⚠ Fix the ${openN} item${openN === 1 ? ' below that blocks' : 's below that block'} the delete first.`;
     }
   }
 

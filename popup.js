@@ -1783,10 +1783,14 @@ function sftkWfRestoreRows(bundle) {
 // PURE. The selection line's words for the rules ticked.
 function sftkWfSelectedWords(n) { return n ? `${n} workflow rule${n === 1 ? '' : 's'}` : ''; }
 function _wfToast(ok, text) {
-  const list = document.getElementById('flowList'); if (!list) return;
+  const list = document.getElementById('flowList');
   const t = document.createElement('div'); t.className = 'result-toast';
   const d = document.createElement('div'); d.className = ok ? 'toast-success' : 'toast-error'; d.textContent = text; t.appendChild(d);
-  list.style.display = ''; list.insertBefore(t, list.firstChild);
+  // on another tab the flow list is not on the screen: the message stands at the top of the page instead (live 2026-12-19:
+  // an org switch refused from Field Cleaner said nothing)
+  const onFlows = list && list.parentElement && list.parentElement.offsetParent;
+  if (onFlows) { list.style.display = ''; list.insertBefore(t, list.firstChild); }
+  else { t.setAttribute('role', 'alert'); t.classList.add('result-toast-page'); document.body.appendChild(t); }
   setTimeout(() => t.remove(), ok ? 8000 : 20000);
 }
 // Reads the metadata of the rules ticked. → { rows, entries, missed: [names] }

@@ -123,6 +123,15 @@ describe('Field Cleaner', () => {
     expect(idx.out[idx.out.length - 1]).toBe(idx.legs - 1);
     expect(idx.w).toBe(idx.sum);   // no leg counted twice
   });
+  it('the line by the Delete button counts only what holds the delete', () => {
+    const at = FC.indexOf('  function _openRowSplit('), end = FC.indexOf('\n  }\n', FC.indexOf('  function checkEnableDelete()')) + 4;
+    const note = { textContent: '⚠ Fix the 3 fixable items below first.' }, btn = { disabled: true };
+    const run = btns => new Function('document', 'eid', 'TYPE_CFG', `const TYPE_CFG_DEFAULT = { sev: 'blocker' }, fcFieldNamespace = () => '', _selField = { api: 'Code__c' }, _manualBlockers = []; let _lastScan = null; ${FC.slice(at, end)} checkEnableDelete();`)(
+      { querySelectorAll: () => btns.map(([id, type]) => ({ dataset: { id, type } })) }, id => (id === 'fcDelBtn' ? btn : note), { Flow: { sev: 'blocker' }, ListView: { sev: 'silent' } });
+    run([['f', 'Flow'], ['a', 'ListView'], ['b', 'ListView']]);
+    expect(note.textContent).toBe('⚠ Fix the 1 item below that blocks the delete first.');
+    expect(btn.disabled).toBe(true);
+  });
   it('the cost names what a package put on the object: 30 parts are 30 calls', () => {
     const E = extractFunctions('field-cleaner.js', ['fcScopeNorm', 'fcScopeLegs', 'fcEstimateScanCalls']);
     const a = E.fcEstimateScanCalls(null, 'both', 'Account'), c = E.fcEstimateScanCalls({ packageParts: 30 }, 'both', 'Account');
@@ -172,5 +181,18 @@ describe('the full text scan, as seen live on 2026-12-19', () => {
   it('Salesforce’s words are read as text', () => {
     const { sfMdText } = extractFunctions('background.js', ['sfMdText']);
     expect(sfMdText('Can&apos;t retrieve &amp;lt; &#39;x&#39;')).toBe("Can't retrieve &lt; 'x'");
+  });
+});
+
+describe('a message of the Toolkit page', () => {
+  it('stands on the page when the flow list is not on the screen', () => {
+    const { _wfToast } = extractFunctions('popup.js', ['_wfToast']);
+    const el = () => ({ className: '', style: {}, kids: [], set: {}, classList: { add(c) { this.c = c; } }, appendChild(x) { this.kids.push(x); }, insertBefore(x) { this.kids.push(x); }, setAttribute(k, v) { this.set[k] = v; }, remove() {} });
+    for (const shown of [true, false]) {
+      const list = { ...el(), parentElement: { offsetParent: shown ? {} : null } }, body = el(), D = globalThis.document, T = globalThis.setTimeout;
+      globalThis.document = { getElementById: () => list, createElement: el, body }; globalThis.setTimeout = () => 0;
+      try { _wfToast(false, 'The org was not switched'); } finally { globalThis.document = D; globalThis.setTimeout = T; }
+      expect([list.kids.length, body.kids.length]).toEqual(shown ? [1, 0] : [0, 1]);
+    }
   });
 });

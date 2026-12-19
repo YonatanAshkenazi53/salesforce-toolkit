@@ -7811,3 +7811,6 @@ body.sftk-dark .adbg-pill-local { background: transparent; color: var(--c-brand-
 .fc-vr-warn-f { display: flex; align-items: baseline; gap: 8px; margin: 5px 0; }
 .fc-vr-warn-f span { flex: 0 0 42px; text-align: center; padding: 0 5px; border-radius: 3px; font-size: 11px; text-decoration: none; }
 .fc-vr-warn-f code { min-width: 0; overflow-wrap: anywhere; font-size: 11.5px; }
+
+/* a message for a page whose own list is not on the screen (_wfToast) */
+.result-toast-page { border-left: 4px solid var(--warning); position: fixed; top: 62px; left: 50%; transform: translateX(-50%); z-index: 9500; width: min(640px, calc(100vw - 32px)); box-shadow: 0 8px 28px rgba(0,0,0,.28); border-radius: 8px; background: var(--surface); }
