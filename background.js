@@ -1952,8 +1952,48 @@ function _runLedgerClose(runId) {
   const m = _runLedgerStore(); const l = m.get(runId); m.delete(runId);
   if (!l) return { unresolved: [], idMapSize: 0 };
   const by = new Map();
-  for (const it of l.lateRefs) { const k = `${it.objType}|${it.tgtField}|${it.refObj}`; by.set(k, (by.get(k) || 0) + 1); }
-  return { unresolved: [...by].map(([k, n]) => { const [objType, field, refObj] = k.split('|'); return { objType, field, refObj, n }; }), idMapSize: Object.keys(l.idMap).length };
+  for (const it of l.lateRefs) { if (it.tgtId) continue; const k = `${it.objType}|${it.tgtField}|${it.refObj}`; by.set(k, (by.get(k) || 0) + 1); }
+  return { unresolved: [...by].map(([k, n]) => { const [objType, field, refObj] = k.split('|'); return { objType, field, refObj, n }; }), idMapSize: Object.keys(l.idMap).length, ...(l.stopped ? { stopped: true } : {}) };
+}
+// Lookups a STOPPED run left waiting (release review 2026-12-19: Pause dropped them without a word, and Continue, a
+// run of its own, never connected them). They are kept in storage per deployment and target, each with the target id
+// of the record to fill, and join the waiting lookups of the next real run of that deployment. Written when a run
+// stops — the page may be gone by then — and again when the page closes the ledger.
+function sftkLateWaitKey(profileId, tgtOrgUrl) { return profileId ? `${profileId}|${sftkOrgKey(tgtOrgUrl)}` : ''; }
+// PURE. What a ledger leaves for the next run: the lookups whose own record IS in the target. A run that reached its
+// end said its own ones (they are not kept); the ones it was handed and could not connect wait on.
+function sftkLateWaitRows(l) {
+  const out = [];
+  for (const d of ((l && l.lateRefs) || [])) {
+    const tgtId = d.tgtId || (l.stopped ? l.idMap[d.srcId] : '');
+    if (tgtId && out.length < 50000) out.push({ objType: d.objType, srcId: d.srcId, tgtId, tgtField: d.tgtField, srcVal: d.srcVal, refObj: d.refObj });
+  }
+  return out;
+}
+async function _lateWaitSave(l) {
+  if (!l || !l.waitKey) return;
+  try {
+    const all = (await chrome.storage.local.get('sftk_late_wait')).sftk_late_wait || {};
+    const rows = sftkLateWaitRows(l), old = Date.now() - 60 * 86400000;
+    for (const k of Object.keys(all)) if (!all[k] || !(all[k].at > old)) delete all[k];
+    if (!rows.length && !all[l.waitKey]) return;
+    if (rows.length) all[l.waitKey] = { at: Date.now(), refs: rows }; else delete all[l.waitKey];
+    await chrome.storage.local.set({ sftk_late_wait: all });
+  } catch (_) { /* storage not readable: the run's own lines still say what is empty */ }
+}
+// The page opens the ledger of a Deploy run with what its scan knows: known = the source id → target id of the records
+// that are in both orgs (a lookup at one of them is filled with exactly that record), treeObjs = every object of the
+// deployment (one engine call sees only its own part of the tree).
+async function _runLedgerSeed(m) {
+  const l = _runLedger(String(m.runId));
+  l.known = Object.assign(Object.create(null), m.known || {});
+  l.treeObjs = Array.isArray(m.treeObjs) ? m.treeObjs : [];
+  if (m.probe) return { known: Object.keys(l.known).length, waiting: 0 };
+  l.waitKey = sftkLateWaitKey(m.profileId, m.tgtOrgUrl);
+  let refs = [];
+  try { const x = ((await chrome.storage.local.get('sftk_late_wait')).sftk_late_wait || {})[l.waitKey]; refs = (x && x.refs) || []; } catch (_) { /* none */ }
+  l.lateRefs.push(...refs);
+  return { known: Object.keys(l.known).length, waiting: refs.length };
 }
 
 // PURE. Vanilla Salesforce rules the payload must honour or the insert dies
@@ -2644,6 +2684,8 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
     return ids;
   }
 
+  // a lookup at a record the page's scan paired is filled with exactly that record (the run ledger, SF_RUN_LEDGER_SEED)
+  const known = (ledger && ledger.known) || {};
   for (const { node, parentNode, parentField } of ordered) {
     const objType = node.objectType || node.childSObject;
     // Cancel between nodes — never mid-write.
@@ -2652,6 +2694,10 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
       break;
     }
     postRunProgress({ phase: 'node', obj: objType });
+    // the same object at two places of the tree: the second place's counts and lists are added to the first's
+    // (release review 2026-12-19: they replaced them)
+    const sumBefore = summary[objType];
+    delete summary[objType];
     try {
       // Build field list from describe
       const descRes = await sfRestGet(srcOrgUrl, srcSid,
@@ -2959,6 +3005,17 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
       let probeSampledOf = 0;
       if (PROBE && recs.length > PL.sample * PL.maxWindows) { probeSampledOf = recs.length; recs = recs.slice(0, PL.sample * PL.maxWindows); }
       nodeSourceIds.set(node, recs.map(r => r.Id));
+      // A record that two branches of the tree reach (a Case under its Account and under its Contact) is written once:
+      // the second level would insert it again (release review 2026-12-19). Its lookup at the other parent waits with
+      // the late links. An upsert finds the record by its key, so it may write it again.
+      const _ups = !!((node === profile.tree && profile.upsert?.field) || (node.upsert && node.upsert.field));
+      if (!_ups) {
+        const again = recs.filter(r => idMap[r.Id] || (probeEarlier && probeEarlier[r.Id])).length;
+        if (again) {
+          recs = recs.filter(r => !(idMap[r.Id] || (probeEarlier && probeEarlier[r.Id])));
+          diagnostics.push(`${objType}: ${again} record(s) are reached through more than one place of this deployment — each is ${PROBE ? 'checked' : 'written'} once, and counted where it came first.`);
+        }
+      }
       postRunProgress({ phase: 'fetched', obj: objType, count: recs.length, ...(PROBE ? { probe: true, sampledOf: probeSampledOf } : {}) });
 
       // Resolve this node's owner names against the TARGET org's users
@@ -3095,8 +3152,13 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
           // 1. Collect unique source record IDs for this lookup field
           // 2026-12-07: a parent an earlier step of THIS run wrote (or, in a dry run, would write) is linked by the
           // run's own id map below — it is not looked up by its key, counted as unresolved, or a reason to stop
+          // 2026-12-19: nor is a parent the record already has by a hand-pick, the scan's own pairing or a typed value
+          const filled = r => { const v = r[fieldName];
+            return !!(idMap[v] || (probeEarlier && probeEarlier[v]) || known[v]
+              || (lkpOverrides && lkpOverrides[r.Id] && lkpOverrides[r.Id][fieldName])
+              || (valOverrides && valOverrides[r.Id] && valOverrides[r.Id][fieldName])); };
           const srcIds = [...new Set(
-            recs.map(r => r[fieldName]).filter(v => v && typeof v === 'string' && !idMap[v] && !(probeEarlier && probeEarlier[v]))
+            recs.filter(r => r[fieldName] && typeof r[fieldName] === 'string' && !filled(r)).map(r => r[fieldName])
           )];
           if (!srcIds.length) continue;
 
@@ -3246,7 +3308,9 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
           // per-row failures. (Update-only rows would survive — the field is
           // simply omitted — but this engine path exists to create records;
           // a fully dead bridge under a required field is never intended.)
-          if (matched === 0 && total > 0) {
+          // 2026-12-19: only when NO record has its parent by another way. One refused parent used to stop the 99
+          // records whose parents this run had just written; the records without one are refused one by one.
+          if (matched === 0 && total > 0 && !recs.some(filled)) {
             const fmMapPre = node.fieldMappings || {};
             const tfPre = (fmMapPre[fieldName] && fmMapPre[fieldName] !== null) ? fmMapPre[fieldName] : fieldName;
             const tdescPre = tgtDescFields.find(f => f && f.name === tfPre);
@@ -3398,6 +3462,12 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
             const lkpOv = !isDeferredLink && lkpOverrides
               ? (lkpOverrides[r.Id] && lkpOverrides[r.Id][f.name]) : null;
             if (lkpOv) { p[tgtField] = lkpOv; lkpOverridesUsed++; continue; }
+            // 🚫 Set null is the user's word for a lookup at an object outside the deployment: the run may have
+            // brought that record along for another field (2026-12-19). A choice saved before the object joined the
+            // deployment is not one: the Builder says "Nothing to set" there.
+            const ownRes = (node.lookupResolutions || {})[f.name];
+            if (!isDeferredLink && ownRes && (ownRes.strategy === 'skip' || ownRes.strategy === 'passthrough')
+              && !(f.referenceTo || []).some(o => treeObjSet.has(o) || ((ledger && ledger.treeObjs) || []).includes(o))) continue;
             // Priority 1: idMap — record was transferred earlier in this same session
             if (idMap[v]) {
               p[tgtField] = idMap[v];
@@ -3413,6 +3483,7 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
               deferredRefs.push({ srcId: r.Id, tgtField, srcVal: v, isParentLink: true });
               continue;
             }
+            if (known[v]) { p[tgtField] = known[v]; continue; }
             // Priority 2: lookup resolution bridge (skip / match by field)
             const lkpRes = effLkp[f.name];
             if (lkpRes?.strategy === 'match' && lkpBridges[f.name]?.has(v)) {
@@ -3622,7 +3693,9 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
           // SFTK_ID__c: the payload already carries this source record's own
           // Id there, and "injecting" the source row's copied stamp value
           // would overwrite it with someone else's identity (audit 2026-09-12).
-          if (useUpsert && upsertField && upsertField !== node.stampField) {
+          // A key the payload already holds stays: it is the value typed on the Deploy page, or the one a field
+          // mapping wrote (2026-12-19: the source's own value went over a typed key).
+          if (useUpsert && upsertField && upsertField !== node.stampField && rec[upsertField] === undefined) {
             const mv = piiRows ? piiRows.rows[i + k][upsertField] : undefined;
             const v = (mv && mv.action !== 'kept') ? mv.value : recs[i + k]?.[upsertField];
             if (v != null) rec[upsertField] = v;
@@ -3895,8 +3968,8 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
       if (valOverridesMasked) diagnostics.push(`${objType}: ✏ ${valOverridesMasked} typed value(s) were NOT written — the PII policy covers those fields and wins. To write a typed value there, take the field out of the PII policy first.`);
       if (personRows) {
         diagnostics.push(`${objType}: ${personRows} Person Account(s) — Name is derived from FirstName/LastName on those, so only the name parts were sent.`);
-      for (const [fld, n] of vanillaDropped) diagnostics.push(`${objType}: ${fld} left out of ${n} record(s) — Salesforce takes UnitPrice or TotalPrice on a line item, never both; the target computes TotalPrice from UnitPrice × Quantity.`);
       }
+      for (const [fld, n] of vanillaDropped) diagnostics.push(`${objType}: ${fld} left out of ${n} record(s) — Salesforce takes UnitPrice or TotalPrice on a line item, never both; the target computes TotalPrice from UnitPrice × Quantity.`);
       if (personAsBusiness) {
         errors.push(`${objType}: ${personAsBusiness} Person Account(s) written as BUSINESS accounts — the target org has no Person Accounts, so the whole Name was sent and the person fields (FirstName, LastName, Person*) were dropped.`);
       }
@@ -4009,7 +4082,12 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
       // Runs after this node's records landed so FirstPublishLocationId can
       // point at the mapped target records. Failures are per-file, never
       // fatal to the run.
-      if (!PROBE && node.includeFiles === true && recs.length) {
+      const filesTodo = node === profile.tree
+        ? '🔄 Rescan this deployment: files missing on records that are in both orgs are listed there, to move on their own.'
+        : 'Upload them in the target by hand, or roll this run back from History and deploy again.';
+      if (!PROBE && node.includeFiles === true && recs.length && _runCancelled) {
+        if (transferredSourceIds.length) errors.push(`${objType}: 📎 the run stopped before the files of the ${transferredSourceIds.length} record(s) it wrote were copied. ${filesTodo}`);
+      } else if (!PROBE && node.includeFiles === true && recs.length) {
         try {
           const nodeIdMap = {};
           for (const sId of transferredSourceIds) { if (idMap[sId]) nodeIdMap[sId] = idMap[sId]; }
@@ -4056,7 +4134,7 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
           }
           if (Object.keys(nodeIdMap).length) {
             const fileStats = await sftkTransferFilesForNode(objType, srcOrgUrl, srcSid,
-              tgtOrgUrl, tgtSid, nodeIdMap, (piiPolicyKeys || []).length > 0, errors, diagnostics);
+              tgtOrgUrl, tgtSid, nodeIdMap, (piiPolicyKeys || []).length > 0, errors, diagnostics, null, { is: () => _runCancelled, todo: filesTodo });
             summary[objType].files = fileStats;
           }
         } catch (e) {
@@ -4153,9 +4231,10 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
         }
 
         if (summary[childObj]) {
-          summary[childObj].connected = connected;
-          if (connectFailed) summary[childObj].connectFailed   = connectFailed;
-          if (orphaned)      summary[childObj].connectOrphaned = orphaned;
+          const sc = summary[childObj], add = (k, n) => { if (n || sc[k] === undefined) sc[k] = (Number(sc[k]) || 0) + n; };
+          add('connected', connected);
+          if (connectFailed) add('connectFailed', connectFailed);
+          if (orphaned)      add('connectOrphaned', orphaned);
         }
         if (orphaned) {
           errors.push(`${childObj}: ${orphaned} record(s) were created but their ${objType} parent wasn't — left unlinked in the target.`);
@@ -4176,6 +4255,8 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
       if (cfKids.length) {
         errors.push(`${objType}: failed before its child-first children could be linked — ${cfKids.join(', ')} records were created but remain unconnected.`);
       }
+    } finally {
+      if (sumBefore) summary[objType] = (summary[objType] && typeof sftkRunPartsMergeObj === 'function') ? sftkRunPartsMergeObj(sumBefore, summary[objType]) : (summary[objType] || sumBefore);
     }
   }
 
@@ -4193,19 +4274,22 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
   }
   if (!PROBE && ledger && Array.isArray(ledger.lateRefs)) { lateItems.push(...ledger.lateRefs); ledger.lateRefs = []; }
   if (PROBE && lateItems.length) diagnostics.push(`🧪 ${lateItems.length} lookup(s) are connected after insert in a real run (🔗 late links) — not checked by the dry run. The real run's log says how many were connected and how many could not be.`);
-  if (lateItems.length && !_runCancelled && !PROBE) {
+  // A stopped run connects them too (2026-12-19): both records of such a lookup ARE in the target, and the run that
+  // continues does not write them again. What waits for a record not reached is kept for that run.
+  if (_runCancelled && ledger && !PROBE) ledger.stopped = true;
+  if (lateItems.length && !PROBE) {
     const LATE_BATCH = 200;
     const byObj = new Map();
     for (const it of lateItems) { if (!byObj.has(it.objType)) byObj.set(it.objType, []); byObj.get(it.objType).push(it); }
     for (const [objType, items] of byObj) {
-      const byId = new Map(), fieldsHit = new Map(), unresolved = new Map(), unresolvedObj = new Map(), waiting = [];
+      const byId = new Map(), fieldsHit = new Map(), unresolved = new Map(), unresolvedObj = new Map(), waiting = [], carried = new Set();
       for (const d of items) {
-        const me = idMap[d.srcId];
+        const me = idMap[d.srcId] || d.tgtId;   // tgtId: written by an earlier run that stopped
         if (!me) continue;
-        const to = idMap[d.srcVal];
+        const to = idMap[d.srcVal] || known[d.srcVal];
         if (!to) { waiting.push(d); unresolved.set(d.tgtField, (unresolved.get(d.tgtField) || 0) + 1); unresolvedObj.set(d.tgtField, d.refObj); continue; }
         const p = byId.get(me) || { attributes: { type: objType }, Id: me };
-        p[d.tgtField] = to; byId.set(me, p);
+        p[d.tgtField] = to; byId.set(me, p); if (d.tgtId) carried.add(me);
         fieldsHit.set(d.tgtField, (fieldsHit.get(d.tgtField) || 0) + 1);
       }
       const updates = [...byId.values()];
@@ -4214,8 +4298,10 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
         const slice = updates.slice(ci, ci + LATE_BATCH);
         try {
           const res = await sfCollectionsUpdate(tgtOrgUrl, tgtSid, slice);
-          (Array.isArray(res) ? res : []).forEach(rr => {
+          (Array.isArray(res) ? res : []).forEach((rr, j) => {
             if (rr.success) ok++;
+            // the stopped run was rolled back since: its record is gone, and so is the lookup
+            else if (carried.has((slice[j] || {}).Id) && (rr.errors || []).some(x => /^(ENTITY_IS_DELETED|INVALID_CROSS_REFERENCE_KEY)$/.test(x.statusCode || ''))) return;
             else { failed++; errors.push(`${objType}: connecting a lookup after insert failed — ${(rr.errors || []).map(x => x.message).join('; ')}`); }
           });
         } catch (e) { failed += slice.length; errors.push(`${objType}: connecting lookups after insert failed — ${e?.message || e}`); }
@@ -4230,7 +4316,8 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
         else {
           const n = waiting.length;
           const objs = [...new Set(unresolvedObj.values())].join(', ');
-          errors.push(`⚠ ${objType}: ${n} lookup value(s) left empty (${fl(unresolved)}) — the ${objs} record they point at is neither in the target nor created by this run. Deploy it first, or widen this deployment to include it.`);
+          if (_runCancelled) errors.push(`⚠ ${objType}: ${n} lookup value(s) are empty (${fl(unresolved)}) — the ${objs} record they point at was not reached before the run stopped. Deploy the rest, then fill them on the records this run wrote.`);
+          else errors.push(`⚠ ${objType}: ${n} lookup value(s) left empty (${fl(unresolved)}) — the ${objs} record they point at is neither in the target nor created by this run. Deploy it first, or widen this deployment to include it.`);
         }
       }
     }
@@ -5173,7 +5260,7 @@ async function sftkWipeObject(orgUrl, sid, objType, mode) {
   return out;
 }
 
-async function sftkTransferFilesForNode(objType, srcOrgUrl, srcSid, tgtOrgUrl, tgtSid, idMap, piiActive, errors, diagnostics, only) {
+async function sftkTransferFilesForNode(objType, srcOrgUrl, srcSid, tgtOrgUrl, tgtSid, idMap, piiActive, errors, diagnostics, only, stop = null) {
   const stats = { copied: 0, linksCreated: 0, skippedExisting: 0, skippedSize: 0, failed: 0 };
   if (piiActive) {
     diagnostics.push(`${objType}: 📎 files NOT transferred — a PII policy is active and file bodies cannot be masked (fail-closed). Upload them in the target by hand if they are needed there.`);
@@ -5286,7 +5373,13 @@ async function sftkTransferFilesForNode(objType, srcOrgUrl, srcSid, tgtOrgUrl, t
   if (plan.skippedSize.length) {
     diagnostics.push(`${objType}: 📎 ${plan.skippedSize.length} file(s) skipped — larger than the ~35MB REST ceiling: ${plan.skippedSize.slice(0, 5).map(s => s.title).join(', ')}${plan.skippedSize.length > 5 ? '…' : ''}. Upload those in the target by hand.`);
   }
-  for (const c of plan.creates) {
+  for (const [fi, c] of plan.creates.entries()) {
+    // Pause, Cancel or a closed page (2026-12-19: every remaining file was still copied)
+    if (stop && stop.is()) {
+      stats.notCopied = plan.creates.length - fi;
+      errors.push(`${objType}: 📎 the run stopped — ${stats.notCopied} of ${plan.creates.length} file(s) were not copied. ${stop.todo}`);
+      break;
+    }
     try {
       const vRow = srcFiles.find(s => s.verId === c.verId);
       const buf = await sftkFetchBinary(srcOrgUrl, srcSid, `${srcOrgUrl}${vRow.dataUrl}`);
@@ -5664,11 +5757,17 @@ async function dispatchMessage(message) {
           ledger ? ledger.idMap : null, ledger
         );
         if (want && res && typeof res === 'object') res.createdIds = want;
+        if (ledger && ledger.stopped) await _lateWaitSave(ledger);   // now: a page that closed sends no ledger close
         return res;
       } finally { globalThis.__sftkRunCreated = null; _endRun(); }
     }
-    case 'SF_RUN_LEDGER_CLOSE':
+    case 'SF_RUN_LEDGER_SEED':
+      return await _runLedgerSeed(message);
+    case 'SF_RUN_LEDGER_CLOSE': {
+      const led = _runLedgerStore().get(String(message.runId || ''));
+      if (led) await _lateWaitSave(led);
       return _runLedgerClose(String(message.runId || ''));
+    }
     case 'SF_OUTSIDE_PARENTS_PLAN': {   // reads only: which outside parents a run would bring along (2026-12-07)
       try {
         return await sftkOutsideParentsPlan(message.profile, message.legs, message.treeObjs,

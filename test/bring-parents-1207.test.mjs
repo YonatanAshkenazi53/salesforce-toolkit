@@ -109,7 +109,8 @@ describe('which outside parents a run brings along', () => {
 
 describe('the engine links to a parent an earlier step of the same run wrote', () => {
   it('such a parent is not looked up by its key again, counted as unresolved, or a reason to stop', () => {
-    expect(BG).toContain("recs.map(r => r[fieldName]).filter(v => v && typeof v === 'string' && !idMap[v] && !(probeEarlier && probeEarlier[v]))");
+    expect(BG).toContain("return !!(idMap[v] || (probeEarlier && probeEarlier[v]) || known[v]");
+    expect(BG).toContain("recs.filter(r => r[fieldName] && typeof r[fieldName] === 'string' && !filled(r)).map(r => r[fieldName])");
     expect(BG).toContain("case 'SF_OUTSIDE_PARENTS_PLAN': {");
   });
 });

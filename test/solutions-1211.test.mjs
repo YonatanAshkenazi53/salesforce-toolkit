@@ -173,6 +173,8 @@ const LIST = [
   [RC, 'relink ${obj}: skipped — ${linkField} is a master-detail relationship','allow reparenting on that field in Setup of the target, or delete the record there and insert it again under the right parent'],
   [RC, 'which is under the PII policy — skipped so raw values never reach the target org', 'Match ${relParentObj} by a field the PII policy leaves alone (✏ Edit → Records → Matching), then run again'],
   [RC, 'parent matching is a composite key but only its first component', 'where one sits under the wrong parent, set its parent there by hand'],
+  [BG, 'record(s) are reached through more than one place of this deployment', null, 'what the run did by itself: nothing to do'],
+  [BG, 'was not reached before the run stopped. Deploy the rest', 'then fill them on the records this run wrote.'],
   [RC, 'lookup value(s) left empty (${u.field})', 'Deploy it first, or widen this deployment to include it.'],
   [RC, 'Child rescan: ${res2.error}', 'press 🔄 Rescan to read it again'],
   [RC, 'could not be saved in this browser (no storage left)', 'Free space: History → 🧹 Clear cached org data'],

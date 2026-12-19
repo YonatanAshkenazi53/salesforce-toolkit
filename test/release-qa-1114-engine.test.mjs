@@ -178,12 +178,14 @@ describe('📎 files pass pairs only records nothing disproves', () => {
     expect(res.errors.join('\n')).toMatch(/1 record\(s\) not written by this run were left out of the files pass/);
   });
 
-  it('records never sent (the run was cancelled) are not paired either', async () => {
+  it('a cancelled run starts no files pass, and says whose files wait (2026-12-19; it paired the written ones before)', async () => {
     TGT_ACCOUNTS = [{ Id: 'T-JS', Name: 'John Smith' }, { Id: 'T-CA', Name: 'Carol' }];
     globalThis.sfCollectionsCreate = async (o, s, chunk) => { globalThis._runCancelled = true; return chunk.map(() => ({ success: true, id: 'T-AC' })); };
     const p = PROFILE(); p.tree.includeFiles = true;
-    await eng.executeProfileTransfer(p, SRC, 'S', TGT, 'T');
-    expect(filesIdMap).toEqual({ A1: 'T-AC' });
+    filesIdMap = null;
+    const r = await eng.executeProfileTransfer(p, SRC, 'S', TGT, 'T');
+    expect(filesIdMap).toBe(null);
+    expect(r.errors.join(' ')).toMatch(/Account: 📎 the run stopped before the files of the \d+ record\(s\) it wrote were copied/);
   });
 
   it('sftkFailureMeansInTarget reads codes and Bulk error text', () => {

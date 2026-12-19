@@ -93,7 +93,7 @@ describe('1 · SESSION_EXPIRED retry is pinned to the message’s own org', () =
 describe('2 · upsert-key injection leaves the 🪪 identity stamp alone', () => {
   it('skips injection when the upsert key IS the stamp field', () => {
     const fn = slice(BG, 'const sendChunk = async (i) =>', '      ');
-    expect(fn).toMatch(/if \(useUpsert && upsertField && upsertField !== node\.stampField\)/);
+    expect(fn).toMatch(/if \(useUpsert && upsertField && upsertField !== node\.stampField && rec\[upsertField\] === undefined\)/);
   });
 });
 

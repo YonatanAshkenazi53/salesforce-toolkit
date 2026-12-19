@@ -132,7 +132,7 @@ describe('the pages', () => {
     expect(ENG).toContain("const PROBE = !!(profile && profile.probe === true);");
     expect(ENG).toContain("const API_MODE   = (profile && profile.probe === true) ? 'sync' :");
     expect(ENG).toContain("if (!PROBE && node.includeFiles === true && recs.length) {");
-    expect(ENG).toContain("if (lateItems.length && !_runCancelled && !PROBE) {");
+    expect(ENG).toContain("if (lateItems.length && !PROBE) {");
     expect(ENG).toContain("if (!PROBE) try {");
     // the poison is an Account with no Name: a valid body that always fails
     expect(ENG).toMatch(/url: `\/services\/data\/\$\{apiVersion\}\/sobjects\/Account`, referenceId: 'poison', body: sftkProbePoison\(\)/);

@@ -2732,6 +2732,20 @@ function sftkRunLineIsError(line) {
   return true;
 }
 
+// PURE. What a run's ledger opens with (SF_RUN_LEDGER_SEED): known = source id → target id of every record the scan
+// found in both orgs, at every level; treeObjs = the objects of the deployment. 2026-12-19: an Account whose parent
+// Account was already in the target landed without it, and the line said the parent was not in the target.
+function sftkRecLedgerSeed(profile, rootScan) {
+  const known = {}, treeObjs = [];
+  (function walk(n) { if (!n) return; const o = n.objectType || n.childSObject; if (o && !treeObjs.includes(o)) treeObjs.push(o); (n.children || []).forEach(walk); })(profile && profile.tree);
+  for (const sc of [rootScan, ...Object.values((rootScan && rootScan.children) || {})]) {
+    if (!sc || sc.error) continue;
+    for (const r of [...(sc.identical || []), ...(sc.changed || []), ...(sc.linkMismatch || [])]) if (r && r.sourceId && r.targetId) known[r.sourceId] = r.targetId;
+    for (const [s, t] of (typeof sftkScanMoreSrc === 'function' ? sftkScanMoreSrc(sc).pairs : [])) if (!known[s]) known[s] = t;
+  }
+  return { known, treeObjs };
+}
+
 // PURE. Per-record lookup overrides that attach group-B children (parent
 // already in the target) to their parent by the parent's SCANNED identity —
 // the srcId→tgtId pair the parent scan established — instead of re-matching
@@ -3585,6 +3599,10 @@ async function runReconcile(profile, objType, buckets, opts) {
     _history.push(sftkRunLedgerEntry({ id: runId, profile, startedAt, undo: undoStub, selected: sftkRecRunSelected([...onePass.ins['']], childActs) }));
     try { await storageSaveHistory(); } catch (_) { /* the run goes on; its entry is written at the end as before */ }
   }
+  // The engine's ledger opens with what the scan knows: which records are in both orgs (a lookup at one of them is
+  // filled with exactly that record), the objects of the deployment, and the lookups a paused run left waiting.
+  try { await sendBg({ type: 'SF_RUN_LEDGER_SEED', runId, profileId: profile.id, tgtOrgUrl: tgtSess.orgUrl, probe: !!PROBE, ...sftkRecLedgerSeed(profile, rootScan) }); }
+  catch (_) { /* the run goes on as without it */ }
   const counts = { inserted: 0, updated: 0, deleted: 0, purged: 0, pulled: 0, updatedSource: 0,
                    insertedFailed: 0, updatedFailed: 0, deletedFailed: 0, pulledFailed: 0, updatedSourceFailed: 0 };
   // Per-child-object counters — merged into the History summary alongside
@@ -4425,6 +4443,10 @@ async function runReconcile(profile, objType, buckets, opts) {
   try {
     const closed = await sendBg({ type: 'SF_RUN_LEDGER_CLOSE', runId });
     for (const u of ((closed && closed.unresolved) || [])) {
+      if (closed.stopped) {
+        const w = `ℹ ${u.objType}: ${u.n} lookup value(s) wait (${u.field}) — the ${u.refObj} record they point at was not reached before the run stopped. ▶ Continue connects them once it has written those records.`;
+        allErrors.push(w); log('ℹ', w.slice(2)); continue;
+      }
       const line = `⚠ ${u.objType}: ${u.n} lookup value(s) left empty (${u.field}) — the ${u.refObj} record they point at is neither in the target nor created by this run. Deploy it first, or widen this deployment to include it.`;
       allErrors.push(line); log('⚠', line, 'ds-prog-warn');
     }
