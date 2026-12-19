@@ -1162,7 +1162,7 @@ const UserCopy = (() => {
   // to act until the run is over.
   async function executeCopy() {
     if (copyRunning) return;
-    const src = sourceUser, tgt = targetUser;
+    const src = sourceUser, tgt = targetUser, runOrg = _orgUrl, runSid = _sid;
     if (!src || !tgt) {
       showResult('Pick both a source and a target user first. Nothing was written.', true);
       return;
@@ -1170,7 +1170,7 @@ const UserCopy = (() => {
     copyRunning = true;
     setChipsLocked(true);
     try {
-      await runCopy(src, tgt);
+      await runCopy(src, tgt, runOrg, runSid);
     } catch (e) {
       // Say the failure rather than leave the button on "Copying…".
       const btn = document.getElementById('ucCopyBtn');
@@ -1184,13 +1184,18 @@ const UserCopy = (() => {
     }
   }
 
+  function _orgIsStill(org) {
+    return typeof sftkOrgKey === 'function' ? sftkOrgKey(org) === sftkOrgKey(_orgUrl) : org === _orgUrl;
+  }
   function setChipsLocked(locked) {
     document.querySelectorAll('.uc-chip-change, .uc-chip-clear').forEach(b => { b.disabled = locked; });
   }
 
   // sourceUser / targetUser here are runCopy's own parameters (the pair
   // snapshotted by executeCopy), NOT the module variables — see above.
-  async function runCopy(sourceUser, targetUser) {
+  // _orgUrl / _sid too (release review 2026-12-19): the org chip of the top bar stays live during a copy, and a
+  // sandbox and its production org share user and permission set ids.
+  async function runCopy(sourceUser, targetUser, _orgUrl, _sid) {
     const opts = getOptions();
     const btn  = document.getElementById('ucCopyBtn');
     // 📋 Copy used to write on the click (live 2026-09-23): profile change,
@@ -1583,7 +1588,7 @@ const UserCopy = (() => {
 
     // Refresh preview so newly-assigned items move to "already assigned",
     // then show the result message so it isn't wiped by the refresh
-    await loadAndPreview();
+    if (_orgIsStill(_orgUrl)) await loadAndPreview();   // another org was picked meanwhile: its own page is on screen
     showResult(resultMsg, isErr);
   }
 
@@ -1650,12 +1655,12 @@ const UserCopy = (() => {
         `${msg.type}${tag ? '  ' + tag : ''}`, silent ? null : (resp?.error || null), dur);
     }
     if (resp?.error !== 'SESSION_EXPIRED') return resp;
-    const fresh = await bgRaw({ type: 'GET_SF_SESSION', activeTabUrl: _orgUrl });
+    const org = msg.orgUrl || _orgUrl;   // the org the call was made for, which a running copy holds on to
+    const fresh = await bgRaw({ type: 'GET_SF_SESSION', activeTabUrl: org });
     // Same org and a different session only — never another org's session (see sftkUserCopyRetryOk). Otherwise
     // the caller gets SESSION_EXPIRED and _orgUrl/_sid stay as they were.
-    if (sftkUserCopyRetryOk(_orgUrl, msg.sid !== undefined ? msg.sid : _sid, fresh, typeof sftkOrgKey === 'function' ? sftkOrgKey : null)) {
-      _orgUrl = fresh.orgUrl;
-      _sid    = fresh.sid;
+    if (sftkUserCopyRetryOk(org, msg.sid !== undefined ? msg.sid : _sid, fresh, typeof sftkOrgKey === 'function' ? sftkOrgKey : null)) {
+      if (_orgIsStill(org)) { _orgUrl = fresh.orgUrl; _sid = fresh.sid; }
       const retry = msg.sid !== undefined
         ? { ...msg, orgUrl: fresh.orgUrl, sid: fresh.sid }
         : msg;

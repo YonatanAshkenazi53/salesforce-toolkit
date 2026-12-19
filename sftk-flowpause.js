@@ -84,13 +84,13 @@ async function sftkFlowPauseList(sess, objects, send) {
   return { flows, managed, calls };
 }
 
-async function _sftkFpMemory(mutate, orgKey) {
+async function _sftkFpMemory(mutate, orgKey, strict) {
   let all = {};
   try { all = (await chrome.storage.local.get(SFTK_FLOWPAUSE_KEY))[SFTK_FLOWPAUSE_KEY] || {}; } catch (_) { all = {}; }
   if (typeof mutate === 'function') {
     all[orgKey] = mutate({ ...(all[orgKey] || {}) });
     if (!Object.keys(all[orgKey]).length) delete all[orgKey];
-    try { await chrome.storage.local.set({ [SFTK_FLOWPAUSE_KEY]: all }); } catch (_) { /* the History entry still names them */ }
+    try { await chrome.storage.local.set({ [SFTK_FLOWPAUSE_KEY]: all }); } catch (e) { if (strict) throw new Error(`this browser could not save which automation is switched off (${(e && e.message) || e}), so nothing was switched off. Free space with “Clear cached org data” in Data Studio → History, then run again`); }
   }
   return all[orgKey] || {};
 }
@@ -161,10 +161,15 @@ async function sftkFlowPauseOff(sess, flows, send) {
   // every flow that is off or MAY be off: remembered, given an undo step, and switched back on if the run cannot start
   let touched = [];
   try {
+    // remembered BEFORE the first switch (release review 2026-12-19): a page that closed while they were being switched
+    // off left them off for every user, with no card, no History entry and nothing that said so. If this PC cannot
+    // remember them, nothing is switched off.
+    await _sftkFpMemory(m => { for (const x of flows) m[x.apiName] = { version: x.version, defId: x.defId, label: x.label, object: x.object, at: new Date().toISOString() }; return m; }, orgKey, true);
     r = await _sftkFpSwitch(sess, flows, false, journal, send);
     touched = [...r.done, ...(r.maybe || [])];
-    // remembered BEFORE the run writes — a closed tab must not lose them
-    if (touched.length) await _sftkFpMemory(m => { for (const f of touched) m[f.apiName] = { version: f.version, defId: f.defId, label: f.label, object: f.object, at: new Date().toISOString() }; return m; }, orgKey);
+    // …and the ones that stayed on are forgotten again
+    const off = new Set(touched.map(x => x.apiName));
+    if (off.size < flows.length) await _sftkFpMemory(m => { for (const x of flows) if (!off.has(x.apiName)) delete m[x.apiName]; return m; }, orgKey);
   } finally {
     await sftkHistoryEnd(journal, {
       undo: touched.length ? { steps: touched.map(f => ({

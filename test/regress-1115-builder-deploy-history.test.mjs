@@ -403,7 +403,7 @@ describe('many-record Save: the dialog\'s own input / ∅ / ✕ handlers and Sav
 // ═══ 4b. History: a done mark the popup wrote is never written over ═════════
 describe('storageSaveHistory and the storage listener keep the popup\'s done mark', () => {
   const tool = (id, done) => ({ id, kind: 'tool', toolUndo: done ? { steps: [], done: { at: 'x', ok: true, entryId: 'u1' } } : { steps: [] } });
-  const listener = sliceBetween('studio-core.js', 'try {\n  chrome.storage.onChanged.addListener(', '\nasync function storageSaveHistory(');
+  const listener = sliceBetween('studio-core.js', 'try {\n  chrome.storage.onChanged.addListener(', '\n// One page at a time reads, merges');
   const world = (initial, stored, opt = {}) => {
     const writes = [], listeners = [];
     let renders = 0;
@@ -415,8 +415,9 @@ describe('storageSaveHistory and the storage listener keep the popup\'s done mar
       } } };
     const w = scope(`let _history = initial, _currentView = 'history';\nconst _settings = {};\n`
       + `${sliceFn('sftk-archive.js', 'sftkHistorySplit')}\n${sliceFn('studio-core.js', '_historyStripCountsOnly')}\n`
-      + `${sliceFn('studio-core.js', '_historyAdoptToolUpdates')}\n${listener}\n${sliceFn('studio-core.js', 'storageSaveHistory')}`,
-      { initial, chrome, showToast: () => {}, renderHistory: () => { renders++; } }, 'storageSaveHistory, history: () => _history');
+      + `${sliceFn('studio-core.js', '_historyAdoptToolUpdates')}\n${listener}\n${sliceFn('studio-core.js', 'storageSaveHistory')}\n${sliceFn('studio-core.js', '_storageSaveHistoryNow')}\n`
+      + `${['_historyText', '_historySig', '_historyMergeStored', 'sftkRunLockFree'].map(n => sliceFn('studio-core.js', n)).join('\n')}\nlet _runLock = null, _histBase = _historySig(stored);`,
+      { initial, stored, chrome, showToast: () => {}, renderHistory: () => { renders++; } }, 'storageSaveHistory, history: () => _history');
     return { ...w, writes, listeners, renders: () => renders };
   };
 
@@ -442,7 +443,7 @@ describe('storageSaveHistory and the storage listener keep the popup\'s done mar
     expect(w2.writes[0].sftk_history.map(h => h.id)).toEqual(['a']);
   });
   it('the storage listener adopts a done mark and a new tool entry, repaints once, and ignores other keys', async () => {
-    const w = world([tool('a', false)], []);
+    const w = world([tool('a', false)], [tool('a', true), tool('n', false)]);
     expect(w.listeners).toHaveLength(1);
     w.listeners[0]({ sftk_history: { newValue: [tool('a', true), tool('n', false)] } }, 'local');
     expect(w.history().map(h => h.id)).toEqual(['a', 'n']);

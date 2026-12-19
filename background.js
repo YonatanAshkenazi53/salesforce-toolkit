@@ -976,6 +976,13 @@ function sftkPiiPhoneKeepShape(srcValue, hex) {
   if (digits.length < 6) return null;
   const n = BigInt('0x' + String(hex || '0'));
   const pool = (n % (10n ** 24n)).toString().padStart(24, '0');
+  // written with a country code (+1, 001, 1-415-…; +44 7…; +972 5…): the same reserved ranges as without one
+  // (release review 2026-12-19: +1 and +44 numbers got ordinary digits, which can be a real line)
+  const intl = /^\+/.test(src.trim()) ? digits : /^00/.test(digits) ? digits.slice(2) : /^1[2-9]\d{2}[2-9]\d{6}$/.test(digits) ? digits : '';
+  const lead = digits.slice(0, digits.length - intl.length);
+  if (/^1[2-9]\d{9}$/.test(intl)) return sftkPiiRefillDigits(src, lead + intl.slice(0, 4) + '55501' + pool.slice(0, 2));
+  if (/^440?7\d{9}$/.test(intl)) return sftkPiiRefillDigits(src, lead + intl.slice(0, intl.length - 10) + '7700900' + pool.slice(0, 3));
+  if (/^9725\d{8}$/.test(intl)) return sftkPiiRefillDigits(src, lead + intl.slice(0, 5) + pool.slice(0, 7));
   let keep = 0;   // leading digits that stay (country code / area)
   if (/^\+/.test(src.trim()) || /^00/.test(digits)) keep = Math.min(3, Math.max(1, digits.length - 7));
   else if (digits.length === 10 && /^[2-9]\d{2}[2-9]/.test(digits)) {
@@ -6789,11 +6796,22 @@ async function sfMetadataDeploy(orgUrl, sid, zipBase64, testLevel, checkOnly) {
   // 1. Kick off the deployment (direct sfFetch — gate reads here explicitly)
   if (checkOnly !== true) await assertOrgWritable(orgUrl);
   const deployUrl = `${orgUrl}/services/data/${API_VERSION}/metadata/deployRequest`;
-  const deployRes = await sfFetch(deployUrl, {
-    method:  'POST',
-    headers: { 'Authorization': `Bearer ${sid}`, 'Content-Type': `multipart/form-data; boundary=${boundary}` },
-    body:    multipart
-  });
+  // The SUBMIT can be applied without an answer, like the status polls below (release review 2026-12-19): a timeout,
+  // or a second send after a 5xx, was told to the page as a refusal, and History said "nothing to undo".
+  const writes = checkOnly !== true;
+  let deployRes;
+  try {
+    deployRes = await sfFetch(deployUrl, {
+      method:  'POST',
+      headers: { 'Authorization': `Bearer ${sid}`, 'Content-Type': `multipart/form-data; boundary=${boundary}` },
+      body:    multipart
+    });
+  } catch (e) {
+    if (writes && /timed out/i.test(String((e && e.message) || e))) throw sftkDeploySubmittedError('The deploy was sent, but Salesforce did not answer in time. It MAY STILL FINISH: look at Setup → Deployment Status, and re-read the org before trying again.', null);
+    throw e;
+  }
+  const resent = writes && deployRes.sftkResent === true;
+  if (resent && !deployRes.ok) throw sftkDeploySubmittedError(`The deploy was sent twice: the first send got a server error with no clear answer, the second was refused (${deployRes.status === 401 ? 'the session has expired' : await sfErrorText(deployRes, deployUrl)}). The first MAY STILL FINISH: look at Setup → Deployment Status, and re-read the org before trying again.`, null);
   if (deployRes.status === 401) throw new Error('SESSION_EXPIRED');
   if (!deployRes.ok) throw new Error(await sfErrorText(deployRes, deployUrl));
 

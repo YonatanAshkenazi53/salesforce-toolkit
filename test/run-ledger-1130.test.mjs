@@ -23,7 +23,8 @@ describe('the entry written before the first write', () => {
     expect(REC).toContain("sftkRunLedgerDrop(_history, runId);   // the entry written before the first write gives way to the full one\n  _history.push({");
   });
   it('a dry run writes no such entry, and a run refused as busy takes its own away', () => {
-    expect(REC).toContain("if (!PROBE) {\n    _history.push(sftkRunLedgerEntry(");
+    expect(REC).toContain("_history.push(sftkRunLedgerEntry(");
+    expect(REC).toMatch(/if \(!PROBE\) \{\s+sftkRunLockTake\(runId\);[^\n]*\n\s+_history\.push\(sftkRunLedgerEntry\(/);
     expect(REC).toContain('if (sftkRunLedgerDrop(_history, runId)) { try { await storageSaveHistory(); }');
   });
   it('drop takes out only the running entry of that run', () => {

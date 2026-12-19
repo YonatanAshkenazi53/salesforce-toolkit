@@ -91,6 +91,16 @@ function sftkArchList(beforeStartedAt, limit) {
   }));
 }
 
+// Every archived run rewritten in place by `change` (mutates the list it is given): counts-only, switched on after runs
+// were archived (release review 2026-12-19: their record names and ids stayed). Throws when the archive cannot be read.
+async function sftkArchRewrite(change) {
+  const all = await _sftkArchTx('readonly', st => st.getAll());
+  const list = Array.isArray(all) ? all : [];
+  if (!list.length) return 0;
+  change(list);
+  return sftkArchPut(list);
+}
+
 // Retention purge — the user's "delete after N days" means the archive too.
 async function sftkArchDeleteOlderThan(cutoffIso) {
   if (!cutoffIso) return 0;
@@ -121,4 +131,5 @@ if (typeof globalThis !== 'undefined') {
   globalThis.sftkArchList            = sftkArchList;
   globalThis.sftkArchDeleteOlderThan = sftkArchDeleteOlderThan;
   globalThis.sftkArchClear           = sftkArchClear;
+  globalThis.sftkArchRewrite         = sftkArchRewrite;
 }

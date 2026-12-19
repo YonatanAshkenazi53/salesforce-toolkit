@@ -116,7 +116,7 @@ describe('Field Cleaner shows it where the wait is', () => {
   it('a run has one note above its list; a single row gets it under itself; the row’s end takes it off', () => {
     expect(FC).toContain('<div class="fc-prev-logic fc-plan-run-note" role="status" hidden></div>');
     expect(FC).toContain("const item = (!run && _fixingRow) ? eid(`fcItem_${_fixingRow}`) : null;");
-    expect(FC).toContain("finally { _orgSilentShow(''); _fixSwap = null; _fixWay = ''; _fixingRow = ''; }");
+    expect(FC).toContain("finally { _orgSilentShow(''); _fixSwap = null; _fixWay = ''; _fixingRow = ''; _subjectSync(); }");
   });
   it('the note is drawn with the theme’s own colours', () => {
     const rule = /\.fc-org-silent \{[^}]*\}/.exec(CSS)[0];

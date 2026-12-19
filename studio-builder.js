@@ -390,6 +390,7 @@ function renderBuilder() {
       if (clearedFallback) _ownerFallbackSelectReset();
       let clearedPicks = 0;
       const droppedMappings = [];
+      let carriedRules = 0;
       (function walk(node) {
         if (!node) return;
         const fm = node.fieldMappings || {};
@@ -409,6 +410,14 @@ function renderBuilder() {
           }
           inv[t] = s;                              // rename flips direction
         }
+        // a blending rule is kept under the SOURCE field's name: a renamed field's rule follows it to its new source
+        // name, or its real values are written (release review 2026-12-19). The old key stays: another node, or a
+        // swap back, may need it.
+        if (prof.piiPolicy && typeof prof.piiPolicy === 'object') for (const [s, t] of Object.entries(fm)) {
+          if (!t || t === s) continue;
+          const rule = bldPiiRuleFor(prof.piiPolicy, node.objectType, s);
+          if (rule && !bldPiiRuleFor(prof.piiPolicy, node.objectType, t)) { prof.piiPolicy[`${node.objectType}.${t}`] = { ...rule }; carriedRules++; }
+        }
         node.fieldMappings = inv;
         const mf = node.matchField, mft = node.matchFieldTgt;
         node.matchField    = mft || mf || null;
@@ -424,7 +433,7 @@ function renderBuilder() {
       if (t) t.value = prof.targetOrg || '';
       refreshTree();
       if (prof.ownerMapping?.mode === 'match') loadOwnerFallbackUsers();
-      showToast(`Orgs swapped ⇄ — field mappings inverted${clearedFallback ? ', owner fallback user cleared (it belonged to the old target; pick one from the new target)' : ''}${clearedPicks ? `, ${clearedPicks} picked record(s) cleared (they belonged to the old source org)` : ''}${droppedMappings.length ? `. ⚠ ${droppedMappings.length} ambiguous mapping(s) dropped (${droppedMappings.slice(0, 3).join(', ')}${droppedMappings.length > 3 ? ', …' : ''}) — two fields mapped to the same target; re-map them in Fields & mapping` : ''}.`, droppedMappings.length ? 'warning' : 'info', droppedMappings.length ? 8000 : 5500);
+      showToast(`Orgs swapped ⇄ — field mappings inverted${carriedRules ? `, ${carriedRules} blending rule${carriedRules === 1 ? '' : 's'} carried to the renamed field${carriedRules === 1 ? '' : 's'}` : ''}${clearedFallback ? ', owner fallback user cleared (it belonged to the old target; pick one from the new target)' : ''}${clearedPicks ? `, ${clearedPicks} picked record(s) cleared (they belonged to the old source org)` : ''}${droppedMappings.length ? `. ⚠ ${droppedMappings.length} ambiguous mapping(s) dropped (${droppedMappings.slice(0, 3).join(', ')}${droppedMappings.length > 3 ? ', …' : ''}) — two fields mapped to the same target; re-map them in Fields & mapping` : ''}.`, droppedMappings.length ? 'warning' : 'info', droppedMappings.length ? 8000 : 5500);
     };
     // Picked records are destroyed by a swap — confirm when any exist.
     let pickCount = 0;

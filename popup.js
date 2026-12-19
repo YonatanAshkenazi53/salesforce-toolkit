@@ -575,6 +575,8 @@ function renderHomePage() {
 
           item.addEventListener('click', ev => {
             ev.stopPropagation();
+            const busy = isCurrent ? '' : sftkOrgSwitchBusy();
+            if (busy) { closeDropdown(); _wfToast(false, busy); return; }
             if (!isCurrent) {
               resetOrgState();
               propagateFreshSession(sess.orgUrl, sess.sid);
@@ -1823,6 +1825,19 @@ async function onWfBackupClick() {
   if (missed.length) _wfToast(false, `⚠ ${missed.length} of ${rows.length} workflow rules could not be read and are NOT in the zip: ${missed.slice(0, 8).join(', ')}${missed.length > 8 ? ' …' : ''}`);
   _wfToast(true, `✅ Backed up ${sftkWfSelectedWords(entries.length)} — file downloaded. The actions a rule fires are separate components and are not in the backup.`);
 }
+// A RUNNING WRITE HOLDS ITS ORG (release review 2026-12-19). A delete, a restore and a Field Cleaner fix read the
+// page's org on every step, so a switch in the top bar sent the rest of them to the other org. The switchers ask here.
+let _orgWriteRunning = 0;
+async function sftkHoldOrg(fn) {
+  _orgWriteRunning++;
+  try { return await fn(); } finally { _orgWriteRunning--; }
+}
+// '' = the org may be switched; else what to say
+function sftkOrgSwitchBusy() {
+  const fc = typeof FieldCleaner !== 'undefined' && typeof FieldCleaner.isWriting === 'function' && FieldCleaner.isWriting();
+  if (!_orgWriteRunning && !fc) return '';
+  return `⏳ The org was not switched: ${fc ? 'Field Cleaner is still working' : 'a delete or a restore is still running'} in ${sftkOrgKey(orgUrl)}. Wait until it ends${fc ? ', or press ⏹ Stop in Field Cleaner,' : ''} then switch.`;
+}
 async function onWfDeleteClick() {
   if (!selectedWf.size) return;
   const { rows, entries, missed } = await _wfReadTicked();
@@ -2303,6 +2318,8 @@ function setupToolbarEvents() {
     for (const [label, versions] of Object.entries(_flowOwnTab === 'pkg' ? {} : flowGroups)) {
       if (search && !sftkFlowFilterHit(search, sftkFlowFilterKey(label, (versions[0] || {}).ApiName))) continue;
       if (!sftkFlowKindSelectable(_flowTypeFilter, { apiName: (versions[0] || {}).ApiName, versions }, trigMap)) continue;
+      // …and the "What uses…" search (release review 2026-12-19: with it on, every flow of the org was ticked for Delete)
+      if (_flowUses && !versions.some(v => _flowUses.counts[v.Id])) continue;
       versions.forEach(v => selectedIds.add(v.Id));
     }
     if (_flowOwnTab !== 'pkg' && !_flowUses) for (const r of sftkWfRulesShown(_wfRules, search, _flowTypeFilter)) if (sftkWfTickable(r)) selectedWf.add(r.id);
@@ -2319,9 +2336,9 @@ function setupToolbarEvents() {
   });
 
   // the workflow rules ticked go first (their own confirmation and result line), then the flows
-  document.getElementById('deleteBtn').addEventListener('click', async () => { if (selectedWf.size) await onWfDeleteClick(); await onDeleteClick(); });
+  document.getElementById('deleteBtn').addEventListener('click', async () => { await sftkHoldOrg(async () => { if (selectedWf.size) await onWfDeleteClick(); await onDeleteClick(); }); });
   document.getElementById('backupBtn').addEventListener('click', async () => { if (selectedWf.size) await onWfBackupClick(); await onBackupClick(); });
-  document.getElementById('restoreActionBtn').addEventListener('click', onRestoreClick);
+  document.getElementById('restoreActionBtn').addEventListener('click', () => sftkHoldOrg(onRestoreClick));
 
   // #scanSubflowBtn is owned by showScanOfferBar() since P1 — it rebuilds the
   // wrap (note + button) on every state change, so binding it here would either
@@ -4743,6 +4760,8 @@ function openTopbarOrgDropdown() {
           ${isCurrent ? '<span class="home-org-dd-check">active</span>' : ''}`;
         item.addEventListener('click', ev => {
           ev.stopPropagation();
+          const busy = isCurrent ? '' : sftkOrgSwitchBusy();
+          if (busy) { closeDropdown(); _wfToast(false, busy); return; }
           if (!isCurrent) {
             resetOrgState();
             propagateFreshSession(sess.orgUrl, sess.sid);

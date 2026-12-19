@@ -963,7 +963,13 @@ function renderHistory() {
     await storageSaveSettings();
     if (_settings.countsOnly) {
       await storageSaveHistory();   // strips existing entries immediately
-      showToast('Counts-only mode on — record ids stripped from history', 'warning');
+      try {
+        await sftkArchRewrite(_historyStripCountsOnly);   // the older runs, archived on this PC
+        _historyStripCountsOnly(_archShown);
+        showToast('Counts-only mode on — record names and ids stripped from history', 'warning');
+      } catch (err) {
+        showToast(`Counts-only mode on, but the older archived runs could not be changed (${(err && err.message) || err}). They still hold record names and ids: 🧹 Clear cached org data removes them.`, 'error', 12000);
+      }
       renderHistory();
     } else {
       showToast('Counts-only mode off — future runs keep record links', 'info');

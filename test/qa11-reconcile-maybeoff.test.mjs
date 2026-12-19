@@ -117,7 +117,7 @@ describe('sftkVrPauseOff', () => {
     const refuse = async m => (m.type === 'SF_PATCH' ? { error: 'HTTP 400 FIELD_INTEGRITY_EXCEPTION' } : send(m));
     const off = await VP.sftkVrPauseOff(sess, own().slice(0, 1), refuse);
     expect(off.ok).toBe(false);
-    expect(store.sftk_vr_run_paused).toBeUndefined();
+    expect(store.sftk_vr_run_paused).toEqual({});   // remembered before the switch, forgotten after the refusal
     expect(history[0].undo).toEqual({ none: 'no validation rule was switched off' });
   });
 });

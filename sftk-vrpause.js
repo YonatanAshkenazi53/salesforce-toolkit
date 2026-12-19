@@ -148,13 +148,13 @@ function _sftkVpWriteMsg(rule, active) {
   return { type: 'SF_PATCH', path: `services/data/v62.0/tooling/sobjects/ValidationRule/${rule.id}`, body: _sftkVpBody(rule, active) };
 }
 
-async function _sftkVpMemory(mutate, orgKey) {
+async function _sftkVpMemory(mutate, orgKey, strict) {
   let all = {};
   try { all = (await chrome.storage.local.get(SFTK_VRPAUSE_KEY))[SFTK_VRPAUSE_KEY] || {}; } catch (_) { all = {}; }
   if (typeof mutate === 'function') {
     all[orgKey] = mutate({ ...(all[orgKey] || {}) });
     if (!Object.keys(all[orgKey]).length) delete all[orgKey];
-    try { await chrome.storage.local.set({ [SFTK_VRPAUSE_KEY]: all }); } catch (_) { /* the History entry still names them */ }
+    try { await chrome.storage.local.set({ [SFTK_VRPAUSE_KEY]: all }); } catch (e) { if (strict) throw new Error(`this browser could not save which automation is switched off (${(e && e.message) || e}), so nothing was switched off. Free space with “Clear cached org data” in Data Studio → History, then run again`); }
   }
   return all[orgKey] || {};
 }
@@ -263,10 +263,15 @@ async function sftkVrPauseOff(sess, rules, send) {
   // every rule that is off or MAY be off: remembered, given an undo step, and switched back on if the run cannot start
   let touched = [];
   try {
+    // remembered BEFORE the first switch (release review 2026-12-19): a page that closed while they were being switched
+    // off left them off for every user, with no card, no History entry and nothing that said so. If this PC cannot
+    // remember them, nothing is switched off.
+    await _sftkVpMemory(m => { for (const x of rules) m[x.id] = { name: x.name, object: x.object, at: new Date().toISOString(), ...(x.pkg ? { pkg: x.pkg, fullName: x.fullName } : {}) }; return m; }, orgKey, true);
     r = await _sftkVpSwitch(sess, rules, false, journal, send);
     touched = [...r.done, ...(r.maybe || [])];
-    // remembered BEFORE the run writes — a closed tab must not lose them
-    if (touched.length) await _sftkVpMemory(m => { for (const x of touched) m[x.id] = { name: x.name, object: x.object, at: new Date().toISOString(), ...(x.pkg ? { pkg: x.pkg, fullName: x.fullName } : {}) }; return m; }, orgKey);
+    // …and the ones that stayed on are forgotten again
+    const off = new Set(touched.map(x => x.id));
+    if (off.size < rules.length) await _sftkVpMemory(m => { for (const x of rules) if (!off.has(x.id)) delete m[x.id]; return m; }, orgKey);
   } finally {
     await sftkHistoryEnd(journal, {
       undo: touched.length ? { steps: touched.map(x => ({

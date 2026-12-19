@@ -29,7 +29,9 @@ describe('finding 9 — a submitted deploy is not a refusal', () => {
     // (the test is written out at each place: tests load fixReportType by name, with no helper of the file in scope)
     expect(count('if (wr.raw && wr.raw.submitted) throw new Error(')).toBe(2);
     expect(count('if (!wr.accepted && wr.raw && wr.raw.submitted) ')).toBe(7);   // + the flow save (its undo is built by _flowEditUndo, which keeps it for a submitted deploy too)
-    expect(count('undo: wr && (wr.accepted || (wr.raw && wr.raw.submitted))')).toBe(6);   // the two restores are themselves the undo
+    expect(count('undo: wr && (wr.accepted || (wr.raw && wr.raw.submitted))')).toBe(5);
+    expect(count('undo: wr && (wr.accepted || (wr.raw && (wr.raw.submitted || wr.raw.partial)))')).toBe(1);   // the delete can also stop half way (2026-12-19)
+      // the two restores are themselves the undo
   });
   it('the two expressions, on the three answers: submitted keeps the undo and is not a refusal', () => {
     // the decision as the six places write it, run on the three answers sftkWriteVerified can hand back

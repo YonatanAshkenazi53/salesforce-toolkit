@@ -3581,6 +3581,7 @@ async function runReconcile(profile, objType, buckets, opts) {
   const startedAt = new Date().toISOString();
   // the run ledger: this run is in History from here, before its first write (sftkRunLedgerEntry)
   if (!PROBE) {
+    sftkRunLockTake(runId);   // another Data Studio tab must not take this run for one that died
     _history.push(sftkRunLedgerEntry({ id: runId, profile, startedAt, undo: undoStub, selected: sftkRecRunSelected([...onePass.ins['']], childActs) }));
     try { await storageSaveHistory(); } catch (_) { /* the run goes on; its entry is written at the end as before */ }
   }

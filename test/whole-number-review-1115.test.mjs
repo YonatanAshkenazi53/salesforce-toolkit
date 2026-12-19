@@ -18,12 +18,13 @@ function editor(type, srcValue, stored) {
   const VE = read('studio-valueedit.js');
   const a = VE.indexOf('const saveRow = async tr => {'), b = VE.indexOf('\n  };', a);
   expect(a).toBeGreaterThan(0); expect(b).toBeGreaterThan(a);
+  const nrm = /const norm = s => .*;/.exec(VE)[0];
   const store = { ...stored };
   const err = { textContent: '' };
   const inp = { value: '', dataset: { veField: 'NumberOfEmployees', veType: type, veSrc: srcValue } };
   const tr = { classList: { contains: () => false }, querySelector: sel => sel === '.ds-ve-in' ? inp : err };
   const saveRow = new Function('many', 'sftkMergeCoerce', 'sftkValOvClear', 'sftkValOvSet', 'sftkValOvGet', 'saveNode', 'eid', 'host', 'onSaved', 'node', 'p', 'ids',
-    `${VE.slice(a, b + 5)}\nreturn saveRow;`)(
+    `${nrm}\n${VE.slice(a, b + 5)}\nreturn saveRow;`)(
     false, C,
     (_n, _o, _id, field) => { delete store[field]; },
     (_n, _o, _id, field, v) => { store[field] = v; },

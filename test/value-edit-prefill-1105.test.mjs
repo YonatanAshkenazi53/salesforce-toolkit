@@ -15,11 +15,11 @@ describe('one record: the box holds the value that is written', () => {
     expect(VE).toContain("const srcText = f => (!many && srcRec) ? asText(srcRec[f.name]) : '';");
     expect(VE).toContain('const boxText = isNull ? \'\' : cur !== undefined ? asText(cur) : srcText(f);');
     expect(VE).toContain('data-ve-src="${esc(srcText(f))}"${unread');
-    expect(VE).toContain('value="${esc(boxText)}" placeholder=');
+    expect(VE).toContain('value="${esc(boxText)}"`} placeholder=');
     expect(VE).toContain("typeof v === 'boolean' ? String(v) : typeof v === 'object' ? JSON.stringify(v) : String(v)");
   });
   it('"changed" means differs from the source (one record) · non-empty (many)', () => {
-    expect(VE).toContain("const changedBox = inp => many ? inp.value.trim() !== '' : inp.value.trim() !== String(inp.dataset.veSrc || '');");
+    expect(VE).toContain("const changedBox = inp => many ? inp.value.trim() !== '' : norm(inp.value) !== norm(inp.dataset.veSrc);");
   });
   it('saved as you type: the source\'s text clears the change, an emptied value writes empty, a bad value is said and not stored', () => {
     expect(VE).toContain("else if (text === st) v = undefined;           // the source's value: no change kept");

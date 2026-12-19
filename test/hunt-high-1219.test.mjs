@@ -55,7 +55,7 @@ describe('Pause flows: a switch-off nobody could confirm is treated as possibly 
   it('those flows are remembered, undoable and switched back on', () => {
     const s = read('sftk-flowpause.js');
     expect(s).toContain('touched = [...r.done, ...(r.maybe || [])];');
-    expect(s).toContain('for (const f of touched) m[f.apiName] =');
+    expect(s).toContain('for (const x of flows) m[x.apiName] =');   // since the release review: before the first switch
     expect(s).toContain('undo: touched.length ? { steps: touched.map(f => ({');
     expect(s).toContain('await sftkFlowPauseOn(sess, touched, send)');
   });

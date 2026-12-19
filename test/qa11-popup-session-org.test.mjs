@@ -40,9 +40,9 @@ for (const [name, ok, file, raw] of [
     it('the tool\'s own sender goes through the rule, and the session is replaced only inside it', () => {
       const src = read(file);
       expect(src).not.toContain('if (fresh?.sid && fresh?.orgUrl) {');
-      const guard = src.indexOf(`if (${ok.name}(_orgUrl, msg.sid !== undefined ? msg.sid : _sid, fresh, typeof sftkOrgKey === 'function' ? sftkOrgKey : null)) {`);
+      const guard = src.indexOf(`if (${ok.name}(${file === 'user-copy.js' ? 'org' : '_orgUrl'}, msg.sid !== undefined ? msg.sid : _sid, fresh, typeof sftkOrgKey === 'function' ? sftkOrgKey : null)) {`);   // a copy asks for the org of its own call (2026-12-19)
       expect(guard).toBeGreaterThan(-1);
-      const asked = src.lastIndexOf(`await ${raw}({ type: 'GET_SF_SESSION', activeTabUrl: _orgUrl });`, guard);
+      const asked = src.lastIndexOf(`await ${raw}({ type: 'GET_SF_SESSION', activeTabUrl: ${file === 'user-copy.js' ? 'org' : '_orgUrl'} });`, guard);
       expect(asked).toBeGreaterThan(-1);
       // the only place the module takes a session from GET_SF_SESSION is after the guard
       expect(src.split('_orgUrl = fresh.orgUrl;').length).toBe(2);

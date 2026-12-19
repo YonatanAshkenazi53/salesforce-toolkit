@@ -1405,6 +1405,28 @@ const FieldCleaner = (() => {
     _orgUrl = orgUrl;
     _sid    = sid;
   }
+  // A CHANGE IS BEING READ OR WRITTEN (release review 2026-12-19). Every fix reads the org, the object, the field and
+  // the replacement as it goes, so none of them may change under it: the pickers are locked, and the org switchers of
+  // popup.js ask isWriting() first. The plan's answers would otherwise confirm the rest in another org.
+  function _subjectBusy() { return _everyRunning || _planRun !== null || _fixSwap !== null; }
+  function _subjectSync() {
+    const on = _subjectBusy();
+    for (const id of ['fcObjInput', 'fcFieldInput', 'fcReplInput', 'fcReplClear']) {
+      const el = eid(id);
+      if (!el || !el.dataset) continue;
+      if (on) {
+        if (el.dataset.fcHeld) continue;
+        el.dataset.fcHeld = el.disabled ? 'was-off' : 'was-on';
+        el.dataset.fcTitle = el.title || '';
+        el.disabled = true;
+        el.title = 'A change is running for this field. It opens again when the change ends.';
+      } else if (el.dataset.fcHeld) {
+        el.disabled = el.dataset.fcHeld === 'was-off';
+        el.title = el.dataset.fcTitle || '';
+        delete el.dataset.fcHeld; delete el.dataset.fcTitle;
+      }
+    }
+  }
 
   // ── Background calls ───────────────────────────────────────
   function bgRaw(msg) {
@@ -1805,6 +1827,7 @@ const FieldCleaner = (() => {
   }
 
   async function selectObject(api, label, durableId) {
+    if (_subjectBusy()) return;   // the running change names the picked field (the picker is locked and says so)
     const gen = _orgGen;
     _selObj = { api, label, durableId: durableId || api };
     if (typeof sftkMdKnowObjId === 'function') sftkMdKnowObjId(api, durableId);   // a view of another object names a custom parent by its id
@@ -1946,6 +1969,7 @@ const FieldCleaner = (() => {
   }
 
   function selectField(field) {
+    if (_subjectBusy()) return;   // see selectObject
     _selField = field;
     // the lists under the results are about the picked field (owner 2026-11-16): they follow the pick
     try { if (typeof renderSnapshotLog === 'function') renderSnapshotLog(); } catch (_) { /* a view */ }
@@ -2244,7 +2268,8 @@ const FieldCleaner = (() => {
   // onlyType: a group's button — the same plan, for that group's rows
   async function planEverything(fieldId, onlyType) {
     if (_everyRunning || _fixSwap !== null || !_selObj || !_selField) return;
-    _everyRunning = true;
+    _everyRunning = true; _subjectSync();
+    const subject = _planSubject();
     let rows = [];
     try {
       rows = _planRows().filter(r => !onlyType || r.type === onlyType);
@@ -2269,7 +2294,7 @@ const FieldCleaner = (() => {
         if (r.why) r.note = `can’t remove: ${String(r.why).split(' — ')[0].replace(/[.\s]+$/, '')}`;
         else if (r.pick === 'leave') r.note = r.sev === 'later' ? 'only Delete clears it, and it does not block' : `only Delete clears it${(!_replOn() && _planCanSwap(r.type, r.id)) ? ', or a replacement field' : ''} — your call`;
       }
-    } finally { _everyRunning = false; _refreshFixEvery(); }
+    } finally { _everyRunning = false; _subjectSync(); _refreshFixEvery(); }
     if (!rows.length) return;
     const picks = () => rows.map(r => r.pick);
     const goText = () => { const c = fcPlanCounts(picks()); return c.run ? `⚡ Run ${c.run.toLocaleString('en-US')} change${c.run === 1 ? '' : 's'}` : 'Nothing is chosen'; };
@@ -2311,7 +2336,7 @@ const FieldCleaner = (() => {
     if (!sure) return;
     const todo = rows.filter(r => r.pick !== 'leave');
     if (!todo.length) return;
-    await _planExecute(fieldId, todo, rows.length - todo.length);
+    await _planExecute(fieldId, todo, rows.length - todo.length, subject);
   }
   // what a row says after its turn: done (with its own words), or why not
   function _planOutcome(row) {
@@ -2323,14 +2348,21 @@ const FieldCleaner = (() => {
     const c = e.cloneNode(true); c.querySelectorAll('a, button').forEach(x => x.remove());
     return { ok: false, text: (c.textContent || '').replace(/^❌\s*/, '').replace(/\s+/g, ' ').trim() };
   }
-  async function _planExecute(fieldId, todo, nLeft) {
+  // what the plan was confirmed for: the org, the field and the replacement
+  function _planSubject() {
+    return [sftkOrgKey(_orgUrl), _selObj && _selObj.api, _selField && _selField.api, _replOn() && _replField ? _replField.api : ''].join('|');
+  }
+  async function _planExecute(fieldId, todo, nLeft, subject) {
     if (_everyRunning || _fixSwap !== null) return;
+    const same = () => subject === undefined || _planSubject() === subject;
+    if (!same()) return;
     const done = [], not = [];
     _everyRunning = true; _walkRunning = true; _everyNote = '';
     _planRun = { stop: false, name: '' };
     eid('fcResults')?.querySelectorAll('.fc-fix-allbox button').forEach(b => { b.disabled = true; });
     // the plan answers only the dialogs of the row it is on
-    sftkConfirmPlanned(opts => (_planRun && fcPlanOwnsDialog(opts, _planRun.name)) ? true : undefined);
+    _subjectSync();
+    sftkConfirmPlanned(opts => (_planRun && fcPlanOwnsDialog(opts, _planRun.name)) ? same() : undefined);
     // the Toolkit's own progress (the bar, the count, the cat) above the list, with the stop next to it
     // (owner 2026-11-17: "while it does its job, dont forget our awsome progress bar and kitty animation")
     let host = eid('fcPlanProg');
@@ -2349,6 +2381,7 @@ const FieldCleaner = (() => {
     let at = 0;
     try {
       for (const row of todo) {
+        if (!same()) _planRun.stop = true;   // another org or field: nothing more is changed under the old answers
         if (_planRun.stop) break;
         at++;
         _planRun.name = row.name;
@@ -2374,7 +2407,7 @@ const FieldCleaner = (() => {
       try { if (prog) prog.done(); } catch (_) { /* gone */ }
       if (host) host.remove();
       const stoppedAt = _planRun.stop ? at : 0;
-      _planRun = null; _everyRunning = false; _walkRunning = false;
+      _planRun = null; _everyRunning = false; _walkRunning = false; _subjectSync();
       eid('fcResults')?.querySelectorAll('.fc-fix-allbox').forEach(b => {
         const open = _openPairs(b.closest('.fc-group'));
         if (open < 2) b.remove(); else { b.dataset.n = String(open); b.innerHTML = _fixAllHtml(b.dataset.type, open, b.dataset.label); }
@@ -2453,6 +2486,7 @@ const FieldCleaner = (() => {
       </div>`;
   }
   function _setReplField(entry) {
+    if (_subjectBusy()) return;   // a row planned as Replace would run as Remove
     _replField = entry || null;
     const input = eid('fcReplInput');
     const note = eid('fcReplNote');
@@ -2504,6 +2538,7 @@ const FieldCleaner = (() => {
       inp.value = `${c.label} (${c.api})`;
       drop.style.display = 'none';
       inp.setAttribute('aria-expanded', 'false');
+      if (_subjectBusy()) return;
       _replCompat = sftkFieldReplaceCompat(oldDesc, c.desc);
       _setReplField(c);
     };
@@ -6046,9 +6081,10 @@ const FieldCleaner = (() => {
     _fixingRow = String(componentId);
     _fixSwap = !!swap && _replOn();
     _fixWay = (way === 'keep' || way === 'off' || way === 'delete' || way === 'edit' || way === 'code') ? way : '';
+    _subjectSync();
     // 'cancel' = the user said no in the dialog (a bulk walk stops there)
     try { return await _fixOneRun(type, componentId, componentName, fieldId); }
-    finally { _orgSilentShow(''); _fixSwap = null; _fixWay = ''; _fixingRow = ''; }
+    finally { _orgSilentShow(''); _fixSwap = null; _fixWay = ''; _fixingRow = ''; _subjectSync(); }
   }
   // THE ORG IS NOT ANSWERING, said where the wait is (2026-12-11): a run says it once, above its list; a single row
   // says it under itself. The note goes when a status read answers again and when the row's turn ends.
@@ -8326,8 +8362,9 @@ const FieldCleaner = (() => {
         write: async () => {
           if (plan.patch) { const r = await bg({ type: 'SF_PATCH', orgUrl: _orgUrl, sid: _sid, _suppressError: true, ...plan.patch }); return (r && !r.error) ? { success: true } : { error: (r && r.error) || 'the update was not accepted', ...(r && r.resent === true ? { resent: true } : {}) }; }
           if (plan.pb) {
-            if (plan.pb.active) { const off = await bg({ type: 'SF_PATCH', orgUrl: _orgUrl, sid: _sid, _suppressError: true, path: `services/data/v62.0/tooling/sobjects/FlowDefinition/${plan.pb.defId}`, body: { Metadata: { activeVersionNumber: 0 } } }); if (off && off.error) return { error: `switching it off: ${off.error}` }; }
-            for (const v of plan.pb.versions) { const d = await bg({ type: 'SF_TOOLING_DELETE', orgUrl: _orgUrl, sid: _sid, sobject: 'Flow', id: v.id, _suppressError: true }); if (d && d.error) return { error: `v${v.num}: ${d.error}` }; }
+            let offDone = false; const gone = [], part = () => (offDone || gone.length) ? { partial: { off: offDone, gone: [...gone] } } : {};   // what went through is told with a refusal (release review 2026-12-19)
+            if (plan.pb.active) { const off = await bg({ type: 'SF_PATCH', orgUrl: _orgUrl, sid: _sid, _suppressError: true, path: `services/data/v62.0/tooling/sobjects/FlowDefinition/${plan.pb.defId}`, body: { Metadata: { activeVersionNumber: 0 } } }); if (off && off.error) return { error: `switching it off: ${off.error}` }; offDone = true; }
+            for (const v of plan.pb.versions) { const d = await bg({ type: 'SF_TOOLING_DELETE', orgUrl: _orgUrl, sid: _sid, sobject: 'Flow', id: v.id, _suppressError: true }); if (d && d.error) return { error: `v${v.num}: ${d.error}`, ...part() }; gone.push(v.num); }
             return { success: true };
           }
           let r = await bg({ type: 'SF_METADATA_DEPLOY', orgUrl: _orgUrl, sid: _sid, zipBase64: zipDel, _suppressError: true });
@@ -8348,9 +8385,11 @@ const FieldCleaner = (() => {
       }
       if (wr.accepted) throw new Error(`"${componentName}" — the ${verb.toLowerCase()} was accepted, but on re-read the ${spec.what} is still there. Re-scan, and check it in Setup.`);
       if (wr.raw && wr.raw.submitted) throw new Error(`The ${verb.toLowerCase()} of the ${spec.what} "${componentName}" was sent and Salesforce is still running it (the org's Apex tests take time). Check Setup → Deployment Status, then re-scan. Undo is in History.`);
+      const half = wr.raw && wr.raw.partial;
+      if (half) throw new Error(`"${componentName}" was changed, but not finished: ${[half.off ? 'the process was switched off' : '', half.gone.length ? `version${half.gone.length === 1 ? '' : 's'} ${half.gone.map(n => `v${n}`).join(', ')} ${half.gone.length === 1 ? 'was' : 'were'} deleted` : ''].filter(Boolean).join(' and ')}, then Salesforce refused the rest (${_feText(String(wr.raw.error || 'refused'))}). To finish, delete its waiting interviews in Setup → Paused And Failed Flow Interviews and press Delete again. To keep the process, use ↩ Undo in History, then activate it in Setup.`);
       throw new Error(`Salesforce won't ${verb.toLowerCase()} the ${spec.what} "${componentName}" (${_feText(String((wr.raw && wr.raw.error) || 'refused'))}). Clear it in Setup, then re-scan.`);
     } finally {
-      await sftkHistoryEnd(j, { undo: wr && (wr.accepted || (wr.raw && wr.raw.submitted))
+      await sftkHistoryEnd(j, { undo: wr && (wr.accepted || (wr.raw && (wr.raw.submitted || wr.raw.partial)))
         ? { steps: [{
             describe: `Put the ${spec.what} "${componentName}" back as it was before the ${verb.toLowerCase()}`,
             // verified-by: sftkHistoryUndo runs this step through sftkWriteVerified with the re-read in `verify`
@@ -10674,6 +10713,8 @@ const FieldCleaner = (() => {
         ? { label: g.MasterLabel || g.Label || fullName, description: g.Description || '',
           ...(spec.metaTag === 'ApexPage' ? { availableInTouch: g.IsAvailableInTouch, confirmationTokenRequired: g.IsConfirmationTokenRequired } : {}) }
         : { status: g.Status };
+      // the version of a managed package the code runs against (release review 2026-12-19: a rebuilt file dropped it)
+      extra.packageVersions = (g.Metadata && g.Metadata.packageVersions) || [];
       const file = `${fullName}.${spec.suffix}`;
       const sources = [{ path: `${spec.folder}/${file}`, file, source: g[spec.code] }];
       const build = srcs => sftkMdCodeFiles(type, fullName, (srcs[0] || {}).source, g.ApiVersion, extra);
@@ -10695,7 +10736,7 @@ const FieldCleaner = (() => {
     if (!resources.length) throw new Error(`"${fullName}" came back with no files — nothing is changed without a restore point`);
     const m = g.Metadata || {};
     const meta = { apiVersion: m.apiVersion || g.ApiVersion, isExposed: m.isExposed, masterLabel: m.masterLabel || g.MasterLabel, description: m.description || g.Description,
-      targets: m.targets, targetConfigs: m.targetConfigs };   // an LWC's placements go back too (2026-11-14)
+      targets: m.targets, targetConfigs: m.targetConfigs, capabilities: m.capabilities };   // an LWC's placements go back too (2026-11-14)
     const build = srcs => sftkMdBundleFiles(type, fullName, srcs.map(s => ({ path: s.path, source: s.source })), meta);
     return { sources: resources, files: build(resources), build, byName: `SELECT Id FROM ${spec.tooling} WHERE DeveloperName = '${q(fullName)}'${nsIs}`, verifyOf };
   }
@@ -11902,5 +11943,5 @@ const FieldCleaner = (() => {
     deprecateField, undoDeprecation, renderFlsPanel, renderDeprecationZone,
     snapshotFix: _snapshotFix, renderSnapshotLog, restoreSnapshot,
   };
-  return { init, updateSession, _test };
+  return { init, updateSession, isWriting: _subjectBusy, _test };
 })();

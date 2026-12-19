@@ -46,8 +46,8 @@ describe('_historyAdoptToolUpdates — the popup\'s done mark is never lost', ()
 
   it('the listener and storageSaveHistory both go through it', () => {
     const src = srcOf('studio-core.js');
-    expect(src).toContain("_historyAdoptToolUpdates(_history, changes.sftk_history.newValue || [], true)");
-    const save = src.slice(src.indexOf('async function storageSaveHistory('));
+    expect(src).toContain("_historyAdoptToolUpdates(_history, now, true)");
+    const save = src.slice(src.indexOf('async function _storageSaveHistoryNow('));
     const reread = save.indexOf('_historyAdoptToolUpdates(_history, cur, false)');
     expect(reread).toBeGreaterThan(-1);
     expect(reread).toBeLessThan(save.indexOf('chrome.storage.local.set({ sftk_history'));

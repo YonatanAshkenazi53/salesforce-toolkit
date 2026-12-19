@@ -275,6 +275,9 @@ async function sftkOpenValueEditor(p, obj, node, srcIds, tgtId, label, mode, onS
     if (f.reference) return sftkVeDiffers(relName(f) != null ? relName(f) : (srcRec[f.name] ? 'set' : ''), tgtRel(f) != null ? tgtRel(f) : (tgtRec[tf(f.name)] ? 'set' : ''));
     return sftkVeDiffers(srcRec[f.name] === '' ? null : srcRec[f.name], tgtRec[tf(f.name)] === '' ? null : tgtRec[tf(f.name)]);
   };
+  // a one-line box drops every line break of the text it is given, and the flattened text was then saved and written
+  // (release review 2026-12-19): text that can hold more than one line gets a box that holds it
+  const multi = (f, text) => f.type === 'textarea' || /[\r\n]/.test(String(text || '')) || /[\r\n]/.test(srcText(f));
   const row = f => {
     const cur = f.reference ? sameLkp(f) : sameOv(f);
     const mixed = mixedOv(f);
@@ -296,7 +299,7 @@ async function sftkOpenValueEditor(p, obj, node, srcIds, tgtId, label, mode, onS
           <div class="ds-ve-lkp-cur">${cur === '__mixed__' ? '<span class="ds-dep-muted">different picks per record</span>' : cur ? pickLine(f.name, cur, nameOf(cur)) : matchLine(f.name)}</div>
           ${!many && refObj && relName(f) != null ? `<div class="ds-ve-land" data-ve-land="${esc(f.name)}"${cur ? ' style="display:none"' : ''}>⏳ where it lands in ${esc(tgtL)}…</div>` : ''}
         </div>`
-      : `<div class="ds-ve-edit"><input type="text" class="ds-input ds-input-sm ds-ve-in" data-ve-field="${esc(f.name)}" data-ve-type="${esc(f.type)}" data-ve-src="${esc(srcText(f))}"${unread ? ' data-ve-unread="1"' : ''}${mixed ? ' data-ve-mixed="1"' : ''} value="${esc(boxText)}" placeholder="${boxHint}" ${f.picklist ? `list="dsVeList_${esc(f.name)}"` : ''} aria-label="The value ${esc(f.label)} is written with" ${isNull ? 'disabled' : ''}>
+      : `<div class="ds-ve-edit"><${multi(f, boxText) ? 'textarea rows="3"' : 'input type="text"'} class="ds-input ds-input-sm ds-ve-in" data-ve-field="${esc(f.name)}" data-ve-type="${esc(f.type)}" data-ve-src="${esc(srcText(f))}"${unread ? ' data-ve-unread="1"' : ''}${mixed ? ' data-ve-mixed="1"' : ''}${multi(f, boxText) ? '' : ` value="${esc(boxText)}"`} placeholder="${boxHint}" ${f.picklist ? `list="dsVeList_${esc(f.name)}"` : ''} aria-label="The value ${esc(f.label)} is written with" ${isNull ? 'disabled' : ''}>${multi(f, boxText) ? `\n${esc(boxText)}</textarea>` : ''}
           ${f.picklist ? `<datalist id="dsVeList_${esc(f.name)}">${f.picklist.map(v => `<option value="${esc(v.value)}" label="${esc(v.label === v.value ? v.label : `${v.label} · API ${v.value}`)}">`).join('')}</datalist>` : ''}
           <button class="ds-btn ds-btn-xs ds-ve-null${isNull || dflEmpty ? ' ds-btn-primary' : ''}" data-ve-null="${esc(f.name)}" title="${isNull ? 'Written empty — click to type a value instead' : dflEmpty ? 'Empty in the source, written empty — type a value instead' : 'Write this field empty'}">∅</button>
           <button class="ds-btn ds-btn-xs ds-ve-clear" data-ve-clear="${esc(f.name)}" title="${mixed ? 'Forget every record\'s own typed value for this field — the source\'s values are written' : many ? 'Keep each record\'s own value' : 'Back to the source\'s value'}" ${edited ? '' : 'style="visibility:hidden"'}>✕</button>
@@ -450,8 +453,10 @@ async function sftkOpenValueEditor(p, obj, node, srcIds, tgtId, label, mode, onS
   eid('dsVeCompare')?.addEventListener('click', () => opts.compare());
   // opened on one field (a row's ✏ in the record compare): find it, and put the cursor in its box
   const focus = opts && opts.focus;
-  if (focus) { const fi = eid('dsVeFilter'); if (fi) { fi.value = focus; filt(); } host.querySelector(`input[data-ve-field="${CSS.escape(focus)}"], [data-ve-lkp="${CSS.escape(focus)}"] input`)?.focus(); }
-  const changedBox = inp => many ? inp.value.trim() !== '' : inp.value.trim() !== String(inp.dataset.veSrc || '');
+  if (focus) { const fi = eid('dsVeFilter'); if (fi) { fi.value = focus; filt(); } host.querySelector(`.ds-ve-in[data-ve-field="${CSS.escape(focus)}"], [data-ve-lkp="${CSS.escape(focus)}"] input`)?.focus(); }
+  // a box gives its line breaks back as \n, whatever the source held
+  const norm = s => String(s == null ? '' : s).replace(/\r\n?/g, '\n').trim();
+  const changedBox = inp => many ? inp.value.trim() !== '' : norm(inp.value) !== norm(inp.dataset.veSrc);
   // the ∅ mark a source-empty field carries by default: on while the box is empty and no explicit "written empty" is set
   const emptyDfl = tr => {
     if (many || !srcRec) return;
@@ -471,7 +476,7 @@ async function sftkOpenValueEditor(p, obj, node, srcIds, tgtId, label, mode, onS
     if (many) return;
     const inp = tr.querySelector('.ds-ve-in'); if (!inp) return;
     const field = inp.dataset.veField, err = tr.querySelector('.ds-ve-err');
-    const text = inp.value.trim(), st = String(inp.dataset.veSrc || '');
+    const text = norm(inp.value), st = norm(inp.dataset.veSrc);
     // A refused value leaves NO typed value for the field (review 2026-11-15): the save used to stop before the
     // store, so the prefix an earlier keystroke had saved stayed — typing 7.9 into a whole-number field with a
     // pause after the 7 stored 7 and Deploy wrote it, under a box showing 7.9 and the words "not saved".

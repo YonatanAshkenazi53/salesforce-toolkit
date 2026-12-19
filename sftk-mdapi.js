@@ -737,13 +737,16 @@ function sftkMdCodeFiles(type, name, source, apiVersion, extra) {
   if (!s || !s.code) return null;
   const x = extra || {};
   const isApex = s.metaTag === 'ApexClass' || s.metaTag === 'ApexTrigger', isPage = s.metaTag === 'ApexPage';
+  const pv = [].concat(x.packageVersions || []).filter(v => v && (v.namespace || v.packageId)).map(v => `<packageVersions><majorNumber>${sftkMdEscape(String(v.majorNumber))}</majorNumber><minorNumber>${sftkMdEscape(String(v.minorNumber))}</minorNumber>${v.namespace ? `<namespace>${sftkMdEscape(v.namespace)}</namespace>` : `<packageId>${sftkMdEscape(v.packageId)}</packageId>`}</packageVersions>`).join('');
   const meta = '<?xml version="1.0" encoding="UTF-8"?>\n'
     + `<${s.metaTag} xmlns="http://soap.sforce.com/2006/04/metadata"><apiVersion>${sftkMdEscape(_sftkApiVer(apiVersion))}</apiVersion>`
+    + (isApex ? pv : '')
     + (isApex ? `<status>${x.status === 'Inactive' ? 'Inactive' : 'Active'}</status>` : '')
     + (isPage && typeof x.availableInTouch === 'boolean' ? `<availableInTouch>${x.availableInTouch}</availableInTouch>` : '')
     + (isPage && typeof x.confirmationTokenRequired === 'boolean' ? `<confirmationTokenRequired>${x.confirmationTokenRequired}</confirmationTokenRequired>` : '')
     + (!isApex && x.description ? `<description>${sftkMdEscape(x.description)}</description>` : '')
     + (!isApex && x.label ? `<label>${sftkMdEscape(x.label)}</label>` : '')
+    + (!isApex ? pv : '')
     + `</${s.metaTag}>`;
   return [
     { name: 'package.xml', text: _sftkPkgXml([[s.mdType || type, name]]) },   // the Metadata API's name: ApexClassText is an ApexClass
@@ -775,7 +778,9 @@ function sftkMdBundleFiles(type, name, resources, meta) {
   const targets = m.targets ? [].concat(m.targets.target != null ? m.targets.target : []).filter(Boolean) : [];
   const lwc = s.bundle === 'lwc';   // LightningComponentBundle, and its 👀 twin LwcText
   const tc = lwc ? tcXml(m.targetConfigs) : '';
-  const lwcMeta = () => (m.description ? `<description>${sftkMdEscape(m.description)}</description>` : '')
+  const caps = m.capabilities ? [].concat(m.capabilities.capability != null ? m.capabilities.capability : Array.isArray(m.capabilities) ? m.capabilities : []).filter(Boolean) : [];
+  const lwcMeta = () => (caps.length ? `<capabilities>${caps.map(c => `<capability>${sftkMdEscape(c)}</capability>`).join('')}</capabilities>` : '')
+    + (m.description ? `<description>${sftkMdEscape(m.description)}</description>` : '')
     + `<isExposed>${m.isExposed === true ? 'true' : 'false'}</isExposed>${m.masterLabel ? `<masterLabel>${sftkMdEscape(m.masterLabel)}</masterLabel>` : ''}`
     + (tc ? `<targetConfigs>${tc}</targetConfigs>` : '')
     + (targets.length ? `<targets>${targets.map(t => `<target>${sftkMdEscape(t)}</target>`).join('')}</targets>` : '');

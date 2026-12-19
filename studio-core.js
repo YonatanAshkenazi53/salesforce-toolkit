@@ -522,6 +522,7 @@ async function storageLoad() {
   ]);
   _profiles     = d.sftk_profiles   || [];
   _history      = d.sftk_history    || [];
+  _histBase     = _historySig(_history);
   _orgs         = d.sftk_orgs       || {};
   // X5: one shared dark-mode preference across both apps. Read the canonical
   // key (sftk_dark, also used by the popup + log viewer), falling back to the
@@ -590,8 +591,20 @@ async function storageLoad() {
   const _ledgerOpen = () => _history.some(h => h && h.running === true);
   const _ledgerClose = async (tries) => {
     if (!_ledgerOpen()) return;
+    // a run of another tab still holds its lock: it ends its own entry, however long it takes
+    for (const h of _history) if (h && h.running === true && await sftkRunLockHeld(h.id)) { setTimeout(() => _ledgerClose(tries), 5000); return; }
     const st = await _sendBgOne({ type: 'SFTK_RUN_ACTIVE' });
     if (st && st.active === true) { if (tries > 0) setTimeout(() => _ledgerClose(tries - 1), 5000); return; }
+    // it may have ended since this page loaded its copy: what storage holds now is the truth
+    try {
+      const cur = (await chrome.storage.local.get('sftk_history')).sftk_history;
+      if (Array.isArray(cur)) for (let i = _history.length - 1; i >= 0; i--) {
+        if (!_history[i] || _history[i].running !== true) continue;
+        const saved = cur.find(e => e && e.id === _history[i].id);
+        if (!saved) _history.splice(i, 1); else if (saved.running !== true) _history[i] = saved;
+      }
+    } catch (_) { /* not readable: closed as before */ }
+    if (!_ledgerOpen()) { if (_currentView === 'history' && typeof renderHistory === 'function') renderHistory(); return; }
     let line = '';
     try { const x = (await chrome.storage.local.get('sftk_run_interrupted')).sftk_run_interrupted; line = (x && x.line) || ''; chrome.storage.local.remove(['sftk_run_interrupted', 'sftk_active_run']).catch(() => {}); } catch (_) { /* no line */ }
     const closed = sftkRunLedgerClose(_history, new Date().toISOString(), line.replace(/ — ▶ Continue from History\.$/, ''));
@@ -685,6 +698,60 @@ function _historyStripCountsOnly(entries) {
   }
 }
 
+// SEVERAL DATA STUDIO TABS, ONE HISTORY (release review 2026-12-19). Each page held its own copy and wrote all of it,
+// so one tab's deployments vanished from History when another tab saved anything. What CHANGED in storage — base: what
+// it held before (id → its text), incoming: what it holds now — is applied to this page's list, for every kind of entry:
+//   a new id is added, in order · an id that went is removed (a run still writing here stays) · a changed entry is
+//   taken when this page has not changed its own copy.
+// A difference, not a merge: what this page deleted does not come back.
+function _historyText(v) {
+  // chrome.storage gives an object back with its keys in another order
+  return JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x)) ? Object.fromEntries(Object.keys(x).sort().map(n => [n, x[n]])) : x);
+}
+function _historySig(list) {
+  return new Map((Array.isArray(list) ? list : []).filter(e => e && e.id).map(e => [e.id, _historyText(e)]));
+}
+function _historyMergeStored(local, base, incoming) {
+  if (!Array.isArray(local) || !Array.isArray(incoming) || !base) return false;
+  const now = _historySig(incoming);
+  let changed = false;
+  for (const e of incoming) {
+    if (!e || !e.id) continue;
+    const was = base.get(e.id), is = now.get(e.id);
+    if (was === is) continue;
+    const i = local.findIndex(h => h && h.id === e.id);
+    if (i >= 0) { if (was !== undefined && _historyText(local[i]) === was) { local[i] = e; changed = true; } continue; }
+    if (was !== undefined) continue;   // this page dropped it
+    let at = local.length;
+    while (at > 0 && String((local[at - 1] || {}).startedAt || '') > String(e.startedAt || '')) at--;
+    local.splice(at, 0, e); changed = true;
+  }
+  for (let i = local.length - 1; i >= 0; i--) {
+    const h = local[i];
+    if (h && h.id && h.running !== true && base.has(h.id) && !now.has(h.id)) { local.splice(i, 1); changed = true; }
+  }
+  return changed;
+}
+let _histBase = new Map();   // what storage held when this page last saw it
+
+// A DEPLOYMENT HOLDS A LOCK from its first History entry until its final one is saved. Chrome lets go of it when the
+// page is gone, so another tab can tell a run that is still writing (its updates are sent by the page, and the worker
+// knows nothing of them) from one that never reached its end.
+let _runLock = null;   // { id, free }
+function sftkRunLockTake(runId) {
+  if (typeof navigator === 'undefined' || !navigator.locks) return;
+  sftkRunLockFree();
+  let free;
+  const held = new Promise(r => { free = r; });
+  _runLock = { id: runId, free };
+  navigator.locks.request(`sftk-run-${runId}`, () => held).catch(() => { /* no lock: the worker is asked as before */ });
+}
+function sftkRunLockFree() { if (_runLock) { _runLock.free(); _runLock = null; } }
+async function sftkRunLockHeld(runId) {
+  if (typeof navigator === 'undefined' || !navigator.locks) return false;
+  try { return ((await navigator.locks.query()).held || []).some(l => l.name === `sftk-run-${runId}`); } catch (_) { return false; }
+}
+
 // Phase 3 — the popup's tools write History entries (kind 'tool') straight
 // to chrome.storage while this page may hold its own copy in memory. Merge
 // what arrives from elsewhere so the next storageSaveHistory keeps it and
@@ -716,16 +783,27 @@ function _historyAdoptToolUpdates(local, incoming, addNew) {
 try {
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local' || !changes.sftk_history) return;
-    if (!_historyAdoptToolUpdates(_history, changes.sftk_history.newValue || [], true)) return;
+    const now = changes.sftk_history.newValue || [];
+    const other = _historyMergeStored(_history, _historySig(changes.sftk_history.oldValue), now);
+    _histBase = _historySig(now);
+    if (!_historyAdoptToolUpdates(_history, now, true) && !other) return;
     if (_currentView === 'history' && typeof renderHistory === 'function') renderHistory();
   });
 } catch (_) { /* no storage events outside the extension page */ }
 
+// One page at a time reads, merges and writes the list.
 async function storageSaveHistory() {
+  if (typeof navigator !== 'undefined' && navigator.locks) await navigator.locks.request('sftk-history-save', _storageSaveHistoryNow);
+  else await _storageSaveHistoryNow();
+  // the run's final entry is saved: another tab may read it now
+  if (_runLock && !_history.some(h => h && h.id === _runLock.id && h.running === true)) sftkRunLockFree();
+}
+async function _storageSaveHistoryNow() {
   // 2026-11-14: re-read before writing, so a done mark the popup set since the
   // last storage event is never written over with this page's stale copy.
   try {
     const cur = (await chrome.storage.local.get('sftk_history')).sftk_history;
+    _historyMergeStored(_history, _histBase, cur);
     _historyAdoptToolUpdates(_history, cur, false);
   } catch (_) { /* no storage to read: nothing to keep */ }
   // Two tiers (user 2026-08-11: "we can hit limits there very fast") — the

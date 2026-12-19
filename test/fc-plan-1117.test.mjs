@@ -70,7 +70,7 @@ describe('a confirmation given once for a plan', () => {
     expect(CF).toContain('if (v === true || v === false) return Promise.resolve(v);');
   });
   it('the run hands it in for its own rows only, and always takes it back', () => {
-    expect(FC).toContain('sftkConfirmPlanned(opts => (_planRun && fcPlanOwnsDialog(opts, _planRun.name)) ? true : undefined);');
+    expect(FC).toContain('sftkConfirmPlanned(opts => (_planRun && fcPlanOwnsDialog(opts, _planRun.name)) ? same() : undefined);');
     const run = FC.slice(FC.indexOf('async function _planExecute('), FC.indexOf('function _planReport('));
     expect(run).toMatch(/finally \{\s*sftkConfirmPlanned\(null\);/);
     expect(FC.split('sftkConfirmPlanned(').length - 1).toBe(2);

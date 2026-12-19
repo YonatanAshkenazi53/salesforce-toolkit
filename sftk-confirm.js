@@ -180,8 +180,22 @@ function sftkConfirmDestructive(opts) {
         </div>
       </div>`);
     hostBox()?.classList.add('sftk-cf-host');
+    // Escape, a click outside, or another dialog in its place: the question is gone and nobody said yes. That is
+    // Cancel (release review 2026-12-19: the caller waited for ever, with its planned answers still set).
+    let mo = null;
+    const host = hostBox();
+    if (host && typeof MutationObserver === 'function') {
+      mo = new MutationObserver(() => {
+        if (host.querySelector('#sftkConfirmGo, #sftkConfirmProdGo')) return;
+        mo.disconnect();
+        host.classList.remove('sftk-cf-host');
+        resolve(false);
+      });
+      mo.observe(host, { childList: true });
+    }
 
     const done = val => {
+      if (mo) mo.disconnect();
       hostBox()?.classList.remove('sftk-cf-host');
       if (typeof window.closeModal === 'function') window.closeModal();
       resolve(val);
