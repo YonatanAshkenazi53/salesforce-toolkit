@@ -201,7 +201,7 @@ describe('QA 1.1 — a run asks where the plan screen did not say it', () => {
     expect(fcPlanOwnsDialog({ planAsk: false, items: [{ label: 'My Flow v3' }] }, 'My Flow')).toBe(true);
   });
   it('a flow with paused or failed interviews, and a rule that would be switched off, are marked', () => {
-    expect(FC).toContain("planAsk: type === 'Flow' && !!(flowPlan && flowPlan.interviews && flowPlan.interviews.length),");
+    expect(FC).toContain("planAsk: type === 'Flow' && (asks || !!(flowPlan && flowPlan.interviews && flowPlan.interviews.length)),");
     expect(FC).toContain("planAsk: vrChoice && vrMode === 'off' && !vrPlanOff,");
   });
   it('"Delete N old versions" is a delete: never picked by default', () => {

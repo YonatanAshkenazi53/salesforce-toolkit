@@ -13,7 +13,7 @@ const FC = readFileSync(new URL('../field-cleaner.js', import.meta.url), 'utf8')
 const M = extractFunctions('sftk-mdapi.js', ['sftkMdEditField', 'sftkFormulaDropField', 'sftkMdEditWays', '_sftkMdFieldIs', '_sftkMdRenameVal', '_sftkMdWalk',
   '_sftkMdSwapToken', '_sftkMdHasLogic', 'sftkMdFindElement', 'sftkMdUnescape', 'sftkMdEscape', 'sftkMdChildText', 'sftkMdChildren', 'sftkMdLeadMappingRemove',
   'sftkMdLeadMappingsFor', 'sftkMdValuesHolding', 'sftkMdMentionsField', 'sftkMdPackageFiles', 'sftkMdDestructiveFiles', 'sftkMdDeleteSpec', '_sftkMdDeleteTable',
-  '_sftkPkgXml', 'sftkMdRecordFileXml', 'sftkMdWellFormed']);
+  '_sftkPkgXml', 'sftkMdRecordFileXml', 'sftkMdWellFormed', 'sftkFormulaReadsField', 'sftkMdFamObj']);
 
 const F = 'SFTK_Live_Blk__c', N = 'SFTK_Live_Blk2__c';
 const rm = (t, x, o = 'Account') => M.sftkMdEditField(t, x, o, F, null);

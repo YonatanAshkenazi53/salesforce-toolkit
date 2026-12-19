@@ -162,11 +162,31 @@ function _sftkTplForeign(text, at, objApi, vf, src, info) {
 // in a Contact's Visualforce template) is left as it is; a Visualforce mention whose object the markup cannot tell is
 // refused with the reason (2026-11-14).
 //   → { rec (the changed fields only), n (places), fields: [k…] } or { rec: {}, n: 0, fields: [], refused }
+// Does the template read another field THROUGH this lookup ({!Contact.Old__r.Name})? ⇄ and ✂ move the field's own name
+// only, so the path stayed and the row said done (release review 2026-12-19). → the refusal, or ''. what: ⇄ or ✂.
+function _sftkTplThrough(rec, fieldApi, objApi, what) {
+  const f = String(fieldApi || '').trim();
+  if (!/__c$/i.test(f)) return '';
+  const rel = f.replace(/__c$/i, '__r'), re = new RegExp(`(?<![A-Za-z0-9_])${rel}(?=\\s*\\.)`, 'gi');
+  const vfT = String((rec && rec.TemplateType) || '').toLowerCase() === 'visualforce';
+  const mk = rec && typeof rec.Markup === 'string' ? rec.Markup : '';
+  for (const k of sftkTplTextFields()) {
+    const v = rec && rec[k];
+    if (typeof v !== 'string' || !v) continue;
+    for (const m of v.matchAll(re)) {
+      if (objApi && _sftkTplForeign(v, m.index, objApi, k === 'Markup' || vfT, k === 'Markup' ? v : mk, {}) === true) continue;
+      return `the template also reads other fields through this lookup (${rel}.Field), and ${what} does not move those — the template would still depend on the field; change them in ✎ Edit the template`;
+    }
+  }
+  return '';
+}
 function sftkTplReplace(rec, fieldApi, newField, objApi) {
   const re = _sftkTplRx(fieldApi, 'gi'), nf = String(newField || '').trim();
   const out = {}, fields = [];
   let n = 0;
   if (!re || !nf) return { rec: out, n, fields };
+  const thru = _sftkTplThrough(rec, fieldApi, objApi, '⇄');
+  if (thru) return { rec: {}, n: 0, fields: [], refused: thru };
   // in a Visualforce template every text field (Subject too: "Case for {!relatedTo.X__c}") is read with the
   // Visualforce rules, the types from the Markup — the classic rule took relatedTo for another object (2026-11-14 review 4)
   const vfT = String((rec && rec.TemplateType) || '').toLowerCase() === 'visualforce';
@@ -205,6 +225,8 @@ function sftkTplRemove(rec, fieldApi, objApi) {
   const out = {}, fields = [];
   let n = 0;
   if (!f) return { rec: out, n, fields };
+  const thru = _sftkTplThrough(rec, fieldApi, objApi, '✂');
+  if (thru) return { rec: {}, n: 0, fields: [], refused: thru };
   const esc = f.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const re = new RegExp(`\\{\\{\\{[^{}]*?(?<![A-Za-z0-9_])${esc}(?![A-Za-z0-9_])[^{}]*?\\}\\}\\}|\\{![^{}]*?(?<![A-Za-z0-9_])${esc}(?![A-Za-z0-9_])[^{}]*?\\}`, 'gi');
   const word = new RegExp(`(?<![A-Za-z0-9_])${esc}(?![A-Za-z0-9_])`, 'gi');

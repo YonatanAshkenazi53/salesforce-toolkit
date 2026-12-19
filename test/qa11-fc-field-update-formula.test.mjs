@@ -25,7 +25,7 @@ describe('the scan leg', () => {
   const leg = FC.slice(FC.indexOf('// 5. Workflow field updates'), FC.indexOf('// 6. Workflow rules'));
   it('opens every update that does not WRITE the field and tests its formula', () => {
     expect(leg).toContain('else others.push(fu);');
-    expect(leg).toMatch(/await eachMetadata\('WorkflowFieldUpdate', others,\s*m => fcFieldUpdateReadsField\(m, _selField\.api\),\s*'WorkflowFieldUpdate'/);
+    expect(leg).toMatch(/await eachMetadata\('WorkflowFieldUpdate', others,\s*m => fcFieldUpdateReadsField\(m, _selField\.api, obj\),\s*'WorkflowFieldUpdate'/);
   });
   it('an update that could not be opened is reported, through the shared reader', () => {
     expect(leg).toContain("'workflow field updates');");

@@ -10,7 +10,7 @@ const FC = readFileSync(new URL('../field-cleaner.js', import.meta.url), 'utf8')
 const HTML = readFileSync(new URL('../popup.html', import.meta.url), 'utf8');
 const M = extractFunctions('sftk-mdapi.js', ['sftkMdEditField', 'sftkMdEditWays', 'sftkMdDeleteSpec', '_sftkMdDeleteTable', '_sftkMdFieldIs', '_sftkMdRenameVal', '_sftkMdWalk',
   '_sftkMdSwapToken', '_sftkMdHasLogic', 'sftkMdFindElement', 'sftkMdUnescape', 'sftkMdEscape', 'sftkMdChildText', 'sftkMdLeadMappingRemove', 'sftkMdMentionsField', 'sftkMdPackageFiles', '_sftkPkgXml', 'sftkMdRecordFileXml']);
-const T = extractFunctions('sftk-emailtpl.js', ['sftkTplTextFields', '_sftkTplRx', 'sftkTplHits', 'sftkTplReplace', 'sftkTplRemove', 'sftkTplKind']);
+const T = extractFunctions('sftk-emailtpl.js', ['sftkTplTextFields', '_sftkTplRx', 'sftkTplHits', 'sftkTplReplace', '_sftkTplThrough', 'sftkTplRemove', 'sftkTplKind']);
 const H = extractFunctions('sftk-history.js', ['sftkUndoVerifyEval', '_sftkHistPick']);
 const O = 'Account', F = 'SFTK_Live_Blk__c', N = 'SFTK_Live_Blk2__c';
 const rm = (t, x) => M.sftkMdEditField(t, x, O, F, null);

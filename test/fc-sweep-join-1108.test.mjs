@@ -26,9 +26,9 @@ describe('sftkSweepCsv', () => {
 describe('sftkSweepJoinKind / sftkSweepIdQuery', () => {
   it('fixable kinds join under their list name; flows, pages, layouts, reports, profiles stay in the box', () => {
     expect(S.sftkSweepJoinKind('ApexClass')).toBe('ApexClass');
-    expect(S.sftkSweepJoinKind('ValidationRuleInactive')).toBe('ValidationRule');
-    expect(S.sftkSweepJoinKind('CustomMetadataText')).toBe('CustomMetadataRecord');
-    expect(S.sftkSweepJoinKind('LwcMarkup')).toBe('LightningComponentBundle');
+    expect(S.sftkSweepJoinKind('ValidationRuleInactive')).toBe('ValidationRuleInactive');
+    expect(S.sftkSweepJoinKind('CustomMetadataText')).toBe('CustomMetadataText');
+    expect(S.sftkSweepJoinKind('LwcMarkup')).toBe('LwcText');
     for (const t of ['Flow', 'FlexiPage', 'Layout', 'Report', 'Profile', 'PermissionSet', 'Translations', 'AuraDefinitionBundle', 'PathAssistant']) expect(S.sftkSweepJoinKind(t)).toBeNull();
   });
   it('a code kind is found by name; the rest need no id', () => {

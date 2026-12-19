@@ -341,6 +341,12 @@ function fcPromptNamesField(xml, objApi, fieldApi) {
     if (inp && other.has(inp) && !mine.has(inp)) continue;   // {!$Input:Other.Field}: the other object's field
     return true;
   }
+  // a custom lookup read through: {!$Input:X.Parent__r.Name} depends on Parent__c (release review 2026-12-19)
+  if (/__c$/i.test(f)) for (const m of s.matchAll(new RegExp(`\\{!\\s*\\$Input:([A-Za-z0-9_]+)((?:\\.[A-Za-z0-9_]+)*)\\.${esc(f.replace(/__c$/i, '__r'))}\\.`, 'gi'))) {
+    const inp = m[1].toLowerCase();
+    if (!m[2] && other.has(inp) && !mine.has(inp)) continue;
+    return true;
+  }
   return false;
 }
 // RELATED-LIST COLUMNS ON A PARENT'S LAYOUT (owner 2026-11-18/19: "Go" · "Continue please"). A parent's page layout
@@ -411,7 +417,7 @@ function fcApexStringNames(body, objApi, fieldApi) {
     if (c === '/' && d === '*') { const e = src.indexOf('*/', i + 2); i = e < 0 ? src.length : e + 2; continue; }
     if (c === "'") {
       let j = i + 1, t = '';
-      while (j < src.length && src[j] !== "'") { if (src[j] === '\\' && j + 1 < src.length) { t += src[j + 1]; j += 2; } else { t += src[j]; j++; } }
+      while (j < src.length && src[j] !== "'") { if (src[j] === '\\' && j + 1 < src.length) { t += /[nrtfb]/i.test(src[j + 1]) ? ' ' : src[j + 1]; j += 2; } else { t += src[j]; j++; } }   // \n and \t are blanks: the word after one is read whole
       strings.push(t); i = j + 1; continue;
     }
     code += c; i++;
@@ -520,7 +526,7 @@ function fcPlanPartial(text) {
 // "Opportunity.Discount_Escalation" were one key and the second was never listed). PURE.
 function fcDepKey(type, id) {
   const s = String(id == null ? '' : id);
-  return `${type}|${/^[a-zA-Z0-9]{15}(?:[a-zA-Z0-9]{3})?$/.test(s) ? s.substring(0, 15) : s}`;
+  return `${type}|${/^\d[a-zA-Z0-9]{14}(?:[a-zA-Z0-9]{3})?$/.test(s) ? s.substring(0, 15) : s}`;
 }
 // QA 1.1 regression (finding 9): a deploy the background SUBMITTED but could not follow to its end (the session ran
 // out, the status polls failed, the job ran past the wait) answers { error, submitted: true, jobId }. sftkWriteVerified
@@ -560,10 +566,23 @@ function fcReadError(r, wantArray) {
 }
 // Does a workflow field update (its Tooling Metadata) READ the field in its formula? The update writes another
 // field; the formula that computes the value names this one as a whole word (QA 1.1 finding 22). PURE.
-function fcFieldUpdateReadsField(metadata, fieldApi) {
+// objApi: with it, a path that ends on another object (Owner.Region__c) is not this field (release review 2026-12-19).
+function fcFieldUpdateReadsField(metadata, fieldApi, objApi) {
   const f = String(fieldApi || ''), formula = metadata && metadata.formula;
   if (!f || typeof formula !== 'string') return false;
+  if (objApi && typeof sftkFormulaReadsField === 'function') return sftkFormulaReadsField(formula, objApi, objApi, f);
   return new RegExp(`(^|[^a-zA-Z0-9_])${f.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^a-zA-Z0-9_]|$)`, 'i').test(formula);
+}
+// Does a view of the field's OWN object name the field — in its query or its columns? (release review 2026-12-19) The
+// loose word test took "Account.Region__c" in a Contact view for Contact's Region__c. Written bare, or through lookups
+// that lead back to the same object (Parent.Region__c), it is this field. selfRels: the lower-case relationship names
+// of the object's lookups to itself; null = not known, then any path counts, as before. PURE.
+function fcListViewReads(d, fieldApi, selfRels) {
+  const f = String(fieldApi || '');
+  if (!f || !d) return false;
+  const re = new RegExp(`(?<![A-Za-z0-9_.])((?:[A-Za-z0-9_]+\\.)*)${f.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9_.])`, 'gi');
+  const own = path => { const s = path.toLowerCase().split('.').filter(Boolean); return !s.length || !selfRels || s.every(x => selfRels.has(x)); };
+  return [d.query, ...(d.columns || []).map(c => c && c.fieldNameOrPath)].some(t => typeof t === 'string' && [...t.matchAll(re)].some(m => own(m[1])));
 }
 // Every list view of an object, across the pages of sobjects/<Object>/listviews (QA 1.1 finding 20). The resource
 // answers { done, nextRecordsUrl, listviews }: reading only the first answer left the views of the later pages
@@ -2274,7 +2293,7 @@ const FieldCleaner = (() => {
     try {
       rows = _planRows().filter(r => !onlyType || r.type === onlyType);
       // running flows are read first, so the plan says what will really happen to each
-      const flows = _replOn() ? [] : rows.filter(r => r.type === 'Flow' && r.opts.some(o => o.kind === 'remove' && o.way === 'keep'));
+      const flows = rows.filter(r => r.type === 'Flow' && r.opts.some(o => o.kind === 'remove' && o.way === 'keep'));
       for (let i = 0; i < flows.length; i++) {
         _planBar(`<span class="fc-plan-prog">⚡ Reading flow ${i + 1} of ${flows.length} — ${esc(flows[i].name)}</span>`);
         const no = await _planFlowNo(flows[i]);
@@ -2359,6 +2378,8 @@ const FieldCleaner = (() => {
     const done = [], not = [];
     _everyRunning = true; _walkRunning = true; _everyNote = '';
     _planRun = { stop: false, name: '' };
+    const scanBtn = eid('fcScanBtn'), scanTitle = scanBtn ? scanBtn.title : '';
+    if (scanBtn) { scanBtn.disabled = true; scanBtn.title = 'A run is on: wait for it, or press Stop after this one'; }
     eid('fcResults')?.querySelectorAll('.fc-fix-allbox button').forEach(b => { b.disabled = true; });
     // the plan answers only the dialogs of the row it is on
     _subjectSync();
@@ -2408,6 +2429,7 @@ const FieldCleaner = (() => {
       if (host) host.remove();
       const stoppedAt = _planRun.stop ? at : 0;
       _planRun = null; _everyRunning = false; _walkRunning = false; _subjectSync();
+      if (scanBtn && scanBtn.isConnected) { scanBtn.disabled = false; scanBtn.title = scanTitle; }
       eid('fcResults')?.querySelectorAll('.fc-fix-allbox').forEach(b => {
         const open = _openPairs(b.closest('.fc-group'));
         if (open < 2) b.remove(); else { b.dataset.n = String(open); b.innerHTML = _fixAllHtml(b.dataset.type, open, b.dataset.label); }
@@ -2429,10 +2451,10 @@ const FieldCleaner = (() => {
       <div class="modal-header"><h3>⚡ All at once — ${notAll.length || waiting ? 'finished, with items left' : 'finished'}</h3></div>
       <div class="fc-plan-rep">
         <div class="fc-plan-rep-nums"><span class="fc-plan-ok">${done.length} done</span>${part.length ? `<span class="fc-plan-bad">${part.length} changed, not finished</span>` : ''}${not.length ?`<span class="fc-plan-bad">${not.length} not done</span>` : ''}${waiting ? `<span>${waiting} not reached${stoppedAt ? ' — stopped' : ''}</span>` : ''}${nLeft ? `<span>${nLeft} left for you</span>` : ''}</div>
-        ${part.length ? `<div class="fc-plan-rep-hd">Changed, but not finished or not confirmed. Each line says what was done and what is left. These rows have no ↩ Undo button — check each one in Setup; an undo that was recorded is in History:</div><ul class="fc-plan-rep-list">${part.map(x => li(x, 'fc-plan-li-bad')).join('')}</ul>` : ''}
+        ${part.length ? `<div class="fc-plan-rep-hd">Changed, but not finished or not confirmed. Each line says what was done and what is left. These rows have no ↩ Undo button — check each one in Setup; an undo that was recorded is in the ↩ Undo all list and in History:</div><ul class="fc-plan-rep-list">${part.map(x => li(x, 'fc-plan-li-bad')).join('')}</ul>` : ''}
         ${not.length ? `<div class="fc-plan-rep-hd">Not done. The reason is also on each row, with its ↗ Setup link:</div><ul class="fc-plan-rep-list">${not.map(x => li(x, 'fc-plan-li-bad')).join('')}</ul>` : ''}
         ${done.length ? `<details class="fc-plan-rep-done"${notAll.length ? '' : ' open'}><summary>Done · ${done.length}</summary><ul class="fc-plan-rep-list">${done.map(x => li(x, 'fc-plan-li-ok')).join('')}</ul></details>` : ''}
-        <p class="fc-plan-rep-foot">Every finished change has ↩ Undo on its row. ↩ Undo all, above the list, takes the finished ones back in one go.${part.length ? ' A change that was not finished is not among them.' : ''}</p>
+        <p class="fc-plan-rep-foot">Every finished change has ↩ Undo on its row. ↩ Undo all, above the list, takes the changes back in one go.${part.length ? ' A change that was not finished is in that list too when an undo was recorded for it; untick it there to leave it as it is now.' : ''}</p>
       </div>
       <div class="modal-footer"><button class="btn btn-primary btn-sm" id="fcPlanRepClose">Close</button></div>`);
     document.getElementById('fcPlanRepClose')?.addEventListener('click', () => { try { closeModal(); } catch (_) { /* gone */ } });
@@ -2654,6 +2676,7 @@ const FieldCleaner = (() => {
   // ── Scan ───────────────────────────────────────────────────
   async function runScan() {
     if (!_selObj || !_selField) return;
+    if (_walkRunning || _fixSwap !== null) return;   // a run works on the rows on screen: a scan would wipe them and the report would call them not done (release review 2026-12-19)
 
     const btn = eid('fcScanBtn');
     if (btn) { btn.disabled = true; btn.textContent = '🔍 Scanning…'; }
@@ -2961,6 +2984,8 @@ const FieldCleaner = (() => {
     // Shared by the legs below — Tooling where it exists; readMetadata (SOAP, last resort) for the types that have no Tooling read.
     const objLc = obj.toLowerCase();
     const sameField = v => { const f = String(v || '').toLowerCase(); return f === fieldLc || f === `${objLc}.${fieldLc}`; };
+    // a formula of this object: does it read THIS field, or another object's of the same name (release review 2026-12-19)
+    const reads = formula => sftkFormulaReadsField(formula, obj, obj, _selField.api);
     // A LEG THAT FAILS IS SAID (QA 2026-11-11, the class of "Could not locate this field"): every leg used to swallow
     // its failure, so a refused or timed-out read left its kind out of the list and the gate said "the scan lists no
     // blocker". Now a failed leg lands in `unread` — shown in the gate, and Delete stays locked until Salesforce's own
@@ -3024,6 +3049,11 @@ const FieldCleaner = (() => {
       const all = await fcListViewsAll(lvRes, path => bg({ type: 'SF_REST_GET', orgUrl: _orgUrl, sid: _sid, path }));
       if (all.error) miss('list views (the list is not complete)', new Error(all.error));
       const lvs = all.views;
+      let selfRels = null;   // the object's lookups to itself, for a Parent.Field column
+      if (lvs.length) {
+        const od = await _describeObj(obj).catch(() => null);
+        if (od && Array.isArray(od.fields)) selfRels = new Set(od.fields.filter(x => x.relationshipName && (x.referenceTo || []).some(t => sftkMdIsOwnObj(t, obj))).map(x => x.relationshipName.toLowerCase()));
+      }
       const BATCH = 5;
       for (let i = 0; i < lvs.length; i += BATCH) {
         const slice = lvs.slice(i, i + BATCH);
@@ -3034,10 +3064,7 @@ const FieldCleaner = (() => {
         rs.forEach((r, j) => {
           if (r.status !== 'fulfilled' || fcReadError(r.value)) { miss('list views (some could not be opened)', new Error(`${slice[j].label || slice[j].developerName || slice[j].id}: ${r.status === 'fulfilled' ? fcReadError(r.value) : ((r.reason && r.reason.message) || r.reason || 'no answer')}`)); return; }
           const d = r.value, lv = slice[j];
-          const inQuery = typeof d.query === 'string' && re.test(d.query);
-          const inCols  = (d.columns || []).some(c =>
-            String(c.fieldNameOrPath || '').toLowerCase() === fieldLc);
-          if (inQuery || inCols) add('ListView', lv.id, lv.label || lv.developerName || lv.id);
+          if (fcListViewReads(d, _selField.api, selfRels)) add('ListView', lv.id, lv.label || lv.developerName || lv.id);
         });
         msg(`Scanning list views… ${Math.min(i + BATCH, lvs.length)}/${lvs.length}`);
       }
@@ -3083,6 +3110,7 @@ const FieldCleaner = (() => {
         return t === 'create' || t === 'update';
       });
       const BATCH = 5;
+      const qualifiedRe = new RegExp(`(?<![A-Za-z0-9_.])${obj}\\.${_selField.api.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9_])`, 'i');
       const qaHits = [];
       for (let i = 0; i < qas.length; i += BATCH) {
         const slice = qas.slice(i, i + BATCH);
@@ -3100,8 +3128,23 @@ const FieldCleaner = (() => {
           // a token-boundary search over the JSON catches every placement.
           let blob = '';
           try { blob = JSON.stringify({ l: d.layout, dv: d.defaultValues }); } catch (_) {}
-          if (blob && re.test(blob)) qaHits.push(qa);
+          // the layout holds the fields of the record the action MAKES: a New Contact action on Account holds Contact's,
+          // and only "Account.Field" in a predefined formula is Account's (release review 2026-12-19)
+          const tgt = d.targetSobjectType || obj;
+          if (blob && (sftkMdIsOwnObj(tgt, sftkMdFamObj(obj, _selField.api)) ? re : qualifiedRe).test(blob)) qaHits.push(qa);
         });
+      }
+      // … and the actions of other objects (and global ones) that make a record of THIS object hold its fields
+      const makers = (await sfQ(`SELECT DeveloperName, NamespacePrefix, MasterLabel, SobjectType, TargetSobjectType FROM QuickActionDefinition WHERE TargetSobjectType = '${obj}'`, true))?.records || [];
+      for (const q of makers) {
+        const on = String(q.SobjectType || '');
+        if (on.toLowerCase() === objLc) continue;   // on this object: read above
+        const name = (q.NamespacePrefix ? q.NamespacePrefix + '__' : '') + q.DeveloperName, global = !on || /^global$/i.test(on);
+        const g = await bg({ type: 'SF_REST_GET', orgUrl: _orgUrl, sid: _sid, _suppressError: true, _silentError: true,
+          path: global ? `services/data/v62.0/quickActions/${encodeURIComponent(name)}/describe` : `services/data/v62.0/sobjects/${encodeURIComponent(on)}/quickActions/${encodeURIComponent(name)}/describe` });
+        if (fcReadError(g)) { if (!/NOT_FOUND|404/i.test(fcReadError(g))) miss('quick actions (some could not be opened)', new Error(`${global ? '' : on + '.'}${name}: ${fcReadError(g)}`)); continue; }
+        const blob = JSON.stringify({ l: g.layout, dv: g.defaultValues }) || '';
+        if (re.test(blob)) add('QuickAction', global ? name : `${on}.${name}`, `${q.MasterLabel || name} (${global ? 'a global action' : `an action on ${on}`})`);
       }
       // The REST list and describe above are CACHED by Salesforce: an action deleted a minute ago is still served
       // (user 2026-11-10, screenshot: "appeared on rescan although it was removed" — then "was not found in the
@@ -3153,7 +3196,7 @@ const FieldCleaner = (() => {
       // QA 1.1 finding 22: an update that writes another field with a formula that reads this one was never listed
       // (the query has no formula column — it is in each update's Metadata, one read per update).
       if (others.length) await eachMetadata('WorkflowFieldUpdate', others,
-        m => fcFieldUpdateReadsField(m, _selField.api),
+        m => fcFieldUpdateReadsField(m, _selField.api, obj),
         'WorkflowFieldUpdate', r => r.Name, 'workflow field updates');
     } catch (e) { miss('workflow field updates', e); }
 
@@ -3169,7 +3212,7 @@ const FieldCleaner = (() => {
       msg('Scanning workflow rules…');
       const rules = (await sfQ(`SELECT Id, Name FROM WorkflowRule WHERE TableEnumOrId = '${obj}'`, true))?.records || [];
       await eachMetadata('WorkflowRule', rules,
-        m => (m.criteriaItems || []).some(c => sameField(c.field)) || (typeof m.formula === 'string' && re.test(m.formula)),
+        m => (m.criteriaItems || []).some(c => sameField(c.field)) || (typeof m.formula === 'string' && reads(m.formula)),
         'WorkflowRule', (r, m) => r.Name + (m.active === false ? ' (inactive)' : ''), 'workflow rules');
       // EntityDefinitionId is the API name for a standard object but the object's 01I… id for a custom one — a filter
       // by name found NO alert and NO outbound message on any custom or packaged object (found 2026-11-11 building the
@@ -3240,10 +3283,20 @@ const FieldCleaner = (() => {
       // every script — and, for the 👀 pass, every template too
       const res = await sfQ(`SELECT Id, FilePath, Source, LightningComponentBundleId, LightningComponentBundle.DeveloperName, LightningComponentBundle.MasterLabel FROM LightningComponentResource WHERE ${L.lwcText ? "Format IN ('js', 'html')" : "Format = 'js'"}`, true);
       const want = new RegExp(`@salesforce/schema/${objLc.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\.${fieldLc.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![a-z0-9_])`, 'i');
+      // an import through a relationship (@salesforce/schema/Contact.Account.Region__c) is compiled against this field
+      // too: the relationships that lead to this object come from its describe (release review 2026-12-19)
+      let toHere = new Set(), viaRel = null;
+      try {
+        const od = await _describeObj(obj);
+        if (!od || od.error || !Array.isArray(od.childRelationships)) throw new Error((od && od.error) || 'the object’s describe gave no answer');
+        toHere = new Set(od.childRelationships.map(c => String((c && c.field) || '').toLowerCase()).filter(Boolean).map(x => (/__c$/.test(x) ? x.replace(/__c$/, '__r') : x.replace(/id$/, ''))));
+        viaRel = new RegExp(`@salesforce/schema/[a-z0-9_]+(?:\\.[a-z0-9_]+)*\\.([a-z0-9_]+)\\.${fieldLc.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![a-z0-9_])`, 'gi');
+      } catch (e) { miss('Lightning web components (imports through a relationship)', e); }
+      const imports = src => want.test(src) || (!!viaRel && [...src.matchAll(viaRel)].some(m => toHere.has(m[1].toLowerCase())));
       const seenBundle = new Set();
       for (const r of (res?.records || [])) {
         if (!/\.js$/i.test(String(r.FilePath || ''))) continue;
-        if (!want.test(String(r.Source || ''))) continue;
+        if (!imports(String(r.Source || ''))) continue;
         const bid = r.LightningComponentBundleId || r.Id;
         if (seenBundle.has(bid)) continue;
         seenBundle.add(bid);
@@ -3294,7 +3347,7 @@ const FieldCleaner = (() => {
       if (L.relatedLists) try {
         if (!d || d.error || !Array.isArray(d.fields)) throw new Error('the object’s describe gave no answer');
         msg('Scanning related lists on parent layouts…');
-        const parents = [...new Set(d.fields.filter(f => f.type === 'reference' && !/^(OwnerId|CreatedById|LastModifiedById)$/i.test(f.name)).flatMap(f => f.referenceTo || []))].filter(p => String(p).toLowerCase() !== objLc);
+        const parents = [...new Set(d.fields.filter(f => f.type === 'reference' && !/^(OwnerId|CreatedById|LastModifiedById)$/i.test(f.name)).flatMap(f => f.referenceTo || []))];   // the object itself too, when it has a lookup to itself (release review 2026-12-19)
         if (parents.length) {
           const lys = (await sfQ(`SELECT Id, Name, EntityDefinition.QualifiedApiName FROM Layout WHERE EntityDefinition.QualifiedApiName IN (${parents.map(p => `'${String(p).replace(/'/g, "\\'")}'`).join(',')}) ORDER BY Name`, true))?.records || [];
           const read = lys;
@@ -3421,7 +3474,7 @@ const FieldCleaner = (() => {
         if (String(c.SecRoutingPriorityField || '').slice(0, 15).toLowerCase() !== fid15) continue;
         add('ServiceChannel', c.DeveloperName, c.MasterLabel || c.DeveloperName);
       }
-    } catch (_) {/* non-fatal — an org without Omni-Channel has no such object */}
+    } catch (e) { miss('service channels', e); }   // an org without Omni-Channel stays silent: sfQ and miss() read that as "no such feature"
 
     // 11c. Custom-setting RECORDS that hold the field's name as text (a "which field to read" setting). Data, not
     // metadata: nothing blocks, whatever reads the value breaks. One query lists the settings, one per setting reads
@@ -3440,7 +3493,7 @@ const FieldCleaner = (() => {
         let more = false;
         for (let page = 0, last = ''; page < 25; page++) {
           const r = await bg({ type: 'SF_QUERY', orgUrl: _orgUrl, sid: _sid, tooling: false, _suppressError: true, _silentError: true, query: `SELECT Id, Name, FIELDS(CUSTOM) FROM ${st.QualifiedApiName}${last ? ` WHERE Id > '${last}'` : ''} ORDER BY Id LIMIT 200` });
-          if (!r || r.error) { more = all.length > 0; break; }
+          if (!r || r.error) { more = all.length > 0; if (!more) miss(`the custom setting ${st.Label || st.QualifiedApiName}`, (r && r.error) || 'no answer'); break; }
           all.push(...(r.records || []));
           more = (r.records || []).length === 200;
           if (!more) break;
@@ -3577,7 +3630,7 @@ const FieldCleaner = (() => {
       msg('Scanning inactive validation rules…');
       const rows = ((await sfQ(`SELECT Id, ValidationName, NamespacePrefix, ManageableState FROM ValidationRule WHERE EntityDefinition.QualifiedApiName = '${obj}' AND Active = false`, true))?.records || [])
         .filter(r => !fcPkgOfState(r.ManageableState, r.NamespacePrefix));   // a package's own rule is listed by the package leg below, with its mark (hunt 2026-12-19: it stood here too, as the org's own)
-      await eachMetadata('ValidationRule', rows, m => re.test(String(m.errorConditionFormula || '')) || sameField(m.errorDisplayField),
+      await eachMetadata('ValidationRule', rows, m => reads(String(m.errorConditionFormula || '')) || sameField(m.errorDisplayField),
         'ValidationRuleInactive', r => `${r.ValidationName} (inactive)`, 'inactive validation rules');
     } catch (e) { miss('inactive validation rules', e); }
 
@@ -3616,7 +3669,7 @@ const FieldCleaner = (() => {
         }
       };
       const vr = ((await sfQ(`SELECT Id, ValidationName, NamespacePrefix, ManageableState, Active FROM ValidationRule WHERE EntityDefinition.QualifiedApiName = '${obj}' AND NamespacePrefix != null`, true))?.records || []).filter(r => fcPkgOfState(r.ManageableState, r.NamespacePrefix));
-      await pk('ValidationRule', vr, m => re.test(String(m.errorConditionFormula || '')) || sameField(m.errorDisplayField),
+      await pk('ValidationRule', vr, m => reads(String(m.errorConditionFormula || '')) || sameField(m.errorDisplayField),
         'ValidationRule', r => r.ValidationName + (r.Active === false ? ' (inactive)' : ''), 'the package’s validation rules');
       const lay = (await sfQ(`SELECT Id, Name, NamespacePrefix FROM Layout WHERE EntityDefinition.QualifiedApiName = '${obj}' AND NamespacePrefix != null`, true))?.records || [];
       await pk('Layout', lay, m => fcLayoutFieldNames(m).some(sameField), 'Layout', r => r.Name, 'the package’s page layouts');
@@ -4183,6 +4236,12 @@ const FieldCleaner = (() => {
       });
       if (!wr.accepted) {
         const err = new Error((wr.raw && wr.raw.error) || 'refused');
+        err.setupUrl = `${_orgUrl.replace(/\/$/, '')}/lightning/r/Report/${reportId}/view`;
+        throw err;
+      }
+      // changed, and something is left or the re-read failed: the row stays open (release review 2026-12-19)
+      if (!wr.ok) {
+        const err = new Error(`Not finished: ${String(wr.text || 'the report could not be re-read').replace(/^✅\s*/, '')}`);
         err.setupUrl = `${_orgUrl.replace(/\/$/, '')}/lightning/r/Report/${reportId}/view`;
         throw err;
       }
@@ -4804,14 +4863,16 @@ const FieldCleaner = (() => {
     // drops that scan (and a new one may land) while the id lookups below are still out — then nothing joins
     const scan = _lastScan;
     const field = `${_selObj.api}.${_selField.api}`;
-    const have = new Set((scan.deps || []).filter(d => d._sweep).map(d => `${d.MetadataComponentType}|${d._fullName}`));
+    // one component, one row: its blocking hits are taken first, its text mentions then find it there (release review 2026-12-19)
+    const fam = kind => ({ LwcText: 'LightningComponentBundle', CustomMetadataText: 'CustomMetadataRecord', ValidationRuleInactive: 'ValidationRule' })[kind] || kind;
+    const have = new Set((scan.deps || []).filter(d => d._sweep).map(d => `${fam(d.MetadataComponentType)}|${d._fullName}`));
     const rows = [];
-    for (const [type, t] of Object.entries(s.result.byType)) {
+    for (const [type, t] of Object.entries(s.result.byType).sort((a, b) => Number(b[1].sev === 'blocker') - Number(a[1].sev === 'blocker'))) {
       const kind = typeof sftkSweepJoinKind === 'function' ? sftkSweepJoinKind(type) : null;
       if (!kind || !TYPE_CFG[kind]) continue;
       for (const it of t.items) {
         if (it.inScan || it.joined) continue;
-        if (have.has(`${kind}|${it.component}`)) { it.joined = true; continue; }
+        if (have.has(`${fam(kind)}|${it.component}`)) { it.joined = true; continue; }
         let id = `sweep_${kind}_${String(it.component).replace(/[^A-Za-z0-9_]/g, '_')}`;
         const q = typeof sftkSweepIdQuery === 'function' ? sftkSweepIdQuery(kind, it.component) : null;
         if (q) {   // a code kind is read by its Tooling id
@@ -4820,7 +4881,10 @@ const FieldCleaner = (() => {
           const rec = r && !r.error ? (r.records || [])[0] : null;
           if (!rec || !rec.Id) continue;   // not found by name: stays in the box, by hand
           id = rec.Id;
+          // listed already, under another kind or by its label: not a second row
+          if ((scan.deps || []).some(d => String(d.MetadataComponentId || '').slice(0, 15) === String(id).slice(0, 15))) { it.inScan = true; if (s.compare) { s.compare.known++; s.compare.fresh--; } continue; }
         }
+        have.add(`${fam(kind)}|${it.component}`);
         it.joined = true;
         rows.push({ MetadataComponentId: id, MetadataComponentName: it.component, MetadataComponentType: kind,
           RefMetadataComponentId: null, RefMetadataComponentName: field, _supplemental: true, _sweep: true, _fullName: it.component, _sweepLines: it.lines });
@@ -4872,8 +4936,10 @@ const FieldCleaner = (() => {
         const f = await bg({ type: 'SF_MD_LIST', orgUrl: _orgUrl, sid: _sid, mdType: t.folderType, _suppressError: true });
         s.listCalls++;
         if (f && !f.error) {
-          const folders = sftkSweepParseList(f.text).filter(sftkSweepOwn).map(x => x.fullName);
-          members.push(...folders.map(x => x));   // the folders themselves ride along (harmless, they are tiny)
+          // a package's folder can hold the org's own reports: every folder is listed, the package's parts are left out
+          // by take() (release review 2026-12-19). Only the org's own folders ride along in the retrieve.
+          const allFolders = sftkSweepParseList(f.text), folders = allFolders.map(x => x.fullName);
+          members.push(...allFolders.filter(sftkSweepOwn).map(x => x.fullName));
           for (const folder of folders) {
             if (s.stop) break;
             const r = await bg({ type: 'SF_MD_LIST', orgUrl: _orgUrl, sid: _sid, mdType: t.name, folder, _suppressError: true });
@@ -4984,7 +5050,7 @@ const FieldCleaner = (() => {
       s.current = '';
     } else if (!s.stop && s.resOwn) s.notes.push(`Static resources: none of the ${s.resOwn} is a text file (images, fonts, zips, or over 1 MB) — none read.`);
     s.result = sftkSweepRun(s.files, forms);
-    s.compare = sftkSweepCompare(s.result.byType, _sweepScanItems());
+    s.compare = sftkSweepCompare(s.result.byType, _sweepScanItems(), _selObj.api);
     s.finishedAt = Date.now();
     // "done" says every component of the org was read: not so when a listing failed (its components were never
     // counted, so done === total proves nothing) or when Salesforce left members out of a retrieve
@@ -6113,7 +6179,9 @@ const FieldCleaner = (() => {
   // metadata items"): the change(s) that row made are undone right here — one confirmation, each step re-read — and
   // the list is read again from the org. A row whose change is not found (made before entries carried their row,
   // or already undone) opens History on this tool, where every change is listed.
+  const _UNDO_WAIT = 'A run is on. Wait for it to finish, or press Stop after this one — then undo.';
   async function undoRow(componentId, btn) {
+    if (_walkRunning) { appendInlineError(componentId, _UNDO_WAIT); return; }
     const subj = _fcSubject();
     const list = typeof sftkHistoryUndoableForRow === 'function'
       ? sftkHistoryUndoableForRow(await sftkHistoryAll(), { tool: 'Field Cleaner', orgUrl: _orgUrl, subject: subj, row: String(componentId) }) : [];
@@ -6247,7 +6315,8 @@ const FieldCleaner = (() => {
     const gate = await sftkOrgWriteGate(_orgUrl);
     const sure = await sftkConfirmDestructive({
       // QA 1.1: paused / failed interviews are deleted first and cannot be re-created — a ⚡ run asks, as the row does
-      planAsk: type === 'Flow' && !!(flowPlan && flowPlan.interviews && flowPlan.interviews.length),
+      // asks: the dialog offers a choice of ways — the plan never answers that for the user (release review 2026-12-19)
+      planAsk: type === 'Flow' && (asks || !!(flowPlan && flowPlan.interviews && flowPlan.interviews.length)),
       title: `${swap ? 'Replace' : 'Remove'} field reference — ${cfg.label || type}`,
       ...(swap ? { icon: '⇄' } : {}),
       items: type === 'Flow'
@@ -10859,13 +10928,17 @@ const FieldCleaner = (() => {
       code = await _codeRead(type, componentId, fullName, spec);
     } catch (e) { _rowBusy(componentId, null); appendInlineError(componentId, e.message); return null; }
     _rowBusy(componentId, null);
-    const r = sftkMdCodeReplace(code.sources, field, nf);
+    const r = sftkMdCodeReplace(code.sources, field, nf, _selObj.api);
     if (!r.n) {
       appendInlineError(componentId, `⇄ Replace was not done on "${componentName}": no file of it writes ${field} as a word — open 🔍 to see the source. Nothing was changed.`);
       return null;
     }
     if (r.rel) {   // QA 1.1 #27
       appendInlineError(componentId, `⇄ Replace was not done on "${componentName}": the code also reads other fields through this lookup (${field.replace(/__c$/i, '__r')}.Field) in ${r.rel} place${r.rel === 1 ? '' : 's'}, and renaming ${field} does not move those — the code would still depend on the field. Change those lines in ✎ Edit code (in 🔍). Nothing was changed.`);
+      return null;
+    }
+    if (r.other) {   // release review 2026-12-19
+      appendInlineError(componentId, `⇄ Replace was not done on "${componentName}": the code also names another object's field called ${field} (${r.otherAs}) in ${r.other} place${r.other === 1 ? '' : 's'}, and a whole-word rename would change ${r.other === 1 ? 'that one' : 'those'} too. Change the lines in ✎ Edit code (in 🔍). Nothing was changed.`);
       return null;
     }
     const how = `${r.n} place${r.n === 1 ? '' : 's'} in ${r.files} file${r.files === 1 ? '' : 's'} now ${nf}`;
@@ -10896,7 +10969,7 @@ const FieldCleaner = (() => {
       const h = _xiHighlightApex(s.source);
       return `<div class="fc-code-file"><div class="fc-code-file-hd"><code>${esc(s.file)}</code><span class="fc-code-file-n">${n ? `${n} line${n === 1 ? ' names' : 's name'} the field` : 'no line names the field'}</span></div><pre class="fc-xml-pre fc-xml-pre--code"><code>${h.html}</code></pre></div>`;
     }).join('');
-    const rp = _replOn() ? sftkMdCodeReplace(code.sources, field, _replField.api) : null;
+    const rp = _replOn() ? sftkMdCodeReplace(code.sources, field, _replField.api, _selObj.api) : null;
     const hint = `<div class="fc-xml-hint">✂ Remove is not offered for code — which line of a program goes is yours to decide, in ✎ Edit code. ⇄ Replace renames <code>${esc(field)}</code> as a whole word in every file${rp ? (rp.n ? ` — here ${rp.n} place${rp.n === 1 ? '' : 's'} in ${rp.files} file${rp.files === 1 ? '' : 's'} would become <code>${esc(_replField.api)}</code>` : ' — nothing here writes it as a word') : ' — pick a replacement field above to see what it would change'}.${apex ? ' In a production org Salesforce runs the org’s Apex tests before it accepts code.' : ''}</div>`;
     panel.innerHTML = `
       <div class="fc-xml-hdr">
@@ -11631,6 +11704,7 @@ const FieldCleaner = (() => {
     // one change of the list, on its own: the rows fixed before a re-scan have no row left to carry their ↩ Undo
     host.querySelectorAll('.fc-undoall-one').forEach(b => b.addEventListener('click', async () => {
       if (_undoAllBusy) return;
+      if (_walkRunning) { _undoOneErr = { subj, id: b.dataset.undoId, text: _UNDO_WAIT }; renderUndoAll(); return; }
       _undoOneErr = null;
       host.querySelectorAll('.fc-undoall-one').forEach(x => { x.disabled = true; });
       const r = await sftkHistoryUndo(b.dataset.undoId, {});
@@ -11649,6 +11723,7 @@ const FieldCleaner = (() => {
   }
   async function undoAllForField(list, subj) {
     if (_undoAllBusy || !list.length) return;
+    if (_walkRunning) { _undoOneErr = { subj, id: '', text: _UNDO_WAIT }; renderUndoAll(); return; }
     const gate = await sftkOrgWriteGate(_orgUrl);
     const stepsOf = e => ((e.toolUndo && e.toolUndo.steps) || []).length;
     // WHICH ONES (owner 2026-11-18: "can we make them also selectable. if i want to restore only some? and make the

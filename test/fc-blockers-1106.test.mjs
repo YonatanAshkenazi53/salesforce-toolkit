@@ -16,7 +16,7 @@ import { readFileSync } from 'node:fs';
 import { extractFunctions } from './extract.mjs';
 
 const FC = readFileSync(new URL('../field-cleaner.js', import.meta.url), 'utf8');
-const M = extractFunctions('sftk-mdapi.js', ['sftkMdChildren', 'sftkMdMentionsField', 'sftkMdLeadMappingsFor', 'sftkMdValuesHolding', 'sftkMdFindElement', 'sftkMdChildText', 'sftkMdUnescape']);
+const M = extractFunctions('sftk-mdapi.js', ['sftkMdChildren', 'sftkMdMentionsField', 'sftkMdLeadMappingsFor', 'sftkMdValuesHolding', 'sftkMdFindElement', 'sftkMdChildText', 'sftkMdUnescape', 'sftkFormulaReadsField', 'sftkMdFamObj', 'sftkMdIsOwnObj', '_sftkMdFieldIs']);
 
 // the severity a type has in TYPE_CFG, read from the source
 const sevOf = type => {

@@ -114,7 +114,9 @@ function sftkSweepTextResource(rec) {
 function sftkSweepNotRead() {
   return 'Kinds not read: binary static resources (images, fonts, zips, or a file over 1 MB), documents, content and site assets, '
     + 'settings, certificates, territory assignment rules, Experience audiences, CRM Analytics dataflows and recipes, '
-    + 'muting permission sets, and anything installed from a managed package.';
+    + 'muting permission sets, Omni-Channel service channels (the regular scan above checks their priority field), '
+    + 'home-page custom links, connected apps, profile search layouts, external services and external data sources, '
+    + 'and anything installed from a managed package.';
 }
 function _sftkSweepFolderKinds() { return { Report: 'ReportFolder', Dashboard: 'DashboardFolder', EmailTemplate: 'EmailFolder', Document: 'DocumentFolder' }; }
 
@@ -257,6 +259,11 @@ function sftkSweepKindTable() {
   CustomField:            { label: 'Formula & Roll-up Fields', sev: 'blocker' },
   LookupFilter:           { label: 'Lookup Filters', sev: 'blocker' },
   ValidationRule:         { label: 'Validation Rules', sev: 'blocker' },
+  ValidationRuleInactive: { label: 'Validation Rules (inactive)', sev: 'mention', why: 'an inactive rule does not stop the delete, but its formula breaks the day it is switched on again' },
+  // Salesforce refuses the delete over both (live 2026-11-11 and 2026-11-19, the scan's own legs); they came back as
+  // "Other — the delete goes through" (release review 2026-12-19)
+  GenAiPromptTemplate:    { label: 'Prompt Templates', sev: 'blocker' },
+  EntitlementProcess:     { label: 'Entitlement Processes', sev: 'blocker' },
   WebLink:                { label: 'Custom Buttons & Links', sev: 'blocker' },
   FieldSet:               { label: 'Field Sets', sev: 'blocker' },
   ListView:               { label: 'List Views', sev: 'mention', why: 'the column or filter is dropped from the view' },
@@ -438,7 +445,7 @@ function sftkSweepKind(path, text, hit, forms) {
           if (/<controllingField>/.test(body) || /<valueSettings>/.test(body)) return K('DependentPicklist', `${obj}.${name}`, 'controlling field');
           return K('CustomField', `${obj}.${name}`, 'formula');
         }
-        case 'validationRules': return K('ValidationRule', `${obj}.${name}`);
+        case 'validationRules': return K(/<active>\s*false\s*<\/active>/.test(String(text).slice(sec.start, sec.end)) ? 'ValidationRuleInactive' : 'ValidationRule', `${obj}.${name}`);
         case 'webLinks': return K('WebLink', `${obj}.${name}`);
         case 'fieldSets': return K('FieldSet', `${obj}.${name}`);
         case 'listViews': return K('ListView', `${obj}.${name}`);
@@ -503,6 +510,8 @@ function sftkSweepKind(path, text, hit, forms) {
     // arrive under genAiPlanners/ — the same group, and the same "an agent acts on this text" rule below.
     case 'genAiFunctions': return K('GenAiFunction', seg.length > 2 ? seg[1] : base, seg.slice(2).join('/'));
     case 'genAiPlugins': return K('GenAiPlugin', base);
+    case 'genAiPromptTemplates': return K('GenAiPromptTemplate', base);
+    case 'entitlementProcesses': return K('EntitlementProcess', base);
     case 'genAiPlanners':
     case 'genAiPlannerBundles': return K('GenAiPlannerBundle', seg.length > 2 ? seg[1] : base, seg.slice(2).join('/'));
     case 'bots': return K('Bot', seg.length > 2 ? seg[1] : base, seg.slice(2).join('/'));
@@ -670,6 +679,7 @@ function sftkSweepRun(files, forms) {
         const tgt = /<targetObject>\s*([^<\s]+)\s*<\/targetObject>/i.exec(String(text || ''));
         return tgt ? tgt[1] : (base.includes('.') ? base.split('.')[0] : null);
       }
+      case 'entitlementProcesses': { const o = /<SObjectType>\s*([^<\s]+)\s*<\/SObjectType>/i.exec(String(text || '')); return o ? o[1] : 'Case'; }
       default: return null;
     }
   };
@@ -750,6 +760,12 @@ function sftkSweepRun(files, forms) {
         const fo = foreign({ caseclose: 'Case', caseinteraction: 'Case' }[o.toLowerCase()] || o);   // Case's two special layouts hold Case's fields
         return fo && ms.every(x => !x.path) ? fo : null;
       }
+      case 'genAiPromptTemplates': {
+        // {!$Input:Con.Field}: the field of the input's object. None of the inputs is ours, and no mention goes on
+        // through a relationship: another object's field
+        const defs = [...String(text || '').matchAll(/<definition>\s*SOBJECT:\/\/([^<\s]+)\s*<\/definition>/gi)].map(x => x[1]);
+        return defs.length && !defs.some(isOwn) && ms.every(x => !x.path.includes('.')) ? defs[0] : null;
+      }
       case 'reports': case 'permissionsets': case 'profiles': {
         // "FK_$Contact.X" in a report is Contact's too; a relationship name (…__r) or a longer path is not told here
         const objs = ms.map(x => (/^[A-Za-z0-9_$]+$/.test(x.path) && !/__r$/i.test(x.path) ? foreign(x.path.replace(/^.*\$/, '')) : null));
@@ -772,6 +788,34 @@ function sftkSweepRun(files, forms) {
     const r = sftkRelLookupField(String(owner).toLowerCase(), tg[1]);
     return !r || !r.obj ? true : isOwn(r.obj);
   };
+  // A lookup is often named like the object it points at (Contact.Project__c → Project__c), so every use of that
+  // OBJECT came back as a blocker of the field (release review 2026-12-19). True = every mention on the line stands
+  // where only an object's name can: <object>Project__c</object>, new Project__c(), List<Project__c>, FROM Project__c,
+  // Project__c rec = …. One mention anywhere else keeps the line.
+  const SOQL_WORD = /^(from|where|and|or|asc|desc|like|in|not|nulls|limit|includes|excludes|group|order|having|with|using|for|all|end)$/i;
+  const objectOnly = (path, line) => {
+    if (!fieldG) return false;
+    const t = String(line || ''), p = String(path || '');
+    const code = /^(unpackaged\/)?(classes|triggers)\/[^/]+\.(cls|trigger)$/i.test(p);
+    let n = 0;
+    fieldG.lastIndex = 0;
+    for (let m; (m = fieldG.exec(t));) {
+      n++;
+      if (!/__c$/i.test(m[0])) return false;                                   // Field__r, Field__pc: never an object's name
+      const pre = t.slice(0, m.index), post = t.slice(m.index + m[0].length);
+      const tag = /<(object|sobjectType|objectType|referenceTo)>\s*$/i.exec(pre);
+      if (tag && new RegExp(`^\\s*</${tag[1]}>`, 'i').test(post)) continue;
+      if (!code || /\.\s*$/.test(pre)) return false;
+      const word = (/^\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:[=;:,){]|$)/.exec(post) || [])[1];
+      if (/\b(new|from|on|instanceof)\s+$/i.test(pre)                          // new X(), FROM X, trigger T on X
+        || /^\s*(\.|\[\s*\])/.test(post)                                       // X.Field, X[]
+        || (/\(\s*$/.test(pre) && /^\s*\)\s*[A-Za-z_(]/.test(post))            // the cast (X) rec
+        || (/<[^()<>]*$/.test(pre) && /^\s*[,>]/.test(post))                   // List<X>, Map<Id, X>
+        || (word && !SOQL_WORD.test(word))) continue;                          // X rec = …
+      return false;
+    }
+    return n > 0;
+  };
   for (const [path, text] of files) {
     if (/package\.xml$/.test(path)) continue;
     const lines = sftkSweepHits(text, forms);
@@ -787,6 +831,7 @@ function sftkSweepRun(files, forms) {
       const qualified = !!(forms && forms.qualified && forms.qualified.test(h.text));
       if (k.type === 'DocText') { /* 2026-11-15: plain text — already 👀 with its own true reason, not "another object's field" */ }
       else if (COMMENTED.has(k.type) && commentOnly(blanked == null ? (blanked = blankComments(text)) : blanked, h)) k = { ...k, type: 'DocText', label: DT.label, sev: DT.sev, why: DT.why, section: 'named only in a code comment' };
+      else if (objectOnly(path, h.text)) continue;   // every mention names the object, not the field
       else if (pcOurs(h.text)) { /* the person-account spelling is ours for certain: it keeps its kind */ }
       else if (objLc && owner && !isOwn(owner) && !qualified && !pathMayBeOurs(h.text, owner)
         && !(k.type === 'WorkflowFieldUpdate' && fieldUpdateMayBeOurs(text, h, owner))) k = other(k, otherNote(h.text, owner));
@@ -812,8 +857,13 @@ function sftkSweepRun(files, forms) {
 
 // The sweep against the everyday scan: which sweep items the scan already
 // listed (same kind + name) and which are new. `scanItems`: [{ type, name }].
-function sftkSweepCompare(byType, scanItems) {
-  const alias = { ValidationRuleInactive: 'ValidationRule', ProcessBuilder: 'Flow', CustomMetadataText: 'CustomMetadataRecord', LwcMarkup: 'LightningComponentBundle', LayoutRelatedList: 'Layout' };
+// objApi: the picked object. The index names a rule without its object ("Status_Required"), so such a row stands for
+// ONE rule: the picked object's own first, then another object's. It hid Contact.Status_Required behind
+// Account.Status_Required (release review 2026-12-19).
+function sftkSweepCompare(byType, scanItems, objApi) {
+  const alias = { ValidationRuleInactive: 'ValidationRule', ProcessBuilder: 'Flow', CustomMetadataText: 'CustomMetadataRecord', LwcMarkup: 'LightningComponentBundle', LayoutRelatedList: 'Layout',
+    // the scan's own "names the field as text" kinds: the same component (release review 2026-12-19)
+    ApexClassText: 'ApexClass', ApexTriggerText: 'ApexTrigger', LwcText: 'LightningComponentBundle' };
   const norm = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
   // the scan's names per kind, normalised; a scan name may carry a suffix ("SFTK_Live_Cmt.Ref (Field__c)")
   // or a label instead of the API name, so a match is: equal, or one the start of the other (≥ 6 chars)
@@ -828,14 +878,21 @@ function sftkSweepCompare(byType, scanItems) {
     (names[ty] = names[ty] || []).push({ n: norm(x.name), loose: !/^[A-Za-z0-9_.]+$/.test(String(x.name || '')) });
   }
   const starts = (long, short) => short.length >= 6 && long.startsWith(short) && long[short.length] === '_';
-  const matches = (ty, k) => (names[ty] || []).some(({ n, loose }) => n === k || (loose && (starts(n, k) || starts(k, n))));
+  const fits = (x, k) => x.n === k || (x.loose && (starts(x.n, k) || starts(k, x.n)));
+  const ownPre = objApi ? `${String(objApi).toLowerCase()}.` : '';
+  const isPicked = it => !!ownPre && String(it.component || '').toLowerCase().startsWith(ownPre);
+  const all = Object.entries(byType || {}).flatMap(([type, t]) => t.items.map(it => [alias[type] || type, it]));
   let known = 0, fresh = 0;
-  for (const [type, t] of Object.entries(byType || {})) {
-    const ty = alias[type] || type;
-    for (const it of t.items) {
-      const c = String(it.component || '');
-      const cands = [...new Set([c, c.includes('.') ? c.slice(c.indexOf('.') + 1) : c, c.includes('/') ? c.slice(c.lastIndexOf('/') + 1) : c].map(norm))];
-      it.inScan = cands.some(k => matches(ty, k));
+  for (const own of [true, false]) {
+    for (const [ty, it] of all) {
+      if (isPicked(it) !== own) continue;
+      const c = String(it.component || ''), full = norm(c);
+      const cut = [c.includes('.') ? c.slice(c.indexOf('.') + 1) : c, c.includes('/') ? c.slice(c.lastIndexOf('/') + 1) : c].map(norm).filter(k => k !== full);
+      it.inScan = (names[ty] || []).some(x => fits(x, full));
+      if (!it.inScan) {
+        const row = (names[ty] || []).find(x => (x.used == null || x.used === full) && cut.some(k => fits(x, k)));
+        if (row) { row.used = full; it.inScan = true; }
+      }
       if (it.inScan) known++; else fresh++;
     }
   }
@@ -867,12 +924,13 @@ function sftkSweepCsv(result, objApi, fieldApi) {
 // fix reaches by full name or by a Tooling id a name lookup gives. A flow, a Lightning page, a layout, a report
 // or a Path needs the index's own ids and stays in the sweep's box; so does anything with no kind in the list.
 function sftkSweepJoinKind(type) {
-  const alias = { ValidationRuleInactive: 'ValidationRule', CustomMetadataText: 'CustomMetadataRecord', LwcMarkup: 'LightningComponentBundle' };
+  // what the scan calls harmless to the delete joins as that, never as a blocker (release review 2026-12-19)
+  const alias = { LwcMarkup: 'LwcText' };
   const t = alias[type] || type;
   const ok = new Set(['ApexClass', 'ApexTrigger', 'ApexPage', 'ApexComponent', 'LightningComponentBundle', 'ValidationRule', 'WebLink', 'FieldSet',
     'CustomField', 'LookupFilter', 'WorkflowRule', 'WorkflowFieldUpdate', 'WorkflowAlert', 'WorkflowOutboundMessage', 'ApprovalProcess', 'SharingCriteriaRule',
     'MatchingRule', 'DuplicateRule', 'AssignmentRule', 'AutoResponseRule', 'EscalationRule', 'RestrictionRule', 'CustomMetadataRecord', 'LeadConvertSettings',
-    'ListView', 'CompactLayout', 'QuickAction']);
+    'ListView', 'CompactLayout', 'QuickAction', 'ValidationRuleInactive', 'CustomMetadataText', 'LwcText']);
   return ok.has(t) ? t : null;
 }
 // a code kind's Tooling id is found by name: the sobject and the name field
@@ -884,7 +942,7 @@ function sftkSweepIdQuery(kind, component) {
   const q = s => String(s).replace(/'/g, "\\'");
   const name = String(component || '').includes('/') ? component.slice(component.lastIndexOf('/') + 1) : component;
   if (kind === 'ApexClass' || kind === 'ApexTrigger' || kind === 'ApexPage' || kind === 'ApexComponent') return `SELECT Id FROM ${kind} WHERE Name = '${q(name)}' AND NamespacePrefix = null`;
-  if (kind === 'LightningComponentBundle') return `SELECT Id FROM LightningComponentBundle WHERE DeveloperName = '${q(name)}' AND NamespacePrefix = null`;
+  if (kind === 'LightningComponentBundle' || kind === 'LwcText') return `SELECT Id FROM LightningComponentBundle WHERE DeveloperName = '${q(name)}' AND NamespacePrefix = null`;
   return null;
 }
 

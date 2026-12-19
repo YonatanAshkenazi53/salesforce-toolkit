@@ -18,9 +18,8 @@ const M = extractFunctions('sftk-mdapi.js', [
   'sftkMdDeleteSpec', '_sftkMdDeleteTable', 'sftkMdDestructiveFiles', 'sftkMdPackageFiles', 'sftkMdCodeFiles', 'sftkMdBundleFiles',
   '_sftkPkgXml', '_sftkApiVer', 'sftkMdEscape', 'sftkMdUnescape', 'sftkMdFindElement', 'sftkMdChildText', 'sftkMdChildren', 'sftkMdRecordFileXml',
   'sftkMdMentionsField', 'sftkMdWellFormed', 'sftkMdLeadMappingRemove', 'sftkMdLookupFilterRemove', '_sftkMdFieldIs', '_sftkMdRenameVal',
-  '_sftkMdWalk', '_sftkMdSwapToken', 'sftkFormulaDropField', '_sftkMdHasLogic',
-]);
-const T = extractFunctions('sftk-emailtpl.js', ['sftkTplTextFields', '_sftkTplRx', 'sftkTplHits', 'sftkTplNamesField', 'sftkTplReplace', 'sftkTplRemove', 'sftkTplKind', '_sftkTplForeign']);
+  '_sftkMdWalk', '_sftkMdSwapToken', 'sftkFormulaDropField', '_sftkMdHasLogic', 'sftkFormulaReadsField', 'sftkMdFamObj']);
+const T = extractFunctions('sftk-emailtpl.js', ['sftkTplTextFields', '_sftkTplRx', 'sftkTplHits', 'sftkTplNamesField', 'sftkTplReplace', '_sftkTplThrough', 'sftkTplRemove', 'sftkTplKind', '_sftkTplForeign']);
 const S = extractFunctions('sftk-sweep.js', ['sftkSweepForms', 'sftkSweepHits', 'sftkSweepKindTable', 'sftkSweepSections', '_sftkSweepSectionAt', 'sftkSweepKind', 'sftkSweepRun', 'sftkSweepJoinKind', 'sftkSweepIdQuery', 'sftkSweepTypes', '_sftkSweepSkip', '_sftkSweepFolderKinds']);
 const R = extractFunctions('sftk-fieldreplace.js', ['sftkFlsCopyPlan']);
 // the Aura file names live in field-cleaner.js as a table (not a top-level function): the table itself is evaluated
@@ -354,7 +353,7 @@ describe('LightningComponentBundle (LWC)', () => {
     const forms = S.sftkSweepForms(OBJ, F);
     expect(S.sftkSweepKind('unpackaged/lwc/sftkMx/sftkMx.js', LWC_JS_ONE, { offset: 0, text: '' }, forms)).toMatchObject({ type: 'LightningComponentBundle', sev: 'blocker', component: 'sftkMx', path: 'lwc/sftkMx/' });
     expect(S.sftkSweepKind('unpackaged/lwc/sftkMx/sftkMx.html', LWC_HTML_MANY, { offset: 0, text: '' }, forms)).toMatchObject({ type: 'LwcMarkup', sev: 'mention', component: 'sftkMx' });
-    expect(S.sftkSweepJoinKind('LwcMarkup')).toBe('LightningComponentBundle');
+    expect(S.sftkSweepJoinKind('LwcMarkup')).toBe('LwcText');
     expect(S.sftkSweepIdQuery('LightningComponentBundle', 'sftkMx')).toBe("SELECT Id FROM LightningComponentBundle WHERE DeveloperName = 'sftkMx' AND NamespacePrefix = null");
   });
   it('✂ is not offered', () => { noRemove('LightningComponentBundle', LWC_JS_ONE); noRemove('LightningComponentBundle', LWC_JS_MANY); });
@@ -983,7 +982,7 @@ describe('what each kind is offered', () => {
     expect(FC).toContain("const codeWays = (knownKind && typeof sftkMdCodeWays === 'function') ? sftkMdCodeWays(type) : null;");
     expect(FC).toContain('if (!cfgT.fixable) return codeEdits + edits + del;');
     expect(FC).toContain("if (typeof sftkMdCodeWays === 'function' && sftkMdCodeWays(type)) return '⇄ replace · ✎ edit code · 🗑 delete';");
-    expect(FC).toContain('const r = sftkMdCodeReplace(code.sources, field, nf);');
+    expect(FC).toContain('const r = sftkMdCodeReplace(code.sources, field, nf, _selObj.api);');
     expect(FC).toContain("const zipDel = plan.deployFiles ? _zipOf(plan.deployFiles) : (plan.patch || plan.pb) ? null : _zipOf(sftkMdDestructiveFiles([[spec.mdType, fullName]]));");
   });
   it('the table of ways agrees with the matrix above', () => {

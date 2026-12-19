@@ -227,6 +227,7 @@ describe('5. runScan across an org switch', () => {
   // The real runScan and resolveCustomFieldId; bg is the test's. switchOrg() does what init() does on a switch.
   const harness = bgImpl => new Function('bgImpl', `
     let _orgGen = 1, _selObj = { api: 'Account', durableId: 'Account' }, _selField = { api: 'Status__c' };
+    let _walkRunning = false, _fixSwap = null;
     let _scope = 'both', _mcdCapped = false, _scanProg = null, _rptScan, _orgSweep, _rtScanned, _everyNote, _lastScan, _resolveErr = '';
     const _orgUrl = 'u', _sid = 's', window = {};
     const painted = [];

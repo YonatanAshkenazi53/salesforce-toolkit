@@ -443,6 +443,42 @@ function sftkMdChildren(innerXml, tag) {
   return out;
 }
 
+// Does a formula that runs on hostObj read objApi.fieldApi? (release review 2026-12-19) A whole-word test listed
+// "Owner.Region__c" as Account's Region__c, so Delete Field stayed locked behind another object's field. Every
+// mention's path is walked by the shared resolver (sftk-relmap.js): it is left out only when it positively ends on
+// another object; a path that cannot be told (Lookup__r, What / Who, an unlisted hop) still counts, so a real blocker
+// is never hidden. A custom lookup read THROUGH (Parent__r.Name) is a use of Parent__c. PURE.
+function sftkFormulaReadsField(formula, hostObj, objApi, fieldApi) {
+  const s = String(formula == null ? '' : formula), f = String(fieldApi || '').trim();
+  if (!f || !s) return false;
+  const esc = x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const own = sftkMdFamObj(objApi, fieldApi), host = String(hostObj || objApi || '').toLowerCase();
+  const names = [[esc(f), '(?![A-Za-z0-9_])'], ...(/__c$/i.test(f) ? [[esc(f.replace(/__c$/i, '__r')), '(?=\\s*\\.)']] : [])];
+  for (const [name, after] of names) {
+    const re = new RegExp(`(?<![A-Za-z0-9_])((?:[$A-Za-z_][A-Za-z0-9_]*(?::[A-Za-z0-9_]+)?\\s*\\.\\s*)*)${name}${after}`, 'gi');
+    for (const m of s.matchAll(re)) {
+      const segs = m[1].split('.').map(x => x.trim().toLowerCase()).filter(Boolean);
+      if (!segs.length) return true;
+      if (segs.length === 1 && (segs[0] === host || sftkMdIsOwnObj(segs[0], own))) return true;
+      if (segs.length === 1 && /__(c|mdt|e|b|x)$/.test(segs[0])) continue;   // "Other__c.Field__c": an object's name, never a relationship's
+      let cur = host, hops = segs, known = true, told = true;
+      if (/^\$(source|record|record__prior)$/.test(segs[0])) hops = segs.slice(1);
+      else if (segs[0][0] === '$') {
+        const g = sftkRelGlobal(segs);
+        if (!g || !g.obj) { if (/^\$(label|permission|resource|api|system)$/.test(segs[0])) continue; return true; }
+        cur = g.obj; hops = segs.slice(g.from);
+      }
+      for (const h of hops) {
+        const r = sftkRelHop(cur, h);
+        if (r.kind || !r.obj) { told = false; break; }
+        known = sftkRelHopKnown(cur, h, known);
+        cur = r.obj;
+      }
+      if (!told || !known || sftkMdIsOwnObj(cur, own)) return true;
+    }
+  }
+  return false;
+}
 // Does this XML name the field? True when a field-carrying element
 // (criteria <field>, a matching <fieldName>, an outbound message's <fields>,
 // a mapping's <inputField>/<outputField>, a workflow time trigger's
@@ -458,7 +494,8 @@ function sftkMdMentionsField(innerXml, objApi, fieldApi) {
   let m;
   while ((m = nameRe.exec(s))) {
     const v = sftkMdUnescape(m[2]).trim().toLowerCase();
-    if (v === f || v === `${o}.${f}` || v.endsWith(`.${f}`)) return true;
+    // a path that ends on another object (Owner.Region__c) is that object's field (release review 2026-12-19)
+    if (v === f || v === `${o}.${f}` || (v.endsWith(`.${f}`) && sftkFormulaReadsField(v, objApi, objApi, fieldApi))) return true;
   }
   // an approval step's approver can be a User lookup of the record (<approver><name>Field__c</name>
   // <type>relatedUserField</type>) — a targeted pattern, as <name> elsewhere is an API name, not a field (2026-11-14)
@@ -466,13 +503,11 @@ function sftkMdMentionsField(innerXml, objApi, fieldApi) {
   while ((m = apRe.exec(s))) {
     if (_sftkMdFieldIs(sftkMdUnescape(m[1]), o, f)) return true;   // the edit's own test (Task. / Event. for Activity, review 7)
   }
-  const esc = f.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const tokenRe = new RegExp(`(^|[^a-z0-9_])${esc}([^a-z0-9_]|$)`, 'i');
   // an entitlement process's <milestoneCriteriaFormula> / <exitCriteriaFormula> too: MetadataComponentDependency
   // returns nothing for them, so this test is the scan's only eye on them (2026-11-14)
   const formulaRe = /<(?:[A-Za-z0-9_.-]+:)?(formula|errorConditionFormula|recordFilter|booleanFilter|milestoneCriteriaFormula|exitCriteriaFormula)(?:\s[^>]*)?>([^<]*)<\//g;
   while ((m = formulaRe.exec(s))) {
-    if (tokenRe.test(sftkMdUnescape(m[2]))) return true;
+    if (sftkFormulaReadsField(sftkMdUnescape(m[2]), objApi, objApi, fieldApi)) return true;
   }
   return false;
 }
@@ -1225,7 +1260,20 @@ function sftkMdEditField(type, innerXml, objApi, fieldApi, newField) {
   // field whatever its name (a filter line on another <table>, 2026-11-14)
   // is(v): the caller's own "is this value the field" rule, where the plain one is not enough (a field set of another
   // object, 2026-11-15)
-  const items = (src, tag, child, skip, is) => {
+  // once: a Set of the values the list already holds (listed() below). ⇄ onto a field that is already there takes the
+  // old one out instead of writing the new one twice, which Salesforce refuses (release review 2026-12-19)
+  const listed = (src, tag, child, into) => {
+    const set = into || new Set();
+    _sftkMdWalk(src, tag, body => {
+      const el = child ? sftkMdFindElement(body, child, 0) : null;
+      if (child && !el) return 'keep';
+      set.add(sftkMdUnescape(child ? body.slice(el.bodyStart, el.bodyEnd) : body).trim().toLowerCase());
+      return 'keep';
+    });
+    return set;
+  };
+  const again = (once, v) => { if (!once || !nf) return false; const k = _sftkMdRenameVal(v, nf).toLowerCase(); if (once.has(k)) return true; once.add(k); return false; };
+  const items = (src, tag, child, skip, is, once) => {
     let n = 0;
     const r = _sftkMdWalk(src, tag, body => {
       if (skip && skip(body)) return 'keep';
@@ -1234,16 +1282,18 @@ function sftkMdEditField(type, innerXml, objApi, fieldApi, newField) {
       const v = sftkMdUnescape(body.slice(el.bodyStart, el.bodyEnd));
       if (!(is ? is(v) : _sftkMdFieldIs(v, ownApi, fieldApi))) return 'keep';
       n++;
+      if (again(once, v)) return 'drop';
       return nf ? { body: body.slice(0, el.bodyStart) + sftkMdEscape(_sftkMdRenameVal(v, nf)) + body.slice(el.bodyEnd) } : 'drop';
     });
     return { xml: r.xml, n, left: r.kept };
   };
   // a list member whose TEXT is the field (<fields>X</fields>); is(v): the caller's own rule, as in items()
-  const texts = (src, tag, is) => {
+  const texts = (src, tag, is, once) => {
     let n = 0;
     const r = _sftkMdWalk(src, tag, body => {
       if (/</.test(body) || !(is ? is(sftkMdUnescape(body)) : _sftkMdFieldIs(sftkMdUnescape(body), ownApi, fieldApi))) return 'keep';
       n++;
+      if (again(once, sftkMdUnescape(body))) return 'drop';
       return nf ? { body: sftkMdEscape(_sftkMdRenameVal(sftkMdUnescape(body), nf)) } : 'drop';
     });
     return { xml: r.xml, n, left: r.kept };
@@ -1512,7 +1562,7 @@ function sftkMdEditField(type, innerXml, objApi, fieldApi, newField) {
       break;
     }
     case 'WorkflowOutboundMessage': {
-      const r = texts(xml, 'fields');
+      const r = texts(xml, 'fields', null, listed(xml, 'fields'));
       if (!r.n) { refuse('the message does not send the field — edit it in Setup'); break; }
       if (!nf && r.left === 0) { refuse('the field is the only one the message sends — ⇄ Replace it, or 🗑 delete the message'); break; }
       xml = r.xml; how.push(nf ? `fields sent: the field is ${verb}` : `fields sent: the field removed, ${plural(r.left, 'field')} still sent`);
@@ -1528,16 +1578,21 @@ function sftkMdEditField(type, innerXml, objApi, fieldApi, newField) {
       // this field, and a self-lookup entry (Parent.Region__c in an Account field set) is too; the plain test left
       // that entry in place while the edit was reported done.
       const other = !!host && !listOwn, f = String(fieldApi || '').toLowerCase();
-      let n = 0, bare = 0, dim = null, fx = xml;
+      let n = 0, bare = 0, dim = null, fx = xml, thru = false;
+      const viaR = /__c$/.test(f) ? f.replace(/__c$/, '__r') : '';   // Old__r.Name: an entry that reads through this lookup (release review 2026-12-19)
       const is = !host ? null : v => {
         const segs = String(v == null ? '' : v).trim().toLowerCase().split('.');
+        const at = viaR ? segs.slice(0, -1).indexOf(viaR) : -1;
+        if (at >= 0) { const r = at ? sftkRelWalk(host, segs.slice(0, at)) : { obj: host }; if (!r.kind && sftkMdIsOwnObj(r.obj, ownApi)) thru = true; return false; }
         if (!f || segs.pop() !== f) return false;
         if (!segs.length) { if (!other) return true; bare++; return false; }
         const r = sftkRelWalk(host, segs);
         if (r.kind) { dim = dim || r.kind; return false; }
         return sftkMdIsOwnObj(r.obj, ownApi);
       };
-      for (const tag of ['displayedFields', 'availableFields']) { const r = items(fx, tag, 'field', null, is); fx = r.xml; n += r.n; }
+      const inSet = listed(xml, 'availableFields', 'field', listed(xml, 'displayedFields', 'field'));
+      for (const tag of ['displayedFields', 'availableFields']) { const r = items(fx, tag, 'field', null, is, inSet); fx = r.xml; n += r.n; }
+      if (thru) { cannotTell(`the field set also shows other fields through this lookup (${String(fieldApi).replace(/__c$/i, '__r')}.Field), and those entries are not changed here — the set would still depend on the field; edit it in Setup`); break; }
       if (dim) { cannotTell(`the ${host} field set names a field of this name through ${dim === 'custom' ? 'a custom lookup (Lookup__r.Field__c), and which object that lookup reaches' : 'a lookup that can reach any object, and whose field that is'} cannot be told here — edit it in Setup`); break; }
       if (!n && bare) { refuse(`a ${host} field set holds ${host}’s fields, not this one — its ${fieldApi} is ${host}’s same-named field, so there is nothing of this field to edit`); break; }
       if (!n) { refuse('the field set does not list the field — edit it in Setup'); break; }
@@ -1632,7 +1687,7 @@ function sftkMdEditField(type, innerXml, objApi, fieldApi, newField) {
       // the page fields and a relatedUserField approver are always fields of the process's OWN object (its <fullName>):
       // touched only when that object is objApi — ⇄ of User.Region__c renamed an Account process's page field
       // Region__c and reported it (2026-11-14 review 4)
-      const pages = !sameObj ? { xml: r.xml } : _sftkMdWalk(r.xml, 'approvalPageFields', body => { const t = texts(body, 'field'); hits += t.n; return t.n ? { body: t.xml } : 'keep'; });
+      const pages = !sameObj ? { xml: r.xml } : _sftkMdWalk(r.xml, 'approvalPageFields', body => { const t = texts(body, 'field', null, listed(body, 'field')); hits += t.n; return t.n ? { body: t.xml } : 'keep'; });
       // a step can route to a User lookup of the record (<approver><name>Field__c</name><type>relatedUserField</type>):
       // Salesforce blocks the field delete on it. ⇄ renames it; ✂ refuses as a whole — a step cannot lose its approver,
       // and taking out only the page field would report done while the step still names the field (2026-11-14)
@@ -1690,10 +1745,11 @@ function sftkMdEditField(type, innerXml, objApi, fieldApi, newField) {
       const isQ = v => qual.includes(String(v == null ? '' : v).trim().toLowerCase());
       // in another object's view the "Object.Field" entries are tried first; with none, it is judged as it always was
       // (a bare name there is that object's own field — refused, with the reason)
-      const qc = other ? texts(xml, 'columns', isQ) : null;
+      const cols = () => listed(xml, 'columns');
+      const qc = other ? texts(xml, 'columns', isQ, cols()) : null;
       const qr = other ? items(qc.xml, 'filters', 'field', null, isQ) : null;
       const viaPath = !!(other && (qc.n || qr.n));
-      const c = viaPath ? qc : texts(xml, 'columns');
+      const c = viaPath ? qc : texts(xml, 'columns', null, cols());
       const fl = sftkMdFindElement(c.xml, 'filters', 0);
       const r = viaPath ? qr : items(c.xml, 'filters', 'field');
       if (!viaPath && notOwn(c.n + r.n, 'list view')) break;
@@ -1706,7 +1762,7 @@ function sftkMdEditField(type, innerXml, objApi, fieldApi, newField) {
       break;
     }
     case 'CompactLayout': {
-      const c = texts(xml, 'fields');
+      const c = texts(xml, 'fields', null, listed(xml, 'fields'));
       if (notOwn(c.n, 'compact layout')) break;
       if (!c.n) { refuse('the compact layout does not list the field — edit it in Setup'); break; }
       if (!nf && !c.left) { refuse('the field is the layout’s only field — ⇄ Replace it, or 🗑 delete the compact layout'); break; }
@@ -1721,7 +1777,10 @@ function sftkMdEditField(type, innerXml, objApi, fieldApi, newField) {
       // a path that RUNS on the field is refused whole, key fields and all: with its steps cleaned it would still
       // stand on the field, and the row would read as cleared
       if (_sftkMdFieldIs(String(sftkMdChildText(xml, 'fieldName') || '').trim(), ownApi, fieldApi)) { refuse('the path runs on the field itself — its steps are that field’s values; delete the path or pick another field for it in Setup → Path Settings'); break; }
-      const c = texts(xml, 'fieldNames');
+      // each step has its own list: a field may stand in two steps, once in each
+      let n = 0;
+      const steps = _sftkMdWalk(xml, 'pathAssistantSteps', body => { const t = texts(body, 'fieldNames', null, listed(body, 'fieldNames')); n += t.n; return t.n ? { body: t.xml } : 'keep'; });
+      const c = n ? { xml: steps.xml, n } : texts(xml, 'fieldNames');
       if (!c.n) { refuse('the path does not show the field in a step — edit it in Setup → Path Settings'); break; }
       xml = c.xml; how.push(`${plural(c.n, 'key field')} of the path’s steps ${verb}`);
       break;
@@ -1733,7 +1792,9 @@ function sftkMdEditField(type, innerXml, objApi, fieldApi, newField) {
       // Account.NewContact and reported it done (2026-11-14 review 4). Not known (no target, no host) = left alone.
       const tgt = String(sftkMdChildText(xml, 'targetObject') || host || '').trim();
       const own = sftkMdIsOwnObj(tgt, ownApi);   // a Log a Call action (Task) holds Activity's fields (review 5)
-      const li = own ? items(xml, 'quickActionLayoutItems', 'field') : { xml, n: 0 };
+      // a predefined value of the new field is already there: which of the two values stays is the owner's to say
+      if (own && nf && items(xml, 'fieldOverrides', 'field').n && listed(xml, 'fieldOverrides', 'field').has(nf.toLowerCase())) { refuse(`the action sets a predefined value for ${nf} already, and one for ${fieldApi} too — which of the two stays is yours to say; edit the action in Setup`); break; }
+      const li = own ? items(xml, 'quickActionLayoutItems', 'field', null, null, listed(xml, 'quickActionLayoutItems', 'field')) : { xml, n: 0 };
       const fo = own ? items(li.xml, 'fieldOverrides', 'field') : { xml: li.xml, n: 0 };
       // a predefined value of ANOTHER field may compute from this one (<fieldOverrides><formula>): Salesforce counts it
       // as a reference, so ⇄ swaps the token and ✂ refuses as a whole — a formula cannot lose a reference, and dropping
@@ -1810,20 +1871,32 @@ function sftkMdEditField(type, innerXml, objApi, fieldApi, newField) {
       if (!nf) { refuse('a prompt cannot lose a merge field and keep its meaning — ⇄ Replace it with another field, ✎ edit the prompt, or 🗑 delete the template'); break; }
       let n = 0, cannot = false;
       const mf = new RegExp(`\\{!\\$([^{}]*?)\\.${reEsc(fieldApi)}\\}`, 'gi');
-      const px = xml.replace(mf, (m, path) => {
+      // whose record a merge path stands on: 'this' | 'other' | 'unknown' | 'skip' (no record of ours)
+      const judge = path => {
         const segs = path.toLowerCase().split('.');
         const isIn = inObj.has(segs[0]);
         // an input that is no record (text, a number), and a direct {!$Input:X.Field} of an input the template does
         // not declare, hold no field of this object: left as they always were
-        if ((isIn && !inObj.get(segs[0])) || (!isIn && segs.length === 1 && /^input:/.test(segs[0]))) return m;
+        if ((isIn && !inObj.get(segs[0])) || (!isIn && segs.length === 1 && /^input:/.test(segs[0]))) return 'skip';
         const gl = isIn ? null : sftkRelGlobal([`$${segs[0]}`, ...segs.slice(1)]);
         const start = isIn ? inObj.get(segs[0]) : (gl && gl.obj) || null;
         const r = start ? sftkRelWalk(start, segs.slice(gl ? gl.from : 1)) : { obj: null, kind: 'root' };
-        if (r.kind) { cannot = true; return m; }
-        if (!sftkMdIsOwnObj(r.obj, ownApi)) return m;
+        if (r.kind) return 'unknown';
+        return sftkMdIsOwnObj(r.obj, ownApi) ? 'this' : 'other';
+      };
+      const px = xml.replace(mf, (m, path) => {
+        const w = judge(path);
+        if (w === 'unknown') { cannot = true; return m; }
+        if (w !== 'this') return m;
         n++;
         return `{!$${path}.${nf}}`;
       });
+      // {!$Input:X.Old__r.Name} reads another field THROUGH this lookup: it was left as it was and the template
+      // reported done (release review 2026-12-19)
+      if (/__c$/i.test(String(fieldApi))) {
+        const rf = new RegExp(`\\{!\\$([^{}]*?)\\.${reEsc(String(fieldApi).replace(/__c$/i, '__r'))}\\.[^{}]+\\}`, 'gi');
+        if ([...xml.matchAll(rf)].some(m => ['this', 'unknown'].includes(judge(m[1])))) { cannotTell(`the prompt also reads other fields through this lookup (${String(fieldApi).replace(/__c$/i, '__r')}.Field), and that path is not rewritten here — ✎ edit the prompt, or change it in Prompt Builder`); break; }
+      }
       if (cannot) { cannotTell('a merge field of the prompt names a field of this name through a lookup or an input whose object cannot be told from the template — ✎ edit the prompt, or change it in Prompt Builder'); break; }
       if (!n) { refuse('no merge field of the prompt reads the field from an input of this object — ✎ edit the prompt, or change it in Prompt Builder'); break; }
       xml = px;
@@ -1857,7 +1930,10 @@ function sftkMdEditWays(type) {
 // Apex class or trigger, a Visualforce page or component, an LWC or an Aura bundle — "Object.Field" and the bare
 // name alike, the rest of the line as the code wrote it. Pure: sources in, sources out.
 //   sources: [{ path, source, … }] → { sources: [{ …, source, n }], n (places), files (files that changed) }
-function sftkMdCodeReplace(sources, fieldApi, newField) {
+// other: the places that certainly name ANOTHER object's field of this name — an import of Contact.Field, the token
+// Contact.Field__c, a query whose one FROM is Contact. The rename is by word, so the caller refuses when there is one
+// (release review 2026-12-19: ⇄ of Account.Region__c renamed Contact's too). Counted only when objApi is given.
+function sftkMdCodeReplace(sources, fieldApi, newField, objApi) {
   const f = String(fieldApi || '').trim(), nf = String(newField || '').trim();
   const escRx = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const re = f ? new RegExp(`(?<![A-Za-z0-9_])${escRx(f)}(?![A-Za-z0-9_])`, 'gi') : null;
@@ -1873,7 +1949,29 @@ function sftkMdCodeReplace(sources, fieldApi, newField) {
   // code still depends on the field after the replace, and the caller must not call it done (QA 1.1).
   const reRel = /__c$/i.test(f) ? new RegExp(`(?<![A-Za-z0-9_])${escRx(f.replace(/__c$/i, '__r'))}(?![A-Za-z0-9_])`, 'gi') : null;
   const rel = reRel ? out.reduce((a, s) => a + (s.source.match(reRel) || []).length, 0) : 0;
-  return { sources: out, n, files, rel };
+  let other = 0, otherAs = '';
+  if (re && objApi) {
+    const own = sftkMdFamObj(objApi, f), w = escRx(f);
+    const hit = (k, o) => { other += k; otherAs = otherAs || `${o}.${f}`; };
+    for (const s of (sources || [])) {
+      const src = String(s.source == null ? '' : s.source);
+      for (const m of src.matchAll(new RegExp(`@salesforce/schema/([A-Za-z0-9_]+)\\.${w}(?![A-Za-z0-9_.])`, 'gi'))) if (!sftkMdIsOwnObj(m[1], own)) hit(1, m[1]);
+      for (const m of src.matchAll(new RegExp(`(?<![A-Za-z0-9_.$/])([A-Z][A-Za-z0-9_]*)\\.${w}(?![A-Za-z0-9_])`, 'g'))) {
+        const o = m[1], k = o.toLowerCase();
+        if (sftkMdIsOwnObj(o, own)) continue;
+        const r = sftkRelHop(null, k);
+        if (/__c$/.test(k) || (sftkRelHopKnown(null, k) && !r.kind && !sftkMdIsOwnObj(r.obj, own))) hit(1, o);
+      }
+      // a query, inline or in a string, with one FROM: its bare names are that object's
+      for (const m of src.matchAll(/\[\s*select\b[^\]]*\]|'[^'\n]*\bselect\b[^'\n]*'/gi)) {
+        const from = [...m[0].matchAll(/\bfrom\s+([A-Za-z0-9_]+)/gi)];
+        if (from.length !== 1 || sftkMdIsOwnObj(from[0][1], own)) continue;
+        const k = (m[0].match(new RegExp(`(?<![A-Za-z0-9_.:])${w}(?![A-Za-z0-9_])`, 'gi')) || []).length;
+        if (k) hit(k, from[0][1]);
+      }
+    }
+  }
+  return { sources: out, n, files, rel, other, otherAs };
 }
 // The lines of one source that name the field (whole word): [{ line (1-based), text }].
 function sftkMdCodeHits(source, fieldApi) {

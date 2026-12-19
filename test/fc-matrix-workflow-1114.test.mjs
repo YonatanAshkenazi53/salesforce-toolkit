@@ -12,8 +12,7 @@ const M = extractFunctions('sftk-mdapi.js', [
   'sftkMdDestructiveFiles', 'sftkMdPackageFiles', 'sftkMdRecordFileXml', '_sftkPkgXml',
   'sftkMdFindElement', 'sftkMdChildText', 'sftkMdUnescape', 'sftkMdEscape',
   '_sftkMdFieldIs', '_sftkMdRenameVal', '_sftkMdWalk', '_sftkMdSwapToken', '_sftkMdHasLogic',
-  'sftkFormulaDropField', 'sftkMdLeadMappingRemove', 'sftkMdWellFormed',
-]);
+  'sftkFormulaDropField', 'sftkMdLeadMappingRemove', 'sftkMdWellFormed', 'sftkFormulaReadsField', 'sftkMdFamObj']);
 
 const OBJ = 'Account', F = 'Region__c', NF = 'Territory__c';
 
