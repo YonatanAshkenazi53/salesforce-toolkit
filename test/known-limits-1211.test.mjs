@@ -155,7 +155,7 @@ describe('Known limits: every number is the one in the code', () => {
     expect(plan.skippedSize.map(x => x.title)).toEqual(['video']);          // the example of the bullet: 40 MB stays, 2 MB goes
     expect(plan.creates.map(x => x.title).sort()).toEqual(['edge', 'pdf']);  // exactly the limit still goes
     expect(b).toContain(`a scan also compares the files of its first ${fmt(C.filePairs)} records that are in both orgs, and says so when there are more`);
-    expect(read('studio-scan.js')).toContain("profile?.tree?.includeFiles === true && (identical.length + changed.length)");   // the root object, matched records
+    expect(read('studio-scan.js')).toContain("node?.includeFiles === true && (identical.length + changed.length)");   // the object being read, matched records
     expect(read('studio-builder-modals.js')).toContain('file check covered the first ${liveScan.fileDrift.pairsChecked} of ${liveScan.fileDrift.pairsTotal} matched pairs');
     onlyThese(b, [C.fileMb, C.filePairs, 40, 2]);
   });

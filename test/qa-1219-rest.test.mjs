@@ -196,3 +196,27 @@ describe('a message of the Toolkit page', () => {
     }
   });
 });
+
+describe('files missing in the target, on the Deploy page', () => {
+  const load = () => extractFunctions('studio-deploy.js', ['sftkDepFileGaps', 'sftkDeployScanFor', 'sftkDeployChildFresh']).sftkDepFileGaps;
+  const O = [{ pathKey: '', obj: 'Account', depth: 0 }, { pathKey: '0', obj: 'Contact', depth: 1 }];
+  it('lists every object with gaps, the child too, each file once with its record', () => {
+    const child = { status: 'success', rootRunAt: 9, objectType: 'Contact', changed: [{ sourceId: 'c1', matchKey: 'Dana' }],
+      fileDrift: { records: 1, missingFiles: 2, rows: [{ sourceId: 'c1', targetId: 'k1', files: [{ checksum: 'x', title: 'cv' }, { checksum: 'x', title: 'cv' }] }] } };
+    const g = load()({ runAt: 9, identical: [{ sourceId: 'a1', matchKey: 'Acme' }], fileDrift: { records: 1, missingFiles: 1, rows: [{ sourceId: 'a1', targetId: 't1', files: [{ checksum: 'q', title: '' }] }] }, children: { 0: child } }, O);
+    expect(g.map(x => [x.obj, x.missing, x.files.map(f => `${f.rec}:${f.title}:${f.key}`)])).toEqual([['Account', 1, ['Acme:(untitled):a1|q']], ['Contact', 2, ['Dana:cv:c1|x']]]);
+  });
+  it('says nothing when nothing is missing; a failed or a cut check is said', () => {
+    const f = load();
+    expect(f({ fileDrift: { records: 0, missingFiles: 0, rows: [] } }, O.slice(0, 1))).toEqual([]);
+    expect(f({}, O.slice(0, 1))).toEqual([]);
+    expect(f({ fileDrift: { error: 'no access' } }, O.slice(0, 1))[0].error).toBe('no access');
+    expect(f({ fileDrift: { records: 0, capped: true, pairsChecked: 1000, pairsTotal: 1500, rows: [] } }, O.slice(0, 1))[0]).toMatchObject({ checked: 1000, pairs: 1500, files: [] });
+  });
+  it('is drawn on the page the engine sends to', () => {
+    const D = readFileSync('studio-deploy.js', 'utf8');
+    expect(D).toContain('${_depFilesHtml(p, fileGaps)}');
+    expect(D).toContain('_depFilesWire(p, fileGaps);');
+    expect(readFileSync('background.js', 'utf8')).toContain('the files still missing are listed at the top of its page');
+  });
+});

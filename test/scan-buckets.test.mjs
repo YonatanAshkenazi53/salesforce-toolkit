@@ -598,7 +598,7 @@ describe('sftkFileDriftCompare — checksum multiset, push-directional', () => {
 
   it('the scan runs it only when the Files toggle is ON, and failure is disclosed', () => {
     const src = codeOnly(srcOf('studio-scan.js'));
-    expect(src).toMatch(/profile\?\.tree\?\.includeFiles === true && \(identical\.length \+ changed\.length\)/);
+    expect(src).toMatch(/node\?\.includeFiles === true && \(identical\.length \+ changed\.length\)/);
     expect(src).toMatch(/fileDrift = \{ error: e\?\.message \|\| String\(e\) \}/);
   });
 

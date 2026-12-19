@@ -4083,9 +4083,7 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
       // Runs after this node's records landed so FirstPublishLocationId can
       // point at the mapped target records. Failures are per-file, never
       // fatal to the run.
-      const filesTodo = node === profile.tree
-        ? '🔄 Rescan this deployment: files missing on records that are in both orgs are listed there, to move on their own.'
-        : 'Upload them in the target by hand, or roll this run back from History and deploy again.';
+      const filesTodo = '🔄 Rescan this deployment: the files still missing are listed at the top of its page, to move on their own.';
       if (!PROBE && node.includeFiles === true && recs.length && _runCancelled) {
         if (transferredSourceIds.length) errors.push(`${objType}: 📎 the run stopped before the files of the ${transferredSourceIds.length} record(s) it wrote were copied. ${filesTodo}`);
       } else if (!PROBE && node.includeFiles === true && recs.length) {

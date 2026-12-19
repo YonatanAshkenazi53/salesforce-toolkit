@@ -478,8 +478,8 @@ extensions containing root files that start with `_`).
   result (example: a 40 MB video stays behind while the 2 MB PDF beside it is copied):
   upload it in the target by hand. A file the target record already holds is not copied
   again. No file is copied while data blending is on, because the body of a file cannot be
-  blended: upload those files in the target by hand. With 📎 Files on the root object, a
-  scan also compares the files of its first 1,000 records that are in both orgs, and says so
+  blended: upload those files in the target by hand. With 📎 Files on an object, a scan
+  also compares the files of its first 1,000 records that are in both orgs, and says so
   when there are more: a record past those can read in sync while a file of it is missing,
   so scan a filtered part to check the rest.
 - **How many records — Field Cleaner.** 📦 Stored values copies the values of a field into

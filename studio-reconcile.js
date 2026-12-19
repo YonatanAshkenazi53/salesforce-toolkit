@@ -195,7 +195,7 @@ async function sftkShowInSyncRecords(p, scan) {
 // filter; the post-move rescan re-runs the file comparison so the tab
 // tells the truth without another click.
 let _fileMoveInFlight = false;
-async function sftkMoveSelectedFiles(p, scan) {
+async function sftkMoveSelectedFiles(p, scan, opts = {}) {
   const fd = scan?.fileDrift;
   if (!fd || !_recFileSel.size) return;
   if (_fileMoveInFlight) return;   // checkbox handlers re-arm the button mid-flight
@@ -224,14 +224,29 @@ async function sftkMoveSelectedFiles(p, scan) {
     }
   }
   if (!Object.keys(idMap).length) return;
-  const btn = eid('dsRecMoveFiles');
+  if (window._sftkRunActive) { showToast('📎 A run is in progress. Wait until it ends, then move the files.', 'warning', 5000); return; }
+  if (typeof window.sftkOrgLocked === 'function' && window.sftkOrgLocked(p.targetOrg)) {
+    showToast(`📎 Writes to ${orgLabel(p.targetOrg)} are locked. Unlock it in Connected Orgs, then move the files.`, 'error', 6000);
+    return;
+  }
+  const btn = opts.btn || eid('dsRecMoveFiles');
+  const nSel = Object.values(only).reduce((n, l) => n + l.length, 0);
+  const gate = await sftkOrgWriteGate(p.targetOrg, _orgs);
+  if (gate.production) {
+    const ok = await sftkConfirmDestructive({ icon: '📎', title: `Copy ${nSel} file${nSel === 1 ? '' : 's'} into ${orgLabel(p.targetOrg)}`,
+      items: [{ label: `${nSel} file${nSel === 1 ? '' : 's'} on ${Object.keys(idMap).length} ${scan.objectType || ''} record(s)`, sub: 'added to the matched records; nothing is replaced or deleted' }],
+      reversibility: 'permanent',
+      revOverride: { html: 'The files are added and stay there. To take one back, delete it on its record.', needsCheckbox: false },
+      confirmLabel: '📎 Move the files', production: { label: gate.label } });
+    if (!ok) return;
+  }
   if (btn) { btn.disabled = true; btn.textContent = '⏳ moving…'; }
   _fileMoveInFlight = true;
   try {
     const [srcSess, tgtSess] = await Promise.all([getOrgSession(p.sourceOrg), getOrgSession(p.targetOrg)]);
     if (!srcSess?.sid || !tgtSess?.sid) {
       showToast('Open both orgs in Chrome tabs to move files.', 'error', 5000);
-      if (btn) { btn.disabled = false; btn.textContent = `📎 Move ${_recFileSel.size} selected`; }
+      if (btn) { btn.disabled = false; btn.textContent = `📎 Move ${nSel} selected`; }
       return;
     }
     const res = await sendBg({ type: 'SFTK_TRANSFER_FILES',
@@ -244,12 +259,15 @@ async function sftkMoveSelectedFiles(p, scan) {
     const s = res?.stats || {};
     showToast(`📎 ${s.copied || 0} file(s) moved${s.linksCreated ? ` · ${s.linksCreated} link(s)` : ''}${s.skippedExisting ? ` · ${s.skippedExisting} already existed` : ''}${s.failed ? ` · ${s.failed} FAILED` : ''}`,
       s.failed ? 'warning' : 'success', 5500);
-    _recFileSel.clear();
+    // what was refused, by name: a count alone says nothing to do
+    if ((res.errors || []).length) showToast(`📎 ${res.errors.slice(0, 3).join(' · ')}${res.errors.length > 3 ? ` · and ${res.errors.length - 3} more` : ''}. Move them again; if one is refused again, upload it in the target by hand.`, 'error', 12000);
+    for (const id in only) for (const c of only[id]) _recFileSel.delete(`${id}|${c}`);   // another object's ticks stay
+    if (opts.after) { await opts.after(); return; }
     await window.refreshProfileState?.(p.id);
     renderReconcile();
   } catch (e) {
     showToast(`📎 move failed: ${e?.message || String(e)}. Try again; if it stays, reload the tabs of both orgs.`, 'error', 6000);
-    if (btn) { btn.disabled = false; btn.textContent = `📎 Move ${_recFileSel.size} selected`; }
+    if (btn) { btn.disabled = false; btn.textContent = `📎 Move ${nSel} selected`; }
   } finally {
     _fileMoveInFlight = false;
   }

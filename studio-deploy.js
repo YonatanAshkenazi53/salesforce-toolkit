@@ -1145,6 +1145,7 @@ async function renderDeploy() {
     return cs ? cut(sftkRecDupsHtml(cs, { ...p, tree: node || p.tree }, obj, pk).replace(/<button[^>]*data-rec-dupfix[^>]*>[\s\S]*?<\/button>/g, '')) : '';
   };
   const dupBoardHtml = _depDupBoardHtml(p, dupBoard, dupFix);
+  const fileGaps = sftkDepFileGaps(scan, objects);
   if (scan.nearMisses) notes.push(esc(sftkDepNearNote(scan.nearMisses, scan.missingInTarget)));
   if (scan.personContacts) { const l = sftkPaContactsLine(scan.personContacts, srcL, tgtL); if (l) notes.push(esc(l)); }
   for (const w of (scan.warnings || [])) notes.push(`⚠ ${esc(sftkDepDupWarnText(w, (scan.ambiguous || []).length).replace(/^[⚠\s]+/, ''))}`);
@@ -1176,6 +1177,7 @@ async function renderDeploy() {
     ${p._parentOf?.objType ? `<div class="ds-rec-card ds-dep-journey"><div class="ds-rec-card-line">⛓ Parents-first step: you opened this to align <b>${esc(objType)}</b> before deploying <b>${esc(p._parentOf.objType)}</b>. When it reads in sync — or when there is nothing to align — go back. <button class="ds-btn ds-btn-sm ds-btn-primary" id="dsDepJourneyBack">‹ Back to ${esc(origin ? (origin.name || p._parentOf.objType) : p._parentOf.objType)}</button></div></div>` : ''}
     ${_depRetryNote ? `<div class="ds-rec-card"><div class="ds-rec-card-line">${esc(_depRetryNote)}</div></div>` : ''}
     ${_depSelNote ? `<div class="ds-rec-card" id="dsDepSelNote"><div class="ds-rec-card-line">${esc(_depSelNote)}</div></div>` : ''}
+    ${_depFilesHtml(p, fileGaps)}
     ${dupBoardHtml}
     <details${_depFoldOpen('info')} class="ds-rec-card ds-dep-fold ds-dep-info" data-fold="info">
       <summary class="ds-rec-card-hd"><span class="ds-rec-card-ico">ℹ</span><span class="ds-rec-card-title">About this deployment</span><span id="dsDepParentsChip" class="ds-dep-pchip ds-dep-pchip-wait" title="Are the objects this deployment points at aligned between the two orgs? Details below, under Start with parents first.">${offline.length ? 'parents: not checked — an org is closed' : '⏳ checking the parents…'}</span><span class="ds-rec-card-hint">what has to be in the target first, what is worth reading, and the deployment as a tree</span><span class="ds-dep-foldsum">${[offline.length ? `⚠ ${offline.map(u => esc(orgLabel(u))).join(' and ')} not open` : '', `${objects.length} object${objects.length === 1 ? '' : 's'}`, notes.length ? `${notes.length} note${notes.length === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ')}</span></summary>
@@ -1241,6 +1243,7 @@ async function renderDeploy() {
 
   if (liveLog) { const slot = eid('dsRecProgress'); if (slot && slot !== liveLog) slot.replaceWith(liveLog); }
   _depWireChrome(p);
+  _depFilesWire(p, fileGaps);
   _depWireOrgPicker(p);
   _depPaintList(p, scan, cur, curScan, tabDef, { srcLocked });
   _depSummary(p, objType, objByPath);
@@ -2899,6 +2902,76 @@ async function _depScanAll(p, keys) {
 }
 
 // ── one bucket of one object ──────────────────────────────────────────────
+// ── 📎 FILES MISSING IN THE TARGET ─────────────────────────────────────────
+// 2026-12-19: the list of files and its "Move" button were drawn by the classic page only, which no door opens since
+// 1.5.0 — a run stopped between two files sent the user to a list that was nowhere.
+// PURE. The objects whose matched records lack files in the target, or whose file check failed or was cut.
+function sftkDepFileGaps(scan, objects) {
+  const out = [];
+  for (const o of (objects || [])) {
+    const s = sftkDeployScanFor(scan, o), fd = s && s.fileDrift;
+    if (!fd) continue;
+    if (fd.error) { out.push({ pathKey: o.pathKey, obj: o.obj, scan: s, error: fd.error }); continue; }
+    if (!fd.records && !fd.capped) continue;
+    const name = {};
+    for (const b of ['identical', 'changed']) for (const r of (s[b] || [])) name[r.sourceId] = r.matchKey;
+    const files = [];
+    for (const r of (fd.rows || [])) {
+      const seen = new Set();
+      for (const f of (r.files || [])) {
+        const key = `${r.sourceId}|${f.checksum}`;
+        if (seen.has(key)) continue;   // the same file twice on one record is one tick
+        seen.add(key); files.push({ key, title: f.title || '(untitled)', sourceId: r.sourceId, targetId: r.targetId, rec: name[r.sourceId] });
+      }
+    }
+    out.push({ pathKey: o.pathKey, obj: o.obj, scan: s, missing: fd.missingFiles || 0, records: fd.records || 0, files, more: (fd.records || 0) > (fd.rows || []).length,
+      ...(fd.capped ? { checked: fd.pairsChecked, pairs: fd.pairsTotal } : {}) });
+  }
+  return out;
+}
+const SFTK_DEP_FILES_SHOWN = 300;
+function _depFilesHtml(p, gaps) {
+  if (!gaps.length) return '';
+  const tgtL = esc(orgLabel(p.targetOrg)), srcL = esc(orgLabel(p.sourceOrg));
+  const n = gaps.reduce((t, g) => t + (g.missing || 0), 0), nf = x => Number(x).toLocaleString('en-US');
+  const pii = Object.keys(p.piiPolicy || {}).length > 0;
+  const key = k => (typeof sftkMatchKeyLabel === 'function') ? sftkMatchKeyLabel(k) : String(k ?? '');
+  const link = (org, id) => `${esc(String(org || '').replace(/\/$/, ''))}/${esc(id)}`;
+  const body = gaps.map(g => {
+    if (g.error) return `<div class="ds-rec-card-line">⚠ <b>${esc(g.obj)}</b>: the files could not be compared (${esc(g.error)}), so missing files are unknown, not zero. Press 🔄 Refresh state to try again.</div>`;
+    const cut = g.checked ? `<div class="ds-rec-card-line">Only the first ${nf(g.checked)} of ${nf(g.pairs)} ${esc(g.obj)} records that are in both orgs were checked for files. To check the others, narrow the deployment with a filter.</div>` : '';
+    if (!g.files.length) return cut;
+    const shown = g.files.slice(0, SFTK_DEP_FILES_SHOWN), sel = g.files.filter(f => _recFileSel.has(f.key)).length;
+    return `<div class="ds-dep-files" data-dep-files="${esc(g.pathKey)}">
+      <div class="ds-rec-card-line"><b>${esc(g.obj)}</b> · ${nf(g.missing)} file${g.missing === 1 ? '' : 's'} on ${nf(g.records)} record${g.records === 1 ? '' : 's'}</div>
+      <div class="ds-dep-files-list">${shown.map(f => `<label class="ds-dep-file"><input type="checkbox" data-dep-file="${esc(f.key)}"${_recFileSel.has(f.key) ? ' checked' : ''}${pii ? ' disabled' : ''}>
+        <span class="ds-dep-file-t" title="${esc(f.title)}">${esc(f.title)}</span><span class="ds-dep-file-r" title="${esc(key(f.rec))}">${esc(key(f.rec))}</span>
+        <span class="ds-dep-file-l"><a href="${link(p.sourceOrg, f.sourceId)}" target="_blank" rel="noopener" title="Open the record in ${srcL}">source ↗</a> <a href="${link(p.targetOrg, f.targetId)}" target="_blank" rel="noopener" title="Open the record in ${tgtL}">target ↗</a></span></label>`).join('')}</div>
+      ${g.more || g.files.length > shown.length ? `<div class="ds-dep-sub">${nf(shown.length)} are listed. After these are moved, the next ones are listed here.</div>` : ''}
+      ${cut}
+      ${pii ? '' : `<div class="ds-dep-files-act"><button class="ds-btn ds-btn-xs" data-dep-files-all="1">Select all</button><button class="ds-btn ds-btn-xs" data-dep-files-all="">Clear</button>
+      <button class="ds-btn ds-btn-sm ds-btn-primary" data-dep-files-move${sel ? '' : ' disabled'}>📎 Move ${sel || ''} selected</button></div>`}
+    </div>`;
+  }).join('');
+  return `<details${_depFoldOpen('files')} class="ds-rec-card ds-rec-card-warn ds-dep-fold" data-fold="files" id="dsDepFiles">
+    <summary class="ds-rec-card-hd"><span class="ds-rec-card-ico">📎</span><span class="ds-rec-card-title">${n ? `${nf(n)} file${n === 1 ? ' is' : 's are'} missing in ${tgtL}` : 'Files not fully checked'}</span><span class="ds-rec-card-hint">${n ? `attached in ${srcL} to records that are in both orgs` : 'some files could not be compared'}</span></summary>
+    ${pii && n ? `<div class="ds-rec-card-line">This deployment blends data, and a file cannot be blended, so files are not copied. If they are needed in ${tgtL}, upload them there by hand.</div>` : ''}
+    ${body}
+  </details>`;
+}
+function _depFilesWire(p, gaps) {
+  document.querySelectorAll('[data-dep-files]').forEach(box => {
+    const g = gaps.find(x => x.pathKey === box.dataset.depFiles); if (!g) return;
+    const btn = box.querySelector('[data-dep-files-move]'), ticks = [...box.querySelectorAll('[data-dep-file]')];
+    const paint = () => { if (!btn || _fileMoveInFlight) return; const k = ticks.filter(t => t.checked).length; btn.disabled = !k; btn.textContent = `📎 Move ${k || ''} selected`; };
+    const set = (t, on) => { t.checked = on; if (on) _recFileSel.add(t.dataset.depFile); else _recFileSel.delete(t.dataset.depFile); };
+    ticks.forEach(t => t.addEventListener('change', () => { set(t, t.checked); paint(); }));
+    box.querySelectorAll('[data-dep-files-all]').forEach(b => b.addEventListener('click', () => { ticks.forEach(t => set(t, !!b.dataset.depFilesAll)); paint(); }));
+    // a child is read again on its own; the root takes every object with it (their scans hang on the root's)
+    btn?.addEventListener('click', () => sftkMoveSelectedFiles(p, g.scan, { btn, after: () => _depRescan(p, g.pathKey ? { from: [g.pathKey] } : undefined) }));
+  });
+}
+
 function _depPaintList(p, scan, cur, s, tabDef, opts) {
   const host = eid('dsDepList');
   if (!host) return;

@@ -7290,3 +7290,16 @@ a.ds-dep-open:hover { text-decoration: underline; }
 }
 .ds-obj-sup--no { background: var(--c-critical-bg); color: var(--c-critical-fg); border-color: var(--c-critical-border); }
 .ds-obj-sup-help { margin-top: 8px; font-size: 11px; line-height: 1.5; color: var(--subtext); }
+
+/* 📎 files missing in the target (Deploy page) */
+.ds-dep-files { margin-top: 8px; }
+.ds-dep-files-list { max-height: 260px; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); margin: 6px 0; }
+.ds-dep-file { display: grid; grid-template-columns: auto minmax(0, 2fr) minmax(0, 2fr) auto; gap: 10px; align-items: center; padding: 5px 10px; font-size: 12px; cursor: pointer; }
+.ds-dep-file + .ds-dep-file { border-top: 1px solid var(--border); }
+.ds-dep-file:hover { background: var(--surface2); }
+.ds-dep-file-t, .ds-dep-file-r { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ds-dep-file-r { color: var(--subtext); }
+.ds-dep-file-l { white-space: nowrap; font-size: 11px; }
+.ds-dep-file-l a { color: var(--brand); text-decoration: none; margin-left: 8px; }
+.ds-dep-file-l a:hover { text-decoration: underline; }
+.ds-dep-files-act { display: flex; gap: 6px; align-items: center; }

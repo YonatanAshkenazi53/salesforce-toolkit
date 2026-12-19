@@ -2013,7 +2013,7 @@ async function runDiffScan(profile, node = null, scope = null, opts = null) {
   // (identical + changed), capped at 1,000 pairs with the cap disclosed.
   // Query cost only when opted in: 2 chunked queries per side.
   let fileDrift = null;
-  if (profile?.tree?.includeFiles === true && (identical.length + changed.length)) {
+  if (node?.includeFiles === true && (identical.length + changed.length)) {   // the object being read, the root or a child (2026-12-19: only the root's button counted)
     try {
       const pairsAll = [...identical, ...changed]
         .filter(r => r.sourceId && r.targetId)
