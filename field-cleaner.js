@@ -868,7 +868,7 @@ function fcPkgOfState(manageableState, namespacePrefix) {
 // The kinds of the dependency index whose Tooling object answers NamespacePrefix + ManageableState (checked 2026-12-09).
 const FC_PKG_KINDS = new Set(['ApexClass', 'ApexTrigger', 'ApexPage', 'ApexComponent', 'FlexiPage', 'Layout', 'ValidationRule', 'WorkflowRule', 'CustomField',
   'CompactLayout', 'FieldSet', 'QuickActionDefinition', 'RecordType', 'WebLink', 'AuraDefinitionBundle', 'LightningComponentBundle', 'EmailTemplate',
-  'WorkflowFieldUpdate', 'WorkflowAlert', 'WorkflowOutboundMessage', 'PathAssistant']);   // these four checked 2026-12-19
+  'WorkflowFieldUpdate', 'WorkflowAlert', 'WorkflowOutboundMessage', 'PathAssistant', 'LayoutRelatedList']);   // these four checked 2026-12-19
 // PURE. A list view answers no ManageableState, only its own NamespacePrefix: it came with a package when it has
 // one that is not the org's own ('' = the org's view; in a packaging org the org's own views carry its namespace).
 // PURE. The package a component belongs to, read from its full name ("Obj.ns__Name", "ns__Name"): a name of the
@@ -3598,7 +3598,7 @@ const FieldCleaner = (() => {
       }
       for (const [type, rows] of byType) for (let i = 0; i < rows.length; i += 100) {
         const part = rows.slice(i, i + 100);
-        const q = await sfQ(`SELECT Id, NamespacePrefix, ManageableState FROM ${type} WHERE Id IN (${part.map(d => `'${String(d.MetadataComponentId).substring(0, 15)}'`).join(',')})`, true);
+        const q = await sfQ(`SELECT Id, NamespacePrefix, ManageableState FROM ${type === 'LayoutRelatedList' ? 'Layout' : type} WHERE Id IN (${part.map(d => `'${String(d.MetadataComponentId).substring(0, 15)}'`).join(',')})`, true);
         const by = new Map(((q && !q.error && q.records) || []).map(r => [String(r.Id).substring(0, 15), r]));
         for (const d of part) {
           const r = by.get(String(d.MetadataComponentId).substring(0, 15));

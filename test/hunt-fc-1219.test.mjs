@@ -44,6 +44,9 @@ describe('package components', () => {
     expect(src).toContain('for (const d of [...(existingDeps || []), ...hits]) if (d && !d._pkg && FC_PKG_KINDS.has(');
     expect(src).toContain('.filter(r => !fcPkgOfState(r.ManageableState, r.NamespacePrefix));');
   });
+  it('a related list is asked for its package through its page layout', () => {
+    expect(src).toContain("FROM ${type === 'LayoutRelatedList' ? 'Layout' : type} WHERE Id IN");
+  });
   it('code is looked up with its own namespace', () => {
     expect(src.match(/\$\{nsIs\}`/g).length).toBe(3);
   });

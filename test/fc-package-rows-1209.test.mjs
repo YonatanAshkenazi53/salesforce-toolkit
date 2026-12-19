@@ -24,7 +24,7 @@ describe('which rows of a scan came with a package', () => {
     expect(src).toContain('${c.pkg ? _pkgPillHtml(c.pkg) : \'\'}');
   });
   it('every other kind is asked for its state, because the index names no namespace', () => {
-    expect(src).toContain('SELECT Id, NamespacePrefix, ManageableState FROM ${type} WHERE Id IN');
+    expect(src).toContain("SELECT Id, NamespacePrefix, ManageableState FROM ${type === 'LayoutRelatedList' ? 'Layout' : type} WHERE Id IN");
     expect(src).toContain("if (ns) { d._pkg = ns; d._tag = `package ${ns}`; }");
     for (const k of ['FlexiPage', 'Layout', 'ValidationRule', 'ApexClass', 'ApexTrigger']) expect(src).toContain(`'${k}'`);
   });
