@@ -182,7 +182,7 @@ describe('Process Builder and Workflow rules have their own kind tabs', () => {
   const PJ3 = readFileSync(new URL('../popup.js', import.meta.url), 'utf8'), H3 = readFileSync(new URL('../popup.html', import.meta.url), 'utf8');
   it('the two tabs exist and show only while the org has such rows', () => {
     expect(H3).toContain('data-ftype="process"'); expect(H3).toContain('data-ftype="wfrule"');
-    expect(PJ3).toContain("if (k === 'other' || k === 'process' || k === 'wfrule') b.style.display = n ? '' : 'none';");
+    expect(PJ3).toContain("if (k === 'other' || k === 'process' || k === 'wfrule') b.style.display = n || (k === 'wfrule' && _wfRulesNote) ? '' : 'none';");
   });
   it('a package process is under the Process Builder tab too', () => {
     globalThis.resolveFlowType = p => p;

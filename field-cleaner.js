@@ -6620,9 +6620,10 @@ const FieldCleaner = (() => {
     const ids = [...new Set((versionIds || []).filter(Boolean).flatMap(x => { const s = String(x); return s.length === 18 ? [s, s.substring(0, 15)] : [s]; }))];
     if (!ids.length) return { interviews: [], error: null };
     const lit = ids.map(x => `'${x}'`).join(',');
-    const r = await bg({ type: 'SF_REST_QUERY', orgUrl: _orgUrl, sid: _sid, _suppressError: true,
+    const r = await bg({ type: 'SF_QUERY_ALL', tooling: false, orgUrl: _orgUrl, sid: _sid, _suppressError: true,
       query: `SELECT Id, Name, InterviewLabel, InterviewStatus, CurrentElement, CreatedDate, FlowVersionViewId FROM FlowInterview WHERE FlowVersionViewId IN (${lit})` });
     if (r?.error) return { interviews: [], error: _feText(r.error) };
+    if (r?.incomplete) return { interviews: [], error: `only ${r.incomplete.got} of ${r.incomplete.expected} interviews could be read — try again` };
     return { interviews: r?.records || [], error: null };
   }
 
@@ -6646,11 +6647,14 @@ const FieldCleaner = (() => {
       verifyAll: async results => {
         const ids = list.filter((it, i) => results[i] && results[i].accepted).map(it => it.Id);
         if (!ids.length) return [];
-        const lit = ids.map(x => `'${x}'`).join(',');
-        const q = await bg({ type: 'SF_REST_QUERY', orgUrl: _orgUrl, sid: _sid, _suppressError: true,
-          query: `SELECT Id FROM FlowInterview WHERE Id IN (${lit})` });
-        if (!q || q.error) return null;
-        const stillThere = new Set((q.records || []).map(r => r.Id));
+        const stillThere = new Set();
+        for (let i = 0; i < ids.length; i += 200) {
+          const lit = ids.slice(i, i + 200).map(x => `'${x}'`).join(',');
+          const q = await bg({ type: 'SF_REST_QUERY', orgUrl: _orgUrl, sid: _sid, _suppressError: true,
+            query: `SELECT Id FROM FlowInterview WHERE Id IN (${lit})` });
+          if (!q || q.error) return null;
+          for (const r of (q.records || [])) stillThere.add(r.Id);
+        }
         return list.map(it => ({ ok: !stillThere.has(it.Id), text: null }));
       },
     });

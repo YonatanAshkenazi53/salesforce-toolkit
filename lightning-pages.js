@@ -2404,13 +2404,14 @@ const LightningPages = (() => {
                query: `SELECT Id,Name FROM Profile ORDER BY Name` }),
       sObjectType && !recordTypeCache[sObjectType]
         ? bg({ type: 'SF_QUERY_ALL', orgUrl: _orgUrl, sid: _sid, tooling: false,
-               query: `SELECT DeveloperName,Name FROM RecordType WHERE SObjectType='${String(rtObject).replace(/'/g, '')}' AND IsActive=true ORDER BY Name` })
+               query: `SELECT DeveloperName,Name,NamespacePrefix FROM RecordType WHERE SObjectType='${String(rtObject).replace(/'/g, '')}' AND IsActive=true ORDER BY Name` })
         : Promise.resolve({ records: recordTypeCache[sObjectType] || [], error: null }),
     ]);
 
     if (!allProfiles.length && profileRes.records) allProfiles = profileRes.records;
     if (sObjectType && !recordTypeCache[sObjectType] && !rtRes.error && rtRes.records) {
-      recordTypeCache[sObjectType] = rtRes.records;
+      // a package's record type goes by its full name, as an app's assignment names it (hunt 2026-12-19)
+      recordTypeCache[sObjectType] = rtRes.records.map(r => (r.NamespacePrefix ? { ...r, DeveloperName: `${r.NamespacePrefix}__${r.DeveloperName}` } : r));
     }
     const recordTypes = sObjectType ? (recordTypeCache[sObjectType] || []) : [];
 
@@ -3520,7 +3521,7 @@ const LightningPages = (() => {
         ? `Make “${prevPage.MasterLabel}” the org default of ${sobject} (${ffWord}) again`
         : `Clear the org default of ${sobject} (${ffWord}) again`,
       // verified-by: sftkHistoryUndo runs this step through sftkWriteVerified with the re-read below
-      msg: { type: 'SF_METADATA_DEPLOY', zipBase64: orgOverrideZip(sobject, formFactor, prevPage ? prevPage.DeveloperName : null) },
+      msg: { type: 'SF_METADATA_DEPLOY', zipBase64: orgOverrideZip(sobject, formFactor, prevPage ? (lpPageIsPackaged(prevPage) && prevPage.NamespacePrefix ? `${prevPage.NamespacePrefix}__${prevPage.DeveloperName}` : prevPage.DeveloperName) : null) },
       // An org default is not in SOQL: the re-read is the object's describe
       // (the same read this tool judges its own write by), repeated while the
       // deploy settles.

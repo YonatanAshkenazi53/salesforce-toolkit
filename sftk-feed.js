@@ -46,7 +46,7 @@ function sftkFeedCounts(e) {
     ins += (s.created || 0) + (s.inserted || 0);
     upd += (s.updated || 0) + (s.updatedSource || 0) + (s.relinked || 0) + (s.overwritten || 0) + (s.pulled || 0);
     del += s.deleted || 0;
-    fail += (s.failed || 0) + (s.insertedFailed || 0) + (s.updatedFailed || 0) + (s.deletedFailed || 0) + (s.pulledFailed || 0) + (s.updatedSourceFailed || 0) + (s.connectFailed || 0) + (s.relinkFailed || 0) + (s.overwriteFailed || 0) + (s.deleteFailed || 0);
+    fail += (s.failed || 0) + (s.insertedFailed || 0) + (s.updatedFailed || 0) + (s.deletedFailed || 0) + (s.pulledFailed || 0) + (s.updatedSourceFailed || 0) + (s.connectFailed || 0) + (s.relinkFailed || 0) + (s.overwriteFailed || 0) + (s.overwrittenFailed || 0) + (s.deleteFailed || 0);
   }
   const parts = [];
   const isRb = e.kind === 'rollback';
@@ -162,8 +162,8 @@ function sftkFeedTime(iso) {
     host.querySelectorAll('[data-feed-undo]').forEach(b => b.addEventListener('click', async () => {
       b.disabled = true;
       if (typeof closeModal === 'function') closeModal();
-      if (typeof sftkHistoryUndo === 'function') await sftkHistoryUndo(b.dataset.feedUndo, {});
-      open();
+      const r = typeof sftkHistoryUndo === 'function' ? await sftkHistoryUndo(b.dataset.feedUndo, {}) : null;
+      open(r && !r.cancelled ? r : null);   // what the undo answered stands on top of the list (hunt 2026-12-19: a refused one said nothing)
     }));
     host.querySelectorAll('[data-feed-report]').forEach(b => b.addEventListener('click', () => {
       const e = all.find(x => x.id === b.dataset.feedReport); if (!e) return;
@@ -204,18 +204,19 @@ function sftkFeedTime(iso) {
     download(`sftk-activity-${sftkLocalStamp()}.json`, JSON.stringify({ exportedAt: nowIso, count: all.length, entries: all }, null, 2));
   }
 
-  function open() {
+  function open(said) {
     if (typeof showModal !== 'function') return;
     showModal(`<div class="${cls.hdr}">🧾 History — everything the Toolkit and Data Studio did${studio() ? '<button class="ds-btn ds-btn-xs ds-dc-modal-close" data-dsaction="closeModal" title="Close">✕</button>' : ''}</div>
       <div class="sftk-feed">
         <div class="sftk-feed-tools">
-          <input type="search" class="${cls.input}" id="sftkFeedQ" placeholder="🔍 find — a tool, a deployment, an org…" aria-label="Find in the activity">
+          <input type="search" class="${cls.input}" id="sftkFeedQ" placeholder="🔍 find — a tool, a deployment, an org…" aria-label="Find in the activity" value="${esc(filter.q)}">
           <span class="sftk-feed-apps">${['', 'Data Studio', 'Toolkit'].map(a => `<button class="${cls.btnX} sftk-feed-app-btn${filter.app === a ? ' sftk-feed-app-on' : ''}" data-feed-app="${esc(a)}">${a || 'Everything'}</button>`).join('')}</span>
           <span class="sftk-feed-sp"></span><span class="sftk-feed-count" id="sftkFeedCount"></span>
           ${studio() || typeof window.sftkFcRestorePoints !== 'function' ? '' : `<button class="${cls.btnX}" id="sftkFeedSnaps" title="Field Cleaner’s restore points: the metadata saved before each fix, with ↩ Restore">↩ Restore points</button>`}
           ${studio() ? '' : `<button class="${cls.btnX}" id="sftkFeedManage" title="The Toolkit's changes in one list: download a backup with every Undo, restore one, or clear the list">⬇ Back up · ⬆ Restore · 🗑 Clear</button>`}
           <button class="${cls.btnX}" id="sftkFeedExport" title="${studio() ? 'Download every retained run as a JSON or CSV audit file — for change-management records' : 'Download every entry as one JSON file'}">⬇ Export all</button>
         </div>
+        ${said && said.text ? `<div class="sftk-feed-empty" id="sftkFeedSaid" role="status">${said.ok ? '✅' : '⚠'} ${esc(said.text)}</div>` : ''}
         <div class="sftk-feed-list" id="sftkFeedList"><div class="sftk-feed-empty">Reading…</div></div>
         <div class="sftk-feed-foot"><span>Grouped by day, then by the tool or deployment. Each line carries what you can do with it: ${studio() ? 'fix what did not finish, undo it, open the deployment, download its report' : 'undo a tool\'s change and download its report; a deployment is handled in Data Studio'}.</span>${studio() ? '' : `<button class="${cls.btn}" id="sftkFeedClose">Close</button>`}</div>
       </div>`);

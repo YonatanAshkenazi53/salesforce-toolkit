@@ -18,7 +18,7 @@ describe('Flows › Restore verifies by the definition name and a newer Draft', 
     expect(SRC).not.toContain("SELECT Id FROM Flow WHERE FullName = '");
     expect(SRC).toContain("const versionsQ = `SELECT Id, VersionNumber, Status FROM Flow WHERE Definition.DeveloperName = '${safeName}'`;");
     expect(SRC).toContain('const beforeMax = sftkFlowRestoreMaxVersion(beforeQ);');
-    expect(SRC).toContain('const found = sftkFlowRestoreVerify(q, beforeMax);');
+    expect(SRC).toContain('const found = sftkFlowRestoreVerify(q, beforeMax, beforeIds);');
   });
   it('max version: 0 for a flow the org does not hold or a failed read', () => {
     expect(F.sftkFlowRestoreMaxVersion(null)).toBe(0);

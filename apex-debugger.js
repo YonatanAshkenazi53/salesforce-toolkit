@@ -586,6 +586,8 @@ const ApexDebugger = (() => {
   // Cross-log search — populated by _searchAcrossLogs. Each value is the
   // first few matching lines so we can show a snippet under the row.
   let _xSearchQuery   = '';
+  let _xSearchSaid    = '';          // the last search's result sentence (_updateCount keeps it while the search is on)
+  let _xListed        = new Set();   // the logs that search was asked over
   let _xSearchHits    = new Map();  // logId → [{ ln, text }]
   let _xSearchRunning = false;
   let _xSearchCancel  = false;
@@ -1491,8 +1493,7 @@ const ApexDebugger = (() => {
       }
     });
     _renderLogList();
-    const cnt = document.getElementById('adbgLogCount');
-    if (cnt) cnt.textContent = `${_logs.length} log${_logs.length !== 1 ? 's' : ''}`;
+    _updateCount();
   }
 
   // ── Load logs ─────────────────────────────────────────────
@@ -1702,7 +1703,11 @@ const ApexDebugger = (() => {
 
     _renderLogList(); // clear previous marks immediately
 
-    const total = _logs.length;
+    // the list as it stands now: a live trace adds logs on top while the bodies are read, which moved every index
+    const list  = _logs.slice();
+    _xListed    = new Set(list.map(l => l.Id));
+    _xSearchSaid = '';
+    const total = list.length;
     const ql    = query.toLowerCase();
     let done = 0, idx = 0, unreachable = 0;
     const CONC = 4;
@@ -1715,7 +1720,7 @@ const ApexDebugger = (() => {
     async function worker() {
       while (!_xSearchCancel && idx < total) {
         const my = idx++;
-        const log = _logs[my];
+        const log = list[my];
         if (!log) break;
         let raw = _xRawCache[log.Id] ?? _bodyCache[log.Id]?.raw;
         if (raw == null) {
@@ -1774,14 +1779,16 @@ const ApexDebugger = (() => {
       const scanned = unreachable
         ? ` — searched ${total - unreachable} of ${total} logs (${unreachable} unreachable)` : '';
       if (_xSearchCancel) {
-        cnt.textContent = `Cancelled — ${_xSearchHits.size} match${_xSearchHits.size === 1 ? '' : 'es'} (${done}/${total} scanned)`;
+        _xSearchSaid = `Cancelled — ${_xSearchHits.size} match${_xSearchHits.size === 1 ? '' : 'es'} (${done}/${total} scanned)`;
       } else {
-        cnt.textContent = `${_xSearchHits.size} of ${total} log${total === 1 ? '' : 's'} match "${query}"${scanned}`;
+        _xSearchSaid = `${_xSearchHits.size} of ${total} log${total === 1 ? '' : 's'} match "${query}"${scanned}`;
       }
+      _updateCount();
     }
   }
 
   function _clearXSearch() {
+    _xSearchSaid = '';
     _xSearchQuery = '';
     _xSearchHits  = new Map();
     _xSearchCancel = _xSearchRunning;  // signal in-flight workers to stop
@@ -3764,9 +3771,10 @@ const ApexDebugger = (() => {
     if (!btn) return;
 
     const gate = await sftkOrgWriteGate(_orgUrl);
+    const capped = _logs.length >= MAX_LOGS;   // the list holds the newest ones only
     const sure = await sftkConfirmDestructive({
-      title: `Delete All — ${_logs.length} log(s)`,
-      items: [{ label: `${_logs.length} Apex debug log(s)` }],
+      title: `Delete ${capped ? 'the' : 'All —'} ${_logs.length} ${capped ? 'listed ' : ''}log(s)`,
+      items: [{ label: `${_logs.length} Apex debug log(s)${capped ? ' — the newest ones, as listed. The org holds more: the next ones are listed afterwards, and Purge >24h deletes the older ones at once' : ''}` }],
       reversibility: 'permanent',
       confirmLabel: 'Delete All',
       production: gate.production ? { label: gate.label } : null,
@@ -3806,7 +3814,7 @@ const ApexDebugger = (() => {
 
     if (!_selLogId) {
       const d = document.getElementById('adbgDetail');
-      if (d) d.innerHTML = `<div class="adbg-detail-empty"><div class="adbg-detail-icon adbg-i" data-i="trash" aria-hidden="true"></div><div>${failed ? 'Logs deleted' : 'All logs deleted'}</div></div>`;
+      if (d) d.innerHTML = `<div class="adbg-detail-empty"><div class="adbg-detail-icon adbg-i" data-i="trash" aria-hidden="true"></div><div>${failed || capped ? 'Logs deleted' : 'All logs deleted'}</div></div>`;
     }
 
     _renderLogList();
@@ -3814,6 +3822,7 @@ const ApexDebugger = (() => {
     _updateDelBtn();
     btn.disabled    = false;
     btn.dataset.adbgIcon = 'trash'; btn.textContent = 'Delete All';
+    if (capped) await _loadLogs();   // what the 200 listed ones hid (hunt 2026-12-19: "0 logs" while the org held the rest)
     if (failed) _showErrorModal(`${ids.length - failed} deleted, ${failed} failed`, firstErr);
   }
 
@@ -3893,7 +3902,14 @@ const ApexDebugger = (() => {
   // ── Helpers ───────────────────────────────────────────────
   function _updateCount() {
     const cnt = document.getElementById('adbgLogCount');
-    if (cnt) cnt.textContent = `${_logs.length} log${_logs.length !== 1 ? 's' : ''}`;
+    if (!cnt || (_xSearchRunning && _xSearchQuery)) return;
+    // with a search on, its sentence stays, and the logs that came after it are said (hunt 2026-12-19)
+    if (_xSearchQuery && _xSearchSaid) {
+      const fresh = _logs.filter(l => _newIds.has(l.Id) && !_xListed.has(l.Id)).length;
+      cnt.textContent = _xSearchSaid + (fresh ? ` · ${fresh} new log${fresh === 1 ? '' : 's'} not searched — press Search again` : '');
+      return;
+    }
+    cnt.textContent = `${_logs.length}${_logs.length >= MAX_LOGS ? '+' : ''} log${_logs.length !== 1 ? 's' : ''}`;
   }
 
   // Friendly-error modal — replaces native alert(). Raw error kept in the

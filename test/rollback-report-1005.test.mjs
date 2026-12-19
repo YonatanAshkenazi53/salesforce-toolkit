@@ -94,7 +94,7 @@ describe('the report page', () => {
   it('the records card is always there (object bar, tabs, filter) — never "counts only" and a blank page', () => {
     expect(RB).not.toContain('counts only');
     expect(page).toContain("${!keys.length ? '' : `<div class=\"ds-rec-card ds-rb-records\">");
-    expect(page).toContain("const tabs = _RB_REPORT_TABS.map(t => ({ ...t, n: t.count ? Math.max(Number(s[t.count] || 0), listOf(t.k).length) : listOf(t.k).length }));");
+    expect(page).toContain("const tabs = _RB_REPORT_TABS.map(t => ({ ...t, n: Math.max(t.k === 'failed' ? Number(s.deletedFailed || 0) + Number(s.updatedFailed || 0) : Number(s[t.count] || 0), listOf(t.k).length) }));");
   });
   it('restored records that were not kept are counted, and the page says they cannot be read back', () => {
     expect(page).toContain('a restored record leaves no trace in the org to read them from');

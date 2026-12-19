@@ -408,6 +408,12 @@ async function sftkHistoryUndo(entryId, opts) {
         const first = await sendStep(step.msg);
         const rt = step.retry;
         const err = first && (first.error || first.success === false) ? String(first.error || first.errorMessage || first.message || '') : '';
+        // a delete refused because the record is already gone has nothing left to do: the step's own re-read decides
+        // (hunt 2026-12-19: ↩ Undo of "Trace for …" failed for ever once the trace had been stopped)
+        if (err && /_DELETE$/.test(String(step.msg && step.msg.type)) && step.verify && step.verify.query && (step.verify.count === 0 || step.verify.absent)) {
+          const now = await send({ type: 'SF_QUERY', tooling: !!step.verify.tooling, orgUrl: stepOrg.orgUrl, sid: stepOrg.sid, query: step.verify.query, _suppressError: true, _silentError: true });
+          if (sftkUndoVerifyEval(step.verify, now).ok) { log(`… ${step.describe}: already gone from the org`); return { success: true, alreadyGone: true }; }
+        }
         if (!err || !rt || !rt.msg || !rt.when) return first;
         let hit = false;
         try { hit = new RegExp(String(rt.when), String(rt.flags || 'i')).test(err); } catch (_) { hit = false; }

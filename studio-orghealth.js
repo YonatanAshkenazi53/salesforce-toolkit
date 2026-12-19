@@ -30,7 +30,8 @@
 const OH_STORE_KEY = 'sftk_orghealth';
 const OH_MAX_LINES = 8;
 let _ohOrg = '';          // the org this page is looking at
-let _ohBusy = new Set();  // card ids checking right now
+let _ohBusy = new Set();  // 'org key|card id' checking right now (by card alone, another org's card stood busy: hunt 2026-12-19)
+const _ohBusyIn = orgKey => [..._ohBusy].some(k => k.startsWith(`${orgKey}|`));
 let _ohBudgetToken = 0;
 const _ohInputs = {};     // cardId → the text in its input (cards with `input`)
 
@@ -582,12 +583,13 @@ const OH_CARDS = [
       } catch (_) { remembered = {}; }
       const names = Object.keys(remembered);
       if (!names.length) return sftkOhFlowsOffVerdict({}, null);
-      const lit = names.map(n => `'${String(n).replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`).join(',');
+      // the view's ApiName has no namespace, and a package's flow is remembered as ns__Name (hunt 2026-12-19)
+      const lit = [...new Set(names.map(n => String(n).replace(/^[A-Za-z0-9_]+?__/, '')))].map(n => `'${String(n).replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`).join(',');
       const r = await sendBg({ type: 'SF_QUERY_ALL', orgUrl: sess.orgUrl, sid: sess.sid, tooling: false, _silentError: true,
-        query: `SELECT ApiName, IsActive FROM FlowDefinitionView WHERE ApiName IN (${lit})` });
+        query: `SELECT ApiName, NamespacePrefix, IsActive FROM FlowDefinitionView WHERE ApiName IN (${lit})` });
       if (!r || r.error) throw new Error(r?.error || 'no answer');
-      const now = new Map((r.records || []).map(x => [x.ApiName, !!x.IsActive]));
-      return { ...sftkOhFlowsOffVerdict(remembered, now), fix: { label: 'Open Flow switches', popupTab: 'dependencies' } };
+      const now = new Map((r.records || []).map(x => [(x.NamespacePrefix ? `${x.NamespacePrefix}__` : '') + x.ApiName, !!x.IsActive]));
+      return { ...sftkOhFlowsOffVerdict(remembered, now), fix: { label: 'Open Flow switches', popupTab: 'flows' } };
     },
   },
   {
@@ -603,7 +605,7 @@ const OH_CARDS = [
         query: "SELECT Id, ApiVersion, Status, ManageableState, Definition.DeveloperName, Definition.NamespacePrefix, Definition.ManageableState FROM Flow WHERE Status = 'Active'" });
       const problem = sftkOhReadProblem(r);
       if (problem) throw new Error(problem);
-      return { ...sftkOhApiVerVerdict(max, r.records || []), fix: { label: 'Open ⚙ API versions', popupTab: 'dependencies' } };
+      return { ...sftkOhApiVerVerdict(max, r.records || []), fix: { label: 'Open ⚙ API versions', popupTab: 'flows' } };
     },
   },
   {
@@ -825,7 +827,7 @@ async function _ohSave(orgKey, cardId, result) {
 }
 
 function _ohCardHtml(card, res, ctx) {
-  const busy = _ohBusy.has(card.id);
+  const busy = _ohBusy.has(`${ctx.orgKey}|${card.id}`);
   const tone = res ? (res.error ? 'warn' : res.tone) : '';
   const cls = tone === 'good' ? ' ds-rec-card-good' : tone === 'warn' ? ' ds-rec-card-warn' : tone === 'bad' ? ' ds-rec-card-bad' : '';
   const n = card.calls(ctx);
@@ -868,7 +870,7 @@ async function renderOrgHealth() {
     <div class="ds-rec-card">
       <div class="ds-rec-card-hd"><span class="ds-rec-card-title">Org</span>
         <select id="dsOhOrg" class="ds-select ds-select-sm" style="max-width:340px">${orgs.map(o => `<option value="${esc(o.url)}" ${o.url === _ohOrg ? 'selected' : ''}>${esc(typeof orgOptionLabel === 'function' ? orgOptionLabel(o.url, o.label) : (o.label || o.url))}</option>`).join('')}</select>
-        <button class="ds-btn ds-btn-sm ds-btn-primary" id="dsOhAll" ${!_ohOrg || _ohBusy.size ? 'disabled' : ''}>Check all</button></div>
+        <button class="ds-btn ds-btn-sm ds-btn-primary" id="dsOhAll" ${!_ohOrg || _ohBusyIn(ctx.orgKey) ? 'disabled' : ''}>Check all</button></div>
       <div class="ds-rec-card-line" id="dsOhBudget">≈${total}${plus} API calls for all ${OH_CARDS.length} checks</div>
       ${!orgs.length ? '<div class="ds-rec-card-line">No org is connected yet — open one in a Salesforce tab.</div>' : ''}
     </div>
@@ -885,7 +887,8 @@ function _ohLicFix() {
 function _ohWire(ctx, total, plus, plusN) {
   eid('dsOhOrg')?.addEventListener('change', e => { _ohOrg = e.target.value; renderOrgHealth(); });
   eid('dsOhAll')?.addEventListener('click', async () => {
-    for (const c of OH_CARDS) await _ohCheck(c.id);
+    const org = _ohOrg;
+    for (const c of OH_CARDS) { if (_ohOrg !== org || _currentView !== 'orghealth') break; await _ohCheck(c.id); }   // the org was switched: the rest is not run on the other one
   });
   document.querySelectorAll('[data-oh-check]').forEach(b => b.addEventListener('click', () => _ohCheck(b.dataset.ohCheck)));
   document.querySelectorAll('[data-oh-input]').forEach(i => i.addEventListener('input', () => { _ohInputs[i.dataset.ohInput] = i.value.trim(); }));
@@ -914,11 +917,12 @@ function _ohWire(ctx, total, plus, plusN) {
 
 async function _ohCheck(cardId) {
   const card = OH_CARDS.find(c => c.id === cardId);
-  if (!card || _ohBusy.has(cardId) || !_ohOrg) return;
-  const ctx = _ohCtx(card);
+  if (!card || !_ohOrg) return;
+  const ctx = _ohCtx(card), busyKey = `${ctx.orgKey}|${cardId}`;
+  if (_ohBusy.has(busyKey)) return;
   const sess = await getOrgSession(ctx.orgUrl);
   if (!sess) { showToast(`${orgLabel(ctx.orgUrl)} is not open in a Chrome tab — open it, then check again`, 'warning', 6000); return; }
-  _ohBusy.add(cardId);
+  _ohBusy.add(busyKey);
   _ohRepaint(card, ctx);
   let result;
   try {
@@ -927,7 +931,7 @@ async function _ohCheck(cardId) {
   } catch (e) {
     result = { error: (e && e.message) || String(e), at: new Date().toISOString() };
   }
-  _ohBusy.delete(cardId);
+  _ohBusy.delete(busyKey);
   await _ohSave(ctx.orgKey, cardId, result);
   if (_currentView === 'orghealth' && _ohOrg === ctx.orgUrl) _ohRepaint(card, ctx, result);
 }
@@ -948,7 +952,7 @@ async function _ohRepaint(card, ctx, result) {
     else if (fix.popupTab) chrome.tabs.create({ url: chrome.runtime.getURL(`popup.html?tab=${encodeURIComponent(fix.popupTab)}`) });
   });
   const all = eid('dsOhAll');
-  if (all) all.disabled = !_ohOrg || _ohBusy.size > 0;
+  if (all) all.disabled = !_ohOrg || _ohBusyIn(_ohCtx(card).orgKey);
 }
 
 if (typeof window !== 'undefined') window.renderOrgHealth = renderOrgHealth;

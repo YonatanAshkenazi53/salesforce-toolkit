@@ -251,7 +251,7 @@
           const want = q.get('tab'); let tries = 0;
           const t = setInterval(() => {
             if (document.querySelector(`.tab-btn.active[data-tab="${want}"]`) && !document.getElementById('sftkConfirmGo')) { clearInterval(t); _tab = want; open(want); }
-            else if (++tries > 40) clearInterval(t);
+            else if (++tries > 2400) clearInterval(t);   // ten minutes: the tab opens once an org is logged in, and that can take a while (hunt 2026-12-19)
           }, 250);
         }
       } catch (_) { /* no query string outside the extension page */ }

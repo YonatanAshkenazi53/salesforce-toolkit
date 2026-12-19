@@ -58,7 +58,7 @@ describe('apiver — flows pinned below the org’s release', () => {
     expect(SRC).toContain("path: 'services/data/'");
     expect(SRC).toContain("SELECT Id, ApiVersion, Status, ManageableState, Definition.DeveloperName, Definition.NamespacePrefix, Definition.ManageableState FROM Flow WHERE Status = 'Active'");
     expect(SRC).toContain('sftkApiVerMax(v)');
-    expect(SRC).toContain("fix: { label: 'Open ⚙ API versions', popupTab: 'dependencies' }");
+    expect(SRC).toContain("fix: { label: 'Open ⚙ API versions', popupTab: 'flows' }");
     expect(SRC).toMatch(/id: 'apiver'[\s\S]*?calls: \(\) => 2,/);
     expect(SRC).toContain("throw new Error('the org listed no API versions')");
   });

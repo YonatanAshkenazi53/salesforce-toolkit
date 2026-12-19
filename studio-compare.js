@@ -121,6 +121,7 @@ async function renderOrgCompare() {
     if (!btn) return;
     const s = srcSel?.value, t = tgtSel?.value;
     btn.disabled = !s || !t || s === t || _orgCompareState.running;
+    btn.textContent = _orgCompareState.running ? '⏳ Comparing…' : '▶ Compare';
   }
   updateRunBtn();
 
@@ -195,6 +196,7 @@ async function _ocRefreshObjectList() {
         type: 'SF_REST_GET', orgUrl: sess.orgUrl, sid: sess.sid,
         path: `services/data/${'v62.0'}/sobjects`
       });
+      if (!res || res.error || !Array.isArray(res.sobjects)) throw new Error((res && res.error) || 'the org did not answer');   // sendBg never rejects: an unread list was shown as an empty one (hunt 2026-12-19)
       const objs = (res?.sobjects || [])
         .filter(o => o.queryable && o.createable && !o.deprecatedAndHidden)
         .map(o => ({ name: o.name, label: o.label || o.name, custom: !!o.custom }))
@@ -202,7 +204,8 @@ async function _ocRefreshObjectList() {
       _orgCompareState.availableObjects = objs;
     } catch (e) {
       const fe = sftkFriendlyError(e?.message || e);
-      listEl.innerHTML = `<div class="ds-oc-empty" title="${esc(fe.raw)}">Failed to load objects: ${esc(fe.message)}${fe.hint ? ` — ${esc(fe.hint)}` : ''}</div>`;
+      listEl.innerHTML = `<div class="ds-oc-empty" title="${esc(fe.raw)}">Failed to load objects: ${esc(fe.message)}${fe.hint ? ` — ${esc(fe.hint)}` : ''} <button class="ds-btn ds-btn-xs" id="dsOCObjAgain">↻ Try again</button></div>`;
+      eid('dsOCObjAgain')?.addEventListener('click', () => _ocRefreshObjectList());
       return;
     }
   }
@@ -307,7 +310,8 @@ async function runOrgCompare() {
 
   _orgCompareState.running = false;
   _orgCompareState.lastRunAt = new Date().toISOString();
-  if (btn) { btn.disabled = false; btn.textContent = '▶ Compare'; }
+  // the page may have been drawn again meanwhile: the button that is on it now (hunt 2026-12-19)
+  { const b = eid('dsOCRun'), s2 = eid('dsOCSrc')?.value, t2 = eid('dsOCTgt')?.value; if (b) { b.disabled = !s2 || !t2 || s2 === t2; b.textContent = '▶ Compare'; } }
   _ocRenderResults();
   showToast(`Org Compare complete — ${toRun.length} object(s)`, 'success', 3500);
 

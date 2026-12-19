@@ -1356,7 +1356,7 @@ let _flowInterviews = { byVersion: {}, error: null, at: 0 };
 async function loadFlowInterviews() {
   _flowInterviews = { byVersion: {}, error: null, at: 0 };
   if (!orgUrl || !sid) return;
-  const r = await sendBg({ type: 'SF_REST_QUERY', orgUrl, sid, _suppressError: true, query: SFTK_FLOW_INTERVIEW_SOQL });
+  const r = await sendBg({ type: 'SF_QUERY_ALL', tooling: false, orgUrl, sid, _suppressError: true, query: SFTK_FLOW_INTERVIEW_SOQL });
   if (!r || r.error) _flowInterviews.error = (r && r.error) || 'no answer';
   else _flowInterviews = { byVersion: sftkFlowInterviewsByVersion(r.records || []), error: null, at: Date.now() };
   if (document.getElementById('flowList')?.style.display !== 'none') renderFlowList();
@@ -1478,7 +1478,7 @@ function _flowTypePaint(counts) {
     b.textContent = `${b.dataset.label} ${n.toLocaleString('en-US')}`;
     b.classList.toggle('active', on); b.setAttribute('aria-selected', on ? 'true' : 'false');
     b.classList.toggle('flow-type-none', !n && k !== 'all');
-    if (k === 'other' || k === 'process' || k === 'wfrule') b.style.display = n ? '' : 'none';
+    if (k === 'other' || k === 'process' || k === 'wfrule') b.style.display = n || (k === 'wfrule' && _wfRulesNote) ? '' : 'none';
   });
 }
 
@@ -1591,6 +1591,13 @@ function renderFlowList() {
       for (const it of g.items) list.appendChild(it.el);
     }
   } else for (const it of items) list.appendChild(it.el);
+  // the workflow rules could not be read: said in the list, not as an org without any (hunt 2026-12-19)
+  const wfNote = _wfRulesNote && !OWN_PKG && !_flowUses && (_flowTypeFilter === 'all' || _flowTypeFilter === 'wfrule') ? _wfRulesNote : '';
+  if (wfNote && visibleCount > 0) {
+    const el = document.createElement('div');
+    el.setAttribute('role', 'status'); el.style.cssText = 'padding:8px 12px;font-size:12px;opacity:.85'; el.textContent = `⚠ ${wfNote}`;
+    list.prepend(el);
+  }
 
   list.style.display = visibleCount > 0 ? '' : 'none';
   emptyState.style.display = visibleCount === 0 && sortedLabels.length > 0 ? '' : 'none';
@@ -1673,6 +1680,11 @@ function setupFlowDepTools() {
 const SFTK_WF_ACTIVE_MAX = 150;
 let _wfRules = null;      // null = not read · [] = none or could not be read
 let _wfRulesNote = '';
+// PURE. What the list says when the workflow rules could not be read: why, and what to do.
+function sftkWfRulesNote(err) {
+  const why = String(err || '').trim().slice(0, 160);
+  return `The workflow rules could not be listed${why ? ` (${why})` : ''}. Press 🔄 Refresh flows to read them again; if it stays, check that your user has View Setup and Configuration.`;
+}
 // PURE. One Tooling WorkflowRule row (+ its Metadata read, when there is one) → the list's row.
 function sftkWfRuleRow(r, meta) {
   const full = (meta && meta.FullName) || '';
@@ -1697,9 +1709,9 @@ async function loadWorkflowRules(url, s) {
   try {
     const q = await sendBg({ type: 'SF_QUERY_ALL', tooling: true, orgUrl: url, sid: s, _suppressError: true, _silentError: true,
       query: 'SELECT Id, Name, TableEnumOrId, NamespacePrefix, ManageableState FROM WorkflowRule' });
-    if (!q || q.error || !Array.isArray(q.records)) { if (url === orgUrl) { _wfRules = []; _wfRulesNote = 'The workflow rules could not be listed.'; } return; }
+    if (!q || q.error || !Array.isArray(q.records)) { if (url === orgUrl) { _wfRules = []; _wfRulesNote = sftkWfRulesNote((q && q.error) || ''); renderFlowList(); } return; }
     recs = q.records;
-  } catch (_) { if (url === orgUrl) { _wfRules = []; _wfRulesNote = 'The workflow rules could not be listed.'; } return; }
+  } catch (e) { if (url === orgUrl) { _wfRules = []; _wfRulesNote = sftkWfRulesNote((e && e.message) || ''); renderFlowList(); } return; }
   const metaById = {};
   const ask = recs.slice(0, SFTK_WF_ACTIVE_MAX);
   let at = 0;
@@ -2410,11 +2422,12 @@ async function checkAndWarnInterviews(selected) {
   const ids = [...new Set(selected.flatMap(f => { const s = String(f.Id); return s.length === 18 ? [s, s.substring(0, 15)] : [s]; }))].map(x => `'${x}'`).join(',');
   try {
     const result = await sendBg({
-      type: 'SF_REST_QUERY',
+      type: 'SF_QUERY_ALL', tooling: false,   // every page: 2,000 were read and the rest refused the delete (hunt 2026-12-19)
       orgUrl,
       sid,
       query: `SELECT Id, Name, InterviewLabel, InterviewStatus, CurrentElement, CreatedDate, FlowVersionViewId FROM FlowInterview WHERE FlowVersionViewId IN (${ids})`
     });
+    if (result.incomplete) result.error = `only ${result.incomplete.got} of ${result.incomplete.expected} arrived`;
     if (result.error) {
       // Audit C7 finding: this used to fail OPEN silently — deletion went
       // ahead with no interview warning at all. Still proceed (the check is
@@ -3391,6 +3404,7 @@ async function performRestore(backup) {
   const versionsQ = `SELECT Id, VersionNumber, Status FROM Flow WHERE Definition.DeveloperName = '${safeName}'`;
   const beforeQ = await sendBg({ type: 'SF_QUERY', orgUrl, sid, tooling: true, _suppressError: true, query: versionsQ });
   const beforeMax = sftkFlowRestoreMaxVersion(beforeQ);
+  const beforeIds = beforeQ && !beforeQ.error && Array.isArray(beforeQ.records) ? beforeQ.records.map(r => r.Id) : [];
 
   const result = await window.sftkDeployFlowMetadata(orgUrl, sid, fullName, f.Metadata, 'Draft');
 
@@ -3400,7 +3414,7 @@ async function performRestore(backup) {
   // The write discipline (sftk-write.js): the deploy above is the write —
   // this re-read is the verify (one Tooling query).
   const q = await sendBg({ type: 'SF_QUERY', orgUrl, sid, tooling: true, _suppressError: true, query: versionsQ });
-  const found = sftkFlowRestoreVerify(q, beforeMax);
+  const found = sftkFlowRestoreVerify(q, beforeMax, beforeIds);
   if (!found.ok) throw new Error(found.text);
   result.restoredVersion = found.version;
   return result;
@@ -3415,12 +3429,17 @@ function sftkFlowRestoreMaxVersion(q) {
 }
 // PURE. Did the restore land? ok when the re-read shows a Draft newer than
 // every version held before; the text says what was seen otherwise.
-function sftkFlowRestoreVerify(q, beforeMax) {
+// A Draft that was the newest version is saved OVER: it keeps its number under a new Id, so a Draft whose Id was not
+// there before the deploy is this restore too (hunt 2026-12-19).
+function sftkFlowRestoreVerify(q, beforeMax, beforeIds) {
   if (!q || q.error) return { ok: false, text: `The restore was accepted by Salesforce, but the org could not be re-read to confirm it${q && q.error ? ` (${q.error})` : ''} — check Flow Builder before relying on it.` };
   const rows = Array.isArray(q.records) ? q.records : [];
   const drafts = rows.filter(r => r && String(r.Status) === 'Draft').map(r => Number(r.VersionNumber) || 0);
   const newer = drafts.filter(v => v > (Number(beforeMax) || 0));
   if (newer.length) return { ok: true, version: Math.max(...newer) };
+  const had = new Set((beforeIds || []).map(x => String(x).slice(0, 15)));
+  const over = had.size ? rows.filter(r => r && r.Id && String(r.Status) === 'Draft' && !had.has(String(r.Id).slice(0, 15))).map(r => Number(r.VersionNumber) || 0) : [];
+  if (over.length) return { ok: true, version: Math.max(...over) };
   if (drafts.length) return { ok: false, text: `The restore was accepted by Salesforce, but the only Draft the org shows (v${Math.max(...drafts)}) is not newer than what it held before (v${beforeMax}) — check Flow Builder before relying on it.` };
   return { ok: false, text: 'The restore was accepted by Salesforce, but the org shows no Draft version of this flow on re-read — check Flow Builder before relying on it.' };
 }

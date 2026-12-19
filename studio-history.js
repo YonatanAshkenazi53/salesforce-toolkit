@@ -38,16 +38,17 @@ function histFieldContext(fields) {
 // Totals across BOTH summary shapes: transfer (created/failed) and
 // reconcile (inserted/updated/deleted/pulled + per-DML *Failed).
 function histRunTotals(entry) {
-  const t = { created: 0, updated: 0, deleted: 0, pulled: 0, failed: 0, notProcessed: 0, viaBulk: false };
+  const t = { created: 0, updated: 0, updatedSource: 0, deleted: 0, pulled: 0, failed: 0, notProcessed: 0, viaBulk: false };
   for (const s of Object.values((entry && entry.summary) || {})) {
     if (!s || typeof s !== 'object') continue;
     t.created += (s.created || 0) + (s.inserted || 0);
     t.updated += (s.updated || 0) + (s.updatedSource || 0) + (s.relinked || 0) + (s.overwritten || 0);
+    t.updatedSource += s.updatedSource || 0;   // part of `updated`, told apart in the sentence: it was written into the source
     t.deleted += s.deleted || 0;
     t.pulled  += s.pulled || 0;
     t.failed  += (s.failed || 0) + (s.insertedFailed || 0) + (s.updatedFailed || 0) +
                  (s.deletedFailed || 0) + (s.pulledFailed || 0) + (s.updatedSourceFailed || 0) +
-                 (s.connectFailed || 0) + (s.relinkFailed || 0) + (s.overwriteFailed || 0) + (s.deleteFailed || 0);
+                 (s.connectFailed || 0) + (s.relinkFailed || 0) + (s.overwriteFailed || 0) + (s.overwrittenFailed || 0) + (s.deleteFailed || 0);
     t.notProcessed += s.notProcessed || 0;
     if (s.viaBulk) t.viaBulk = true;
   }
@@ -531,7 +532,9 @@ function _histSentence(run) {
     if (t.updated) parts.push(`restored ${t.updated.toLocaleString('en-US')} record${t.updated === 1 ? '' : 's'} it had overwritten`);
   } else {
     if (t.created) parts.push(`inserted ${t.created.toLocaleString('en-US')}`);
-    if (t.updated) parts.push(`updated ${t.updated.toLocaleString('en-US')}`);
+    const inSrc = t.updatedSource || 0;
+    if (t.updated - inSrc > 0) parts.push(`updated ${(t.updated - inSrc).toLocaleString('en-US')}`);
+    if (inSrc) parts.push(`updated ${inSrc.toLocaleString('en-US')} in ${src}`);
     if (t.deleted) parts.push(`deleted ${t.deleted.toLocaleString('en-US')}`);
     if (t.pulled)  parts.push(`pulled ${t.pulled.toLocaleString('en-US')} into ${src}`);
   }
@@ -707,7 +710,7 @@ function renderHistory() {
                 if (s.updatedSource) parts.push(`<span class="ds-rec-tag ds-rec-tag-pull">← ${s.updatedSource} updated in source</span>`);
                 if (s.pulled)        parts.push(`<span class="ds-rec-tag ds-rec-tag-pull">← ${s.pulled} pulled</span>`);
                 if (s.deleted)       parts.push(`<span class="ds-rec-tag ds-rec-tag-del">${s.deleted} deleted${s.deleteMode === 'hard' ? ' (hard)' : ''}</span>`);
-                const failTot = (s.insertedFailed || 0) + (s.updatedFailed || 0) + (s.deletedFailed || 0) + (s.pulledFailed || 0) + (s.updatedSourceFailed || 0) + (s.connectFailed || 0) + (s.relinkFailed || 0);
+                const failTot = (s.insertedFailed || 0) + (s.updatedFailed || 0) + (s.deletedFailed || 0) + (s.pulledFailed || 0) + (s.updatedSourceFailed || 0) + (s.connectFailed || 0) + (s.relinkFailed || 0) + (s.overwrittenFailed || 0);
                 if (failTot)    parts.push(`<span class="ds-rec-tag ds-rec-tag-fail">${failTot} failed</span>`);
                 if (s.notProcessed) parts.push(`<span class="ds-rec-tag ds-rec-tag-fail" title="The Bulk job was aborted when the run was cancelled — these records were not confirmed written.">${s.notProcessed} not confirmed</span>`);
                 if (s.personContactsSkipped) parts.push(`<span class="ds-rec-tag" title="Salesforce creates the Contact behind each Person Account together with the Account and refuses a second one — these were left out on purpose.">👤 ${s.personContactsSkipped} Person Account contact(s) left out</span>`);
@@ -783,7 +786,7 @@ function renderHistory() {
                 // reads as a partial run (load test 2026-08-18: user
                 // "inserted only 200" over a fully successful 1,850-row job).
                 const written = (s.created || 0) + (s.inserted || 0) + (s.updated || 0)
-                  + (s.overwritten || 0) + (s.relinked || 0) + (s.pulled || 0);
+                  + (s.overwritten || 0) + (s.relinked || 0);   // pulled records are in the source, not in this list
                 const capNote = written > s.targetRecords.length
                   ? ` (first ${s.targetRecords.length} listed)` : '';
                 out.push(`
@@ -800,9 +803,10 @@ function renderHistory() {
               // rollbacks touch the source too) — link there, not blindly to the target.
               const failBase = s.orgUrl ? String(s.orgUrl).replace(/\/+$/, '') : tgtBase;
               if (failBase && s.failedRecords?.length) {
+                const failedN = Math.max(s.failedRecords.length, (s.updatedFailed || 0) + (s.overwrittenFailed || 0) + (isRollback ? (s.deletedFailed || 0) : 0));
                 out.push(`
               <details class="ds-history-links ds-history-links-failed">
-                <summary>✗ ${esc(obj)}: ${s.failedRecords.length} failed ${isRollback ? 'rollback write(s)' : 'update(s)'} — open in ${esc(orgLabel(failBase))}</summary>
+                <summary>✗ ${esc(obj)}: ${failedN} failed ${isRollback ? 'rollback write(s)' : 'update(s)'} — open in ${esc(orgLabel(failBase))}${failedN > s.failedRecords.length ? ` (first ${s.failedRecords.length} listed)` : ''}</summary>
                 <div class="ds-history-links-list">
                   ${s.failedRecords.map(fr =>
                     `<a href="${esc(failBase)}/${esc(fr.id)}" target="_blank" rel="noopener" title="${esc(fr.error || '')}">${esc(fr.label || fr.id)}</a>`

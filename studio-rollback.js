@@ -186,7 +186,7 @@ function _rbRenderPlan() {
   const n = v => Number(v || 0).toLocaleString('en-US');
   const cell = (it, k, val, cls) => `<td class="ds-dep-num ${val ? (cls || '') : 'ds-dep-muted'}" data-rb-obj="${esc(it.key)}" data-rb-tab="${k}" title="Show these records">${n(val)}</td>`;
   const tableRows = items.map(it => it.refused
-    ? `<tr><td><button class="ds-dep-objlink" data-rb-obj="${esc(it.key)}" data-rb-tab="del">${esc(it.key)}</button></td><td colspan="6" class="ds-dep-muted">❌ refused: ${esc(it.refused)} — not touched</td></tr>`
+    ? `<tr><td>${esc(it.key)}</td><td colspan="6" class="ds-dep-muted">❌ refused: ${esc(it.refused)} — not touched.${/^(read|count)/.test(it.refused) ? ` Open ${esc(orgLabel(it.leg.orgUrl))} in a Chrome tab, then press ↩ Roll back on the History card again.` : ''}</td></tr>`
     : `<tr>
         <td><button class="ds-dep-objlink" data-rb-obj="${esc(it.key)}" data-rb-tab="del">${esc(it.key)}</button></td>
         ${cell(it, 'del', it.scoped.created.length, 'ds-dep-n-ext')}${cell(it, 'res', it.scoped.changed.length, 'ds-dep-n-chg')}${cell(it, 'kept', (it.keptIds || []).length + (it.personIds || []).length)}${cell(it, 'later', (it.scoped.createdLater || 0) + (it.scoped.changedLater || 0))}${cell(it, 'gone', it.p.goneCount)}<td class="ds-dep-num ds-dep-muted">${n(it.p.unchanged)}</td>
@@ -237,7 +237,13 @@ function _rbRenderPlan() {
   { const pl = eid('dsRbPrepLog'); for (const [i, m, c] of me.prepLines) _rbLogRow(pl, i, m, c); }
   document.querySelectorAll('[data-rb-obj]').forEach(el => el.addEventListener('click', () => {
     me.objKey = el.dataset.rbObj; me.tab = el.dataset.rbTab || me.tab; me.filter = ''; me.window = SFTK_RB_WINDOW;
-    renderRollback();
+    // while the rollback runs and after it ended only the list is drawn again: drawing the page wiped its log and its
+    // result, and offered ↩ Roll back on a plan already carried out (hunt 2026-12-19)
+    const it = (me.executing || me.result) ? ctx.plan.find(x => x.key === me.objKey && !x.refused) : null;
+    if (it) {
+      document.querySelectorAll('.ds-dep-objbar [data-rb-obj]').forEach(b => b.classList.toggle('ds-dep-objbtn-on', b.dataset.rbObj === me.objKey));
+      _rbPaintList(it);
+    } else renderRollback();
     eid('dsRbList')?.scrollIntoView({ block: 'nearest' });
   }));
   eid('dsRbGo')?.addEventListener('click', _rbGo);
@@ -261,9 +267,9 @@ function _rbPaintList(it) {
   const on = r => me.tab === 'del' ? sel.del.has(r.id) : me.tab === 'res' ? sel.res.has(r.id) : me.tab === 'kept' ? sel.force.has(r.id) : me.tab === 'later' ? sel.part.has(r.id) : false;
   const rowHtml = r => {
     const ctl = selectable
-      ? `<input type="checkbox" class="ds-dep-cb" data-rb-pick="${me.tab}|${esc(r.id)}" ${on(r) ? 'checked' : ''} ${me.executing ? 'disabled' : ''} aria-label="${me.tab === 'del' ? 'delete' : 'restore'} ${esc(r.name)}">`
-      : (me.tab === 'kept' && r.forceable ? `<input type="checkbox" class="ds-dep-cb" data-rb-pick="force|${esc(r.id)}" ${on(r) ? 'checked' : ''} ${me.executing ? 'disabled' : ''} title="Delete anyway — I checked what hangs under it" aria-label="delete anyway ${esc(r.name)}">`
-        : me.tab === 'later' && r.partable ? `<input type="checkbox" class="ds-dep-cb" data-rb-pick="part|${esc(r.id)}" ${on(r) ? 'checked' : ''} ${me.executing ? 'disabled' : ''} title="Restore the fields nobody touched — the fields changed since the run stay as they are" aria-label="restore the fields nobody touched on ${esc(r.name)}">` : '<span></span>');
+      ? `<input type="checkbox" class="ds-dep-cb" data-rb-pick="${me.tab}|${esc(r.id)}" ${on(r) ? 'checked' : ''} ${me.executing || me.result ? 'disabled' : ''} aria-label="${me.tab === 'del' ? 'delete' : 'restore'} ${esc(r.name)}">`
+      : (me.tab === 'kept' && r.forceable ? `<input type="checkbox" class="ds-dep-cb" data-rb-pick="force|${esc(r.id)}" ${on(r) ? 'checked' : ''} ${me.executing || me.result ? 'disabled' : ''} title="Delete anyway — I checked what hangs under it" aria-label="delete anyway ${esc(r.name)}">`
+        : me.tab === 'later' && r.partable ? `<input type="checkbox" class="ds-dep-cb" data-rb-pick="part|${esc(r.id)}" ${on(r) ? 'checked' : ''} ${me.executing || me.result ? 'disabled' : ''} title="Restore the fields nobody touched — the fields changed since the run stay as they are" aria-label="restore the fields nobody touched on ${esc(r.name)}">` : '<span></span>');
     const mid = `<span class="ds-rec-pnote ${me.tab === 'kept' || me.tab === 'later' ? 'ds-rec-pnote-unknown' : ''}">${esc(r.note)}</span>${me.tab === 'kept' && r.forceable ? ' <span class="ds-rec-pnote">tick = delete anyway</span>' : ''}`;
     const tail = me.tab === 'later' && r.part && r.part.fields.length
       ? `<button class="ds-dep-link" data-rb-fields="${esc(r.id)}" title="Field by field: the value before the run, what the run wrote, the value now, and what a restore in part would do">▸ field by field</button> <span class="ds-dep-open"><a href="${_rbRecUrl(org, r.id)}" target="_blank" rel="noopener">open ↗</a></span>`
@@ -276,9 +282,9 @@ function _rbPaintList(it) {
   };
   const nAll = rows.length.toLocaleString('en-US');
   const partRows = me.tab === 'later' ? rows.filter(r => r.partable) : [];
-  const bulk = selectable && rows.length && !me.executing
+  const bulk = selectable && rows.length && !me.executing && !me.result
     ? `<button class="ds-btn ds-btn-xs" data-rb-bulk="all">✓ All ${nAll}</button><button class="ds-btn ds-btn-xs" data-rb-bulk="none">✗ None</button>`
-    : partRows.length && !me.executing
+    : partRows.length && !me.executing && !me.result
     ? `<button class="ds-btn ds-btn-xs" data-rb-bulk="all" title="Tick every edited record listed here that has a field nobody touched">↩ Restore the fields nobody touched — all ${partRows.length.toLocaleString('en-US')}</button><button class="ds-btn ds-btn-xs" data-rb-bulk="none">Leave all alone</button>` : '';
   // 2026-12-11: the Left alone tab says what it offers, in numbers, before anything is ticked — and what it cannot judge.
   const pp = it.part;
@@ -362,12 +368,12 @@ function _rbRefreshFoot() {
   const orgs = (_rb.ctx.legs || []).map(l => orgLabel(l.orgUrl)).join(' + ');
   const foot = _rbFootText(t, orgs);
   const s = eid('dsRbSummary'); if (s) s.innerHTML = foot.summary;
-  const go = eid('dsRbGo'); if (go) { go.disabled = !t.any || _rb.executing; go.textContent = foot.go; }
+  const go = eid('dsRbGo'); if (go && !_rb.result) { go.disabled = !t.any || _rb.executing; go.textContent = foot.go; }
 }
 
 // ── the one confirmation, then the run ──────────────────────────────────────
 async function _rbGo() {
-  const me = _rb; const ctx = me.ctx; if (!ctx || me.executing) return;
+  const me = _rb; const ctx = me.ctx; if (!ctx || me.executing || me.result) return;
   const picks = _rbPicks(); const t = _rbTotals(); if (!t.any) return;
   const n = v => Number(v || 0).toLocaleString('en-US');
   const lines = ctx.plan.filter(it => !it.refused).map(it => {
@@ -494,7 +500,7 @@ function _rbRenderReport() {
   const fromBin = missing && binNow && binNow.state === 'done';
   const stored = { deleted: s.deletedRecords || [], restored: s.restoredRecords || [], failed: s.failedRecords || [] };
   const listOf = k => (k === 'deleted' && fromBin) ? binNow.rows : stored[k];
-  const tabs = _RB_REPORT_TABS.map(t => ({ ...t, n: t.count ? Math.max(Number(s[t.count] || 0), listOf(t.k).length) : listOf(t.k).length }));
+  const tabs = _RB_REPORT_TABS.map(t => ({ ...t, n: Math.max(t.k === 'failed' ? Number(s.deletedFailed || 0) + Number(s.updatedFailed || 0) : Number(s[t.count] || 0), listOf(t.k).length) }));
   if (!tabs.some(t => t.k === me.tab)) me.tab = 'deleted';
   const tab = tabs.find(t => t.k === me.tab);
   const q = (me.filter || '').trim().toLowerCase();

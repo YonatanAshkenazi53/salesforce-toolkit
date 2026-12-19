@@ -286,6 +286,10 @@ async function _faLoadFields() {
   _faLoadedAt  = new Date().toISOString();
   if (!_faFields.length) {
     showToast(`${obj} has no custom fields`, 'info');
+    // the table of the object loaded before stayed here, with buttons that asked about this one (hunt 2026-12-19)
+    const body = eid('faBody');
+    if (body) body.innerHTML = `<div class="ds-subtext">${esc(obj)} has no custom fields in ${esc(orgLabel(org))}, so there is nothing to audit. Pick another object above.</div>`;
+    for (const b of ['faScan', 'faCrossBtn']) eid(b)?.style.setProperty('display', 'none');
     faRenderStamp();
     return;
   }
@@ -479,7 +483,9 @@ async function _faScanDeps(fieldApi, btn) {
   if (btn) { btn.disabled = true; btn.textContent = '⏳'; }
   const f = _faFields.find(x => x.api === fieldApi);
   try {
-    const dev = fieldApi.replace(/__c$/i, '');
+    // a package's field: Tooling holds its name without the namespace (hunt 2026-12-19)
+    const full = fieldApi.replace(/__c$/i, ''), cut = full.indexOf('__');
+    const dev = cut > 0 ? full.slice(cut + 2) : full, ns = cut > 0 ? full.slice(0, cut) : '';
     // TableEnumOrId is the API name for STANDARD objects but the raw 01I id
     // for CUSTOM objects — resolve via EntityDefinition when needed.
     let tableKey = obj;
@@ -490,7 +496,7 @@ async function _faScanDeps(fieldApi, btn) {
       tableKey = (ent.records || [])[0]?.DurableId || obj;
     }
     const idRes = await sendBg({ type: 'SF_QUERY', orgUrl: sess.orgUrl, sid: sess.sid, tooling: true,
-      query: `SELECT Id FROM CustomField WHERE DeveloperName = ${soqlStrLit(dev)} AND TableEnumOrId = ${soqlStrLit(tableKey)}` });
+      query: `SELECT Id FROM CustomField WHERE DeveloperName = ${soqlStrLit(dev)} AND NamespacePrefix = ${ns ? soqlStrLit(ns) : 'null'} AND TableEnumOrId = ${soqlStrLit(tableKey)}` });
     if (idRes.error) throw new Error(`CustomField lookup failed: ${idRes.error}`);
     const fid = (idRes.records || [])[0]?.Id;
     if (!fid) throw new Error(`no CustomField record found for ${obj}.${fieldApi} (Tooling API)`);
