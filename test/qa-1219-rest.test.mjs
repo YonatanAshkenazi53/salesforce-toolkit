@@ -154,3 +154,23 @@ describe('texts', () => {
     for (const f of readdirSync(dir).filter(x => x.endsWith('.mjs'))) expect(readFileSync(new URL(f, dir), 'utf8'), f).not.toContain("'#fcScope [data-scope");
   });
 });
+
+describe('the full text scan, as seen live on 2026-12-19', () => {
+  const S = extractFunctions('sftk-sweep.js', ['sftkSweepNothingThere', 'sftkSweepCompare']);
+  it('an object nobody can customise is not a part that was missed; any other refusal still is', () => {
+    expect(S.sftkSweepNothingThere("Can't retrieve non-customizable CustomObject named: FlowOrchestration")).toBe(true);
+    expect(S.sftkSweepNothingThere("Entity of type 'Report' named 'B/r2' cannot be found")).toBe(false);
+    expect(FC).toContain('s.total -= none;');
+  });
+  it('search layouts and labels the scan already lists are not listed again by hand', () => {
+    const by = () => ({ SearchLayout: { items: [{ component: 'Animal__c' }, { component: 'Other__c' }] }, CustomLabel: { items: [{ component: 'CustomLabels' }] } });
+    const scan = [{ type: 'SearchLayout', name: 'Lookup dialog' }, { type: 'CustomLabel', name: 'Hint — its text names Animal__c.Name__c' }];
+    const a = by(); expect(S.sftkSweepCompare(a, scan, 'Animal__c')).toEqual({ known: 2, fresh: 1 });
+    expect(a.SearchLayout.items[1].inScan).toBe(false);
+    expect(S.sftkSweepCompare(by(), [], 'Animal__c')).toEqual({ known: 0, fresh: 3 });
+  });
+  it('Salesforce’s words are read as text', () => {
+    const { sfMdText } = extractFunctions('background.js', ['sfMdText']);
+    expect(sfMdText('Can&apos;t retrieve &amp;lt; &#39;x&#39;')).toBe("Can't retrieve &lt; 'x'");
+  });
+});

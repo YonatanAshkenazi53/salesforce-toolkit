@@ -874,6 +874,9 @@ function sftkSweepRun(files, forms) {
 // objApi: the picked object. The index names a rule without its object ("Status_Required"), so such a row stands for
 // ONE rule: the picked object's own first, then another object's. It hid Contact.Status_Required behind
 // Account.Status_Required (release review 2026-12-19).
+// PURE. Is this the answer for a standard object nobody can customise ("Can't retrieve non-customizable CustomObject
+// named: X")? There is no file of it to read.
+function sftkSweepNothingThere(problem) { return /non-customizable CustomObject/i.test(String(problem || '')); }
 function sftkSweepCompare(byType, scanItems, objApi) {
   const alias = { ValidationRuleInactive: 'ValidationRule', ProcessBuilder: 'Flow', CustomMetadataText: 'CustomMetadataRecord', LwcMarkup: 'LightningComponentBundle', LayoutRelatedList: 'Layout',
     // the scan's own "names the field as text" kinds: the same component (release review 2026-12-19)
@@ -895,6 +898,9 @@ function sftkSweepCompare(byType, scanItems, objApi) {
   const fits = (x, k) => x.n === k || (x.loose && (starts(x.n, k) || starts(k, x.n)));
   const ownPre = objApi ? `${String(objApi).toLowerCase()}.` : '';
   const isPicked = it => !!ownPre && String(it.component || '').toLowerCase().startsWith(ownPre);
+  // the scan lists these two in smaller pieces than the files are: a search layout per place (Tab, Lookup dialog) where the
+  // file is the object's, and a label each where the file is every label (live 2026-12-19: listed twice, "by hand" below)
+  const whole = (ty, it) => !!(names[ty] && names[ty].length) && (ty === 'CustomLabel' || (ty === 'SearchLayout' && !!objApi && String(it.component || '').toLowerCase() === String(objApi).toLowerCase()));
   const all = Object.entries(byType || {}).flatMap(([type, t]) => t.items.map(it => [alias[type] || type, it]));
   let known = 0, fresh = 0;
   for (const own of [true, false]) {
@@ -902,7 +908,7 @@ function sftkSweepCompare(byType, scanItems, objApi) {
       if (isPicked(it) !== own) continue;
       const c = String(it.component || ''), full = norm(c);
       const cut = [c.includes('.') ? c.slice(c.indexOf('.') + 1) : c, c.includes('/') ? c.slice(c.lastIndexOf('/') + 1) : c].map(norm).filter(k => k !== full);
-      it.inScan = (names[ty] || []).some(x => fits(x, full));
+      it.inScan = whole(ty, it) || (names[ty] || []).some(x => fits(x, full));
       if (!it.inScan) {
         const row = (names[ty] || []).find(x => (x.used == null || x.used === full) && cut.some(k => fits(x, k)));
         if (row) { row.used = full; it.inScan = true; }

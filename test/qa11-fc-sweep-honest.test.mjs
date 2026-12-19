@@ -20,6 +20,7 @@ function harness(over) {
     sftkSweepChunks: listed => [Object.entries(listed).map(([name, members]) => ({ name, members }))],
     sftkSweepRun: files => ({ byType: {}, hits: [], filesRead: files.size, filesWithHits: 0 }),
     sftkSweepCompare: () => ({ known: 0, fresh: 0 }),
+    sftkSweepNothingThere: p => /non-customizable CustomObject/i.test(p),
     sftkBase64ToBytes: x => x, sftkUnzip: async () => new Map([['unpackaged/reports/A/r1.report', '<Report/>']]),
     TYPE_CFG: { ApexClass: { sev: 'blocker' } }, sftkSweepJoinKind: t => t,
     sftkSweepIdQuery: (kind, name) => `SELECT Id FROM ${kind} WHERE Name = '${name}'`,
@@ -116,6 +117,12 @@ describe('finding 35 — a retrieve that was not really read', () => {
     expect(note).toContain('Report: ');   // the retrieve is named, though the line on screen was cleared by then
     expect(note).toContain("named 'B/r2' cannot be found");
     expect(note).toContain('NOT read');
+  });
+  it('a standard object nobody can customise is not a missed part: the scan ends done, with a line that says so', async () => {
+    const messages = [{ file: 'unpackaged/package.xml', problem: "Can't retrieve non-customizable CustomObject named: FlowOrchestration" }];
+    const { s } = await sweep({ status: { done: true, status: 'Succeeded', zipBase64: 'UEs=', messages } });
+    expect(s).toMatchObject({ leftOut: 0, done: 3, total: 3, status: 'done' });
+    expect(s.notes.some(n => n.startsWith('1 standard object cannot be customised and holds no metadata'))).toBe(true);
   });
   it('more than three left out: the first three and the count of the rest', async () => {
     const messages = [1, 2, 3, 4, 5].map(i => ({ file: `f${i}`, problem: `p${i}` }));

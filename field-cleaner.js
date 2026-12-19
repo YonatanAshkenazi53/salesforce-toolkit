@@ -5021,7 +5021,11 @@ const FieldCleaner = (() => {
       if (!r) continue;
       if (r.status !== 'Succeeded' || !r.zipBase64) { s.notes.push(`${s.current}: the retrieve ${r.status === 'Failed' ? 'failed' : 'ended without a zip'}${r.errorMessage ? ` — ${_feText(r.errorMessage)}` : ''}; ${n} NOT read.`); continue; }
       // a retrieve that succeeds can still leave members out: Salesforce names each one with its reason
-      const out = (Array.isArray(r.messages) ? r.messages : []).filter(m => m && (m.file || m.problem));
+      const said = (Array.isArray(r.messages) ? r.messages : []).filter(m => m && (m.file || m.problem));
+      // Salesforce lists standard objects nobody can customise and then refuses to send them: they hold no metadata, so
+      // none of them can name a field. They are not a part that was missed (live 2026-12-19: 44 of 541, in a new org).
+      const out = said.filter(m => !sftkSweepNothingThere(m.problem)), none = said.length - out.length;
+      s.total -= none; s.nothingThere = (s.nothingThere || 0) + none;
       if (out.length) {
         s.leftOut += out.length;
         s.notes.push(`${s.current}: Salesforce left ${out.length} out of this retrieve — NOT read: ${_feText(out.slice(0, 3).map(m => `${m.file || 'a component'}: ${m.problem || 'no reason given'}`).join('; '))}${out.length > 3 ? `; and ${out.length - 3} more` : ''}.`);
@@ -5038,7 +5042,7 @@ const FieldCleaner = (() => {
         continue;
       }
       s.reading = false;
-      s.done += Math.max(0, n - out.length);
+      s.done += Math.max(0, n - none - out.length);
       renderOrgSweep();
     }
     if (_orgSweep !== s) return;
@@ -5056,6 +5060,7 @@ const FieldCleaner = (() => {
       s.notes.push(`Static resources: ${read} of ${s.resOwn} read as text${s.resOwn - s.res.length ? ` (${s.resOwn - s.res.length} left out: images, fonts, zips, or over 1 MB)` : ''}${bad ? ` — ${bad} could NOT be read` : ''}.`);
       s.current = '';
     } else if (!s.stop && s.resOwn) s.notes.push(`Static resources: none of the ${s.resOwn} is a text file (images, fonts, zips, or over 1 MB) — none read.`);
+    if (s.nothingThere) s.notes.push(`${s.nothingThere} standard object${s.nothingThere === 1 ? ' cannot be customised and holds' : 's cannot be customised and hold'} no metadata (for example FlowOrchestration), so nothing there can name a field: not counted above.`);
     s.result = sftkSweepRun(s.files, forms);
     s.compare = sftkSweepCompare(s.result.byType, _sweepScanItems(), _selObj.api);
     s.finishedAt = Date.now();

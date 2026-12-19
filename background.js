@@ -6748,6 +6748,10 @@ async function sfCompositeBatch(orgUrl, sid, subrequests, opts) {
 function sfMdEscape(s) {
   return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
 }
+// what Salesforce wrote in an answer, read as text ("Can&apos;t retrieve …" was shown as it stands in the XML; live 2026-12-19)
+function sfMdText(s) {
+  return String(s == null ? '' : s).replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d))).replace(/&amp;/g, '&');
+}
 async function sfMetadataSoap(orgUrl, sid, bodyXml) {
   const ver = API_VERSION.replace(/^v/, '');
   const url = `${orgUrl}/services/Soap/m/${ver}`;
@@ -6813,9 +6817,9 @@ async function sfMetadataRetrieveStatus(orgUrl, sid, id) {
   const messages = [];
   for (const m of t.matchAll(/<(?:[A-Za-z0-9_.-]+:)?messages>([\s\S]*?)<\/(?:[A-Za-z0-9_.-]+:)?messages>/g)) {
     const f = m[1].match(/<(?:[A-Za-z0-9_.-]+:)?fileName>([^<]*)</); const p = m[1].match(/<(?:[A-Za-z0-9_.-]+:)?problem>([^<]*)</);
-    messages.push({ file: f ? f[1] : '', problem: p ? p[1] : '' });
+    messages.push({ file: sfMdText(f ? f[1] : ''), problem: sfMdText(p ? p[1] : '') });
   }
-  const errorMessage = tag('errorMessage');
+  const errorMessage = sfMdText(tag('errorMessage'));
   return { done, status, zipBase64, fileCount, messages, ...(errorMessage ? { errorMessage } : {}) };
 }
 async function sfMetadataRead(orgUrl, sid, mdType, fullNames) {
