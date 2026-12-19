@@ -313,7 +313,10 @@ function sftkDeployProbeKind(last) {
   if (last.incomplete || n('unreached')) return { kind: 'stopped', out: 0, refused: n('refused'), cascade: n('cascade') };
   if (last.status === 'success') return { kind: 'passed', out: 0, refused: 0, cascade: 0 };
   if (!n('probed')) return { kind: 'stopped', out: 0, refused: 0, cascade: 0 };
-  return { kind: 'refused', out: n('refused') + n('cascade'), refused: n('refused'), cascade: n('cascade') };
+  // totals.cascade also counts the records a dry run could not check because an earlier step of the run writes what they
+  // point at (totals.earlier): the real run writes those, so they are not left out (hunt 2026-12-19)
+  const casc = Math.max(0, n('cascade') - n('earlier'));
+  return { kind: 'refused', out: n('refused') + casc, refused: n('refused'), cascade: casc };
 }
 // PURE. The words on the Deploy button: after a dry run that refused records it says how many will be left out.
 function sftkDeployRunLabel(total, tgt, pk) {
@@ -2925,7 +2928,7 @@ function _depPaintList(p, scan, cur, s, tabDef, opts) {
   const allH = howN.how ? all.filter(r => sftkDepHowIs(r, howN.how)) : all;
   const rows = q ? allH.filter(r => key(r).toLowerCase().includes(q) || String(r.parentKeySrc || '').toLowerCase().includes(q)) : allH;
   const wkey = `${cur.pathKey}|${tabDef.k}|${q}|${howN.how}`;
-  { const ak = `${p.id}|${p.targetOrg}|${(s && s.runAt) || ''}`; if (ak !== _depAmbPickKey) { _depAmbPickKey = ak; _depAmbPick = new Map(); } }
+  { const ak = `${p.id}|${p.targetOrg}|${(scan && scan.runAt) || ''}`; if (ak !== _depAmbPickKey) { _depAmbPickKey = ak; _depAmbPick = new Map(); } }
   // An answer already remembered (match memory — it survives a reload; the
   // scan on screen is older than it, so the record is still listed here).
   const ambMemNow = () => ((_profiles.find(x => x.id === p.id) || p).matchMemory || {})[_orgKey(p.targetOrg || '')] || {};

@@ -45,10 +45,11 @@ describe('the record window and a parent the run brings along', () => {
   it('several records of that name in the target: a choice, one button a record, told apart, nothing chosen for the user', () => {
     const C = extractFunctions('studio-valueedit.js', ['sftkVeCopiesHtml']);
     const h = C.sftkVeCopiesHtml([{ Id: '001000000000001AAA', Name: 'Acme', CreatedDate: '2026-11-27T08:39:53.000+0000' }, { Id: '001000000000002AAA', Name: 'Acme', CreatedDate: '2026-12-01T10:00:00.000+0000' }], 'Acme', 'Account', 'target org', x => String(x));
-    expect(h).toContain('⚠ 2 Account records are named “Acme” in target org. Choose one:');
+    expect(h).toContain('⚠ 2 Account records are named “Acme” in target org. Choose one; until you do, the run leaves this lookup empty:');
     expect((h.match(/data-ve-hit=/g) || []).length).toBe(2);
     expect(h).toContain('data-ve-name="Acme"');
-    expect(h).toContain('created 2026-11-27 · …001AAA · used if you choose none');
+    expect(h).toContain('created 2026-11-27 · …001AAA</span>');
+    expect(h).not.toContain('choose none');
     expect(h).toContain('created 2026-12-01 · …002AAA</span>');
     expect(C.sftkVeCopiesHtml(new Array(5).fill(0).map((_, i) => ({ Id: '00100000000000' + i + 'AAA', Name: 'A' })), 'A', 'Account', 't')).toContain('⚠ 5+ Account');
     expect(ve).toContain('land.innerHTML = sftkVeCopiesHtml(recs, nm, refObj, tgtL, esc);');

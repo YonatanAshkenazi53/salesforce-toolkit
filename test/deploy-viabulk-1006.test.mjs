@@ -8,10 +8,10 @@ const SRC = readFileSync(new URL('../studio-reconcile.js', import.meta.url), 'ut
 describe('a Deploy-page run keeps the engine fact (viaBulk) in its History entry', () => {
   it('reads it off the engine summary and writes it into the root object summary', () => {
     expect(SRC).toContain('if (s.viaBulk) counts.viaBulk = true;');
-    const summaryAt = SRC.indexOf('inserted: counts.inserted, insertedFailed: counts.insertedFailed,');
+    const summaryAt = SRC.indexOf('inserted: counts.inserted + _own.created, insertedFailed: counts.insertedFailed + _own.failed,');
     expect(summaryAt).toBeGreaterThan(0);
     const block = SRC.slice(summaryAt, summaryAt + 900);
-    expect(block).toContain('...(counts.viaBulk ? { viaBulk: true } : {}),');
+    expect(block).toContain('...(counts.viaBulk || _own.viaBulk ? { viaBulk: true } : {}),');
   });
   it('child objects keep it too', () => {
     expect(SRC).toContain('if (cSum.viaBulk) childCounts[obj].viaBulk = true;');

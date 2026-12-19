@@ -61,13 +61,13 @@ function sftkVeOwnerFinal(o) {
   return x.fallbackName || stays;
 }
 // PURE. Several records of the target carry the name a lookup is matched by: the choice, one button a record, each told
-// apart by the day it was created and the end of its Id. Nothing is chosen for the user; until one is, the run takes the first.
+// apart by the day it was created and the end of its Id. Nothing is chosen for the user; until one is, the run leaves the lookup empty (it does not guess).
 function sftkVeCopiesHtml(recs, name, refObj, tgtLabel, escFn) {
   const e = typeof escFn === 'function' ? escFn : (x => String(x));
   const list = (recs || []).filter(x => x && x.Id);
   const n = list.length, more = n >= 5 ? '+' : '';
-  return `⚠ ${n}${more} ${e(refObj)} records are named “${e(name)}” in ${e(tgtLabel)}. Choose one:`
-    + `<div class="ds-ve-copies">` + list.map((x, i) => `<button class="ds-lkpo-hit" data-ve-hit="${e(x.Id)}" data-ve-name="${e(x.Name != null ? x.Name : x.Id)}" title="${e(x.Id)}">${e(x.Name != null ? x.Name : x.Id)} <span class="ds-ve-copy-how">created ${e(String(x.CreatedDate || '').slice(0, 10) || '?')} · …${e(String(x.Id).slice(-6))}${i === 0 ? ' · used if you choose none' : ''}</span></button>`).join('') + `</div>`;
+  return `⚠ ${n}${more} ${e(refObj)} records are named “${e(name)}” in ${e(tgtLabel)}. Choose one; until you do, the run leaves this lookup empty:`
+    + `<div class="ds-ve-copies">` + list.map((x, i) => `<button class="ds-lkpo-hit" data-ve-hit="${e(x.Id)}" data-ve-name="${e(x.Name != null ? x.Name : x.Id)}" title="${e(x.Id)}">${e(x.Name != null ? x.Name : x.Id)} <span class="ds-ve-copy-how">created ${e(String(x.CreatedDate || '').slice(0, 10) || '?')} · …${e(String(x.Id).slice(-6))}</span></button>`).join('') + `</div>`;
 }
 // PURE. Would a run bring a missing parent of this object along? The same list as sftkBringableParent in
 // background.js (a test holds the two equal): users, groups, record types and the like are set up in an org, never copied.
@@ -355,8 +355,22 @@ async function sftkOpenValueEditor(p, obj, node, srcIds, tgtId, label, mode, onS
     const so = ownerOf(srcRec);
     if (so && !so.queue) {
       try {
-        const r = await sendBg({ type: 'SF_QUERY', tooling: false, orgUrl: tgtSess.orgUrl, sid: tgtSess.sid, _suppressError: true, query: `SELECT Id, Name FROM User WHERE IsActive = true AND Name = '${String(so.name).replace(/\\/g, '\\\\').replace(/'/g, "\\'")}' LIMIT 1` });
-        if (r && !r.error && r.records && r.records[0]) ownMatched = r.records[0].Name;
+        // the engine's own rule (sftkOwnerAuto*): Federation ID, then e-mail with name, e-mail, name; two users on one key
+        // are no match (hunt 2026-12-19: the first user of the same name was shown, and the run gave the fallback)
+        const ask = async (sess, where) => {
+          for (const cols of ['Id, Name, Email, FederationIdentifier', 'Id, Name, Email']) {
+            const a = await sendBg({ type: 'SF_QUERY', tooling: false, orgUrl: sess.orgUrl, sid: sess.sid, _suppressError: true, query: `SELECT ${cols} FROM User WHERE ${where}` });
+            if (a && !a.error) return a.records || [];
+          }
+          return [];
+        };
+        const lit = s => `'${String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
+        const su = (await ask(srcSess, `Id = ${lit(srcRec.OwnerId || '')}`))[0] || { Name: so.name };
+        const pool = new Map();
+        for (const [f2, v] of [['Name', su.Name], ['Email', su.Email], ['FederationIdentifier', su.FederationIdentifier]])
+          if (v) for (const u of await ask(tgtSess, `IsActive = true AND ${f2} = ${lit(v)}`)) pool.set(u.Id, u);
+        const hit = sftkOwnerAutoFind(sftkOwnerAutoIndex([...pool.values()]), su).id;
+        if (hit) ownMatched = (pool.get(hit) || {}).Name || '';
       } catch (_) { ownMatched = ''; }
       if (!host.isConnected) return;
     }
@@ -524,6 +538,7 @@ async function sftkOpenValueEditor(p, obj, node, srcIds, tgtId, label, mode, onS
     if (!inp || !res) return;
     let timer = null;
     const soql = s => String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    box._veReset = () => setCur(null);
     const setCur = (id, name) => {
       const tr = box.closest('tr');
       box.querySelector('.ds-ve-lkp-cur').innerHTML = id
@@ -624,11 +639,11 @@ async function sftkOpenValueEditor(p, obj, node, srcIds, tgtId, label, mode, onS
     wireClear(box);
     // where the lookup lands when nothing is picked — the engine's name bridge, previewed (folded in from the
     // 🔗 lookups panel, user 2026-10-31: "values and lookups can become one view"): the target record(s) that
-    // carry the source parent's name — one (it lands there), several (the first wins — pick to be sure), none (empty)
+    // carry the source parent's name — one (it lands there), several (the run leaves it empty until one is picked), none (empty)
     const land = box.querySelector('[data-ve-land]');
     if (land && tgtSess && tgtSess.sid && box.dataset.veSrcname) (async () => {
       const nm = box.dataset.veSrcname;
-      const r = await sendBg({ type: 'SF_QUERY', tooling: false, orgUrl: tgtSess.orgUrl, sid: tgtSess.sid, _suppressError: true, query: `SELECT Id, Name, CreatedDate FROM ${refObj} WHERE Name = '${nm.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}' LIMIT 5` });
+      const r = await sendBg({ type: 'SF_QUERY', tooling: false, orgUrl: tgtSess.orgUrl, sid: tgtSess.sid, _suppressError: true, query: `SELECT Id, Name, CreatedDate FROM ${refObj} WHERE Name = '${nm.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}' ORDER BY CreatedDate LIMIT 5` });
       if (!land.isConnected) return;
       if (!r || r.error) { land.remove(); return; }
       // Owner 2026-12-12: "i want the lookups on the screen populated, if something is brought along, state it but make it
@@ -732,6 +747,9 @@ async function sftkOpenValueEditor(p, obj, node, srcIds, tgtId, label, mode, onS
         const inp = tr.querySelector('.ds-ve-in'); if (!inp) return;
         tr.classList.remove('ds-ve-null-on'); inp.disabled = false; inp.value = String(inp.dataset.veSrc || ''); tr.querySelector('.ds-ve-null').classList.remove('ds-btn-primary'); tr.querySelector('.ds-ve-err').textContent = ''; mark(tr);
       });
+      // the owner and the record type stood in the same list of picks: they are gone too, and their rows say so
+      host.querySelectorAll('[data-ve-own]').forEach(b => { if (b._veReset) b._veReset(); });
+      host.querySelectorAll('[data-ve-rt]').forEach(sel => { sel.value = ''; const tr = sel.closest('tr'); if (tr) tr.classList.remove('ds-ve-row-on'); const x = tr && tr.querySelector('[data-ve-rt-clear]'); if (x) x.style.visibility = 'hidden'; });
       const stEl = eid('dsVeStatus'); if (stEl) stEl.textContent = 'saved as you type';
       const ca = eid('dsVeClearAll'); if (ca) ca.disabled = true;
     }

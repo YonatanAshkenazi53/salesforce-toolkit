@@ -38,7 +38,9 @@ function sftkFriendlyError(raw, opts) {
   // with a red ✗ made a fully successful run read as broken (user
   // 2026-08-10: "I have these two errors, but when i go back to reconcile
   // i see nothing" — because nothing was wrong).
-  const kind = (s.includes('⚠') || s.includes('🔗') || s.includes('📎') || s.includes('ℹ')
+  // A files line that says a copy FAILED is not a disclosure (hunt 2026-12-19: a run that copied no file read as a success).
+  const filesFailed = /📎[^]*?(files pass failed|NOT copied|link failed|" failed:)/.test(s) && !/[⚠ℹ]/.test(s);
+  const kind = !filesFailed && (s.includes('⚠') || s.includes('🔗') || s.includes('📎') || s.includes('ℹ')
     || /hand-pick/i.test(s)) ? 'note' : 'error';
   s = s.replace(/^[⚠❌✖✕x]\s*/i, '').trim();
 

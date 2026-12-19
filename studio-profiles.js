@@ -271,7 +271,8 @@ window.editProfile = function(profileId) {
 // profile's own pair). Run-time filters are NOT restored — the user is
 // re-running the deployment, not replaying a retry subset.
 window.runAgain = function(runId) {
-  const run = _history.find(h => h.id === runId);
+  // a card loaded from the archive has the same buttons (hunt 2026-12-19: they answered "Run not found")
+  const run = _history.find(h => h.id === runId) || (typeof _archShown !== 'undefined' && _archShown || []).find(h => h && h.id === runId);
   if (!run?.profileId) return;
   const prof = _profiles.find(p => p.id === run.profileId);
   if (!prof) return showToast('That deployment no longer exists — cannot re-run.', 'error', 4000);

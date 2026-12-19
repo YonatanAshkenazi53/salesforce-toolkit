@@ -138,9 +138,9 @@ describe('A6 · the parent-scope refusal names the child skip, not a phantom par
     expect(sftkIncompleteErr('Account', 'child records', { expected: 5, got: 2 }).message)
       .toContain('Nothing was written for this object');
   });
-  it('both parent-scope reads pass it', () => {
+  it('every parent-scope read passes it', () => {
     const fn = slice(BG, 'async function getScopeIds(entry)', '  ');
-    expect((fn.match(/The child object that depends on this scope was SKIPPED/g) || []).length).toBe(2);
+    expect((fn.match(/The child object that depends on this scope was SKIPPED/g) || []).length).toBe(3);
     expect(fn).not.toMatch(/'parent scope', r\.incomplete\);/);
   });
 });

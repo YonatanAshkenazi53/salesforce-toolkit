@@ -208,7 +208,7 @@ describe('History shows the policy\'s work on a run', () => {
     expect(REC).toContain('takePii(objType, s, true);');
     expect(REC).toContain('takePii(obj, cSum, false);');
     expect(REC).toContain('takePii(obj, s2, false);');
-    expect(REC).toContain('...(rootPii || {}),');
+    expect(REC).toContain('...(rootPii || childPii[objType] || {}),');
     expect(REC).toContain('...(childPii[obj] || {}),');
   });
   it('the card says how many values were treated and whether the audit was clean', () => {

@@ -2233,7 +2233,11 @@ function openMatchReview(p) {
 function sftkProbeSelKey(profileId, recSel, recChildSel) {
   const ids = [...((recSel && recSel.push) || [])].sort();
   const kids = Object.entries(recChildSel || {}).map(([k, s]) => `${k}:${[...((s && s.push) || [])].sort().join(',')}`).filter(x => !/:$/.test(x)).sort();
-  return `${profileId}|${ids.join(',')}|${kids.join(';')}`;
+  // …and every other ticked action (updates, relinks, deletes, the source side): a dry run checks updates too, so
+  // ticking more of them is another selection (hunt 2026-12-19: "every record would be written" stayed on screen)
+  const rest = [['', recSel], ...Object.entries(recChildSel || {})].flatMap(([k, s]) => Object.keys(s || {}).filter(a => a !== 'push' && s[a] && s[a].size)
+    .map(a => `${k}.${a}:${[...s[a]].sort().join(',')}`)).sort();
+  return `${profileId}|${ids.join(',')}|${kids.join(';')}${rest.length ? `|${rest.join(';')}` : ''}`;
 }
 
 // ── 🧪 → ▶ Did the real run do what the dry run said? (owner 2026-11-26/27: "how can we make sure dry run works
@@ -2714,6 +2718,13 @@ function sftkRunEndLine(o) {
 // PURE. Is a run log line a real error (work not done), or a note? One
 // reading, shared with History's card: the friendly classifier decides; the
 // ℹ marker stays honoured on its own in case the classifier is not loaded.
+// PURE. What the confirmation of a run says about taking it back: with restore points switched off there is none
+// (hunt 2026-12-19: the dialog promised one either way).
+function sftkRunRestoreNote(settings) {
+  return settings && settings.undoCapture === false
+    ? { html: '⚠ <strong>Restore points are switched off</strong> — this run cannot be rolled back from History. To have one, cancel and tick 📸 restore point under Options on the Deploy page.', needsCheckbox: true }
+    : { html: '↩ A restore point is captured before anything writes — this run can be rolled back afterward from History.', needsCheckbox: false };
+}
 function sftkRunLineIsError(line) {
   const s = String(line == null ? '' : line);
   if (/(^|: )ℹ /.test(s)) return false;
@@ -3416,7 +3427,7 @@ async function runReconcile(profile, objType, buckets, opts) {
           : { html: '♻ <strong>Recoverable</strong> — deleted records go to the Recycle Bin and can be restored for 15 days.', needsCheckbox: false })
         : _noRestoreLine
           ? { html: `⚠ <strong>No restore point for ${esc(objType)}</strong> — the update of ${ovwIds.length.toLocaleString('en-US')} records cannot be rolled back from History. Export them first; the details are below.`, needsCheckbox: true }
-        : { html: '↩ A restore point is captured before anything writes — this run can be rolled back afterward from History.', needsCheckbox: false },
+        : sftkRunRestoreNote(typeof _settings !== 'undefined' ? _settings : null),
       confirmLabel: 'Proceed',
       extraHtml: bodyHtml,
       production: (guardedWrites.tgt && tgtGuarded) ? { label: tgtGate?.label || orgLabel(profile.targetOrg) } : null,
@@ -3431,7 +3442,7 @@ async function runReconcile(profile, objType, buckets, opts) {
       title: '🛑 Confirm writes into a production org',
       icon: '🛑',
       items: [{ label: guardedWrites.tgt }],
-      revOverride: { html: '↩ A restore point is captured before anything writes — this run can be rolled back afterward from History.', needsCheckbox: false },
+      revOverride: sftkRunRestoreNote(typeof _settings !== 'undefined' ? _settings : null),
       confirmLabel: 'Proceed',
       production: { label: tgtGate.label || orgLabel(profile.targetOrg) },
     });
@@ -4253,6 +4264,7 @@ async function runReconcile(profile, objType, buckets, opts) {
             },
           });
           if (!dw.accepted) { fail += slice.length; allErrors.push(`relink ${obj}: ${dw.raw?.error || dw.text}`); continue; }
+          if (!dw.ok && !(Array.isArray(dw.detail) && dw.detail.length)) { allErrors.push(`relink ${obj}: ${dw.text}. Scan again to see where these records point.`); log('⚠', `relink ${obj}: ${dw.text}`, 'ds-prog-warn'); }
           const res = dw.raw || [];
           const staleSet = new Set(Array.isArray(dw.detail) ? dw.detail : []);
           (Array.isArray(res) ? res : []).forEach(rr => {
@@ -4344,7 +4356,7 @@ async function runReconcile(profile, objType, buckets, opts) {
       (result.errors || []).forEach(e2 => allErrors.push(`update ${obj}: ${e2}`));
       _recLogEngineLines(log, result.errors);
       if (typeof _recLogLookupDups === 'function') _recLogLookupDups(log, result.lookupDups);
-    } catch (e) { allErrors.push(`⚠ Update ${obj} failed: ${e?.message || e}`); log('❌', `Update ${obj} failed: ${e?.message || e}`, 'ds-prog-err'); }
+    } catch (e) { bumpChild(obj, 'overwriteFailed', a.ovwIds.length); allErrors.push(`Update ${obj} failed: ${e?.message || e}`); log('❌', `Update ${obj} failed: ${e?.message || e}`, 'ds-prog-err'); }
   }
 
   // ── 4. Overwrite drift (update target with source values) ────────────
@@ -4457,6 +4469,8 @@ async function runReconcile(profile, objType, buckets, opts) {
   }
 
   // ── 5. Save to History so the run is visible later ───────────────────
+  // a child node of the root's own object (Account under Account): its numbers are part of the object's one row (hunt 2026-12-19)
+  const _own = { created: 0, failed: 0, connected: 0, connectFailed: 0, relinked: 0, relinkFailed: 0, targetRecords: [], failedSourceIds: [], ...(childCounts[objType] || {}) };
   const childOk   = Object.values(childCounts).reduce((s, c) => s + c.created + c.relinked + (c.overwritten || 0) + (c.deleted || 0), 0);
   const childFail = Object.values(childCounts).reduce((s, c) => s + c.failed + c.connectFailed + c.relinkFailed + (c.overwriteFailed || 0) + (c.deleteFailed || 0), 0);
   const totalOk   = counts.inserted + counts.updated + counts.deleted + counts.pulled + counts.updatedSource + childOk;
@@ -4541,18 +4555,19 @@ async function runReconcile(profile, objType, buckets, opts) {
     ...(PROBE ? {} : { undo: { ...undoStub, ...runEnd, runEndByOrg } }),
     summary: {
       [objType]: {
-        inserted: counts.inserted, insertedFailed: counts.insertedFailed,
-        updated:  counts.updated,  updatedFailed:  counts.updatedFailed,
-        deleted:  counts.deleted,  deletedFailed:  counts.deletedFailed,
+        inserted: counts.inserted + _own.created, insertedFailed: counts.insertedFailed + _own.failed,
+        updated:  counts.updated + (_own.overwritten || 0),  updatedFailed:  counts.updatedFailed + (_own.overwriteFailed || 0),
+        deleted:  counts.deleted + (_own.deleted || 0),  deletedFailed:  counts.deletedFailed + (_own.deleteFailed || 0),
+        ...(childCounts[objType] ? { connected: _own.connected, connectFailed: _own.connectFailed, relinked: _own.relinked, relinkFailed: _own.relinkFailed } : {}),
         pulled:   counts.pulled,   pulledFailed:   counts.pulledFailed,
         updatedSource: counts.updatedSource, updatedSourceFailed: counts.updatedSourceFailed,
         purged:   counts.purged,
         deleteMode: _recDeleteMode,
-        ...(counts.viaBulk ? { viaBulk: true } : {}),
+        ...(counts.viaBulk || _own.viaBulk ? { viaBulk: true } : {}),
         ...(rootUnconfirmed ? { unconfirmed: rootUnconfirmed, ...(rootWriteError ? { writeError: rootWriteError } : {}) } : {}),
-        ...(rootTargets.length ? { targetRecords: rootTargets.slice(0, 200) } : {}),
-        ...(rootPii || {}),
-        ...(rootFailedInserts.length ? { failedSourceIds: sftkCapFailedIds(rootFailedInserts) } : {}),
+        ...(rootTargets.length + _own.targetRecords.length ? { targetRecords: [...rootTargets, ..._own.targetRecords].slice(0, 200) } : {}),
+        ...(rootPii || childPii[objType] || {}),
+        ...(rootFailedInserts.length + _own.failedSourceIds.length ? { failedSourceIds: sftkCapFailedIds([...rootFailedInserts, ..._own.failedSourceIds]) } : {}),
         ...(rootFailedUpdates.length ? { failedRecords: rootFailedUpdates.slice(0, 200) } : {})
       },
       // Child objects — inserted/linked/relinked counts per relationship.
@@ -4648,7 +4663,7 @@ async function runReconcile(profile, objType, buckets, opts) {
   log(endLine.icon, endLine.text, endLine.cls);
   // 2026-12-03: the result is what the eye meets — a headline, one closed drawer per object with its records, the
   // lines of the run folded under it (see sftkRunDrawers)
-  const _drawers = sftkRunDrawers(runRecs, { [objType]: { created: counts.inserted, updated: counts.updated, failed: (counts.insertedFailed || 0) + (counts.updatedFailed || 0) },
+  const _drawers = sftkRunDrawers(runRecs, { [objType]: { created: counts.inserted + _own.created, updated: counts.updated + (_own.overwritten || 0), failed: (counts.insertedFailed || 0) + (counts.updatedFailed || 0) + _own.failed + (_own.overwriteFailed || 0) },
     ...Object.fromEntries(Object.entries(childCounts).filter(([o]) => o !== objType).map(([o, c]) => [o, { created: c.created, updated: c.overwritten, failed: (c.failed || 0) + (c.overwriteFailed || 0) }])) });
   // 2026-12-11: and the table of the run, its notes as one line of facts, a way out on every reason (sftkRunResult)
   let _runRes = null;
@@ -4913,18 +4928,21 @@ async function sftkIdDeployTo(orgUrls, objects) {
         write: () => sendBg({ type: 'SF_METADATA_DEPLOY', orgUrl: sess.orgUrl, sid: sess.sid, zipBase64 }),
         journal,
         verify: async () => {
-          const missing = [];
+          const missing = [], unread = [];
           for (const o of objs) {
             const def = await sendBg({ type: 'SF_QUERY', orgUrl: sess.orgUrl, sid: sess.sid, tooling: true, _suppressError: true,
               query: sftkIdDefinitionQuery(o) });
-            if (!def || def.error || !(def.records && def.records.length)) missing.push(o);
+            if (!def || def.error) unread.push(o);   // no answer is not "no such field" (hunt 2026-12-19)
+            else if (!(def.records && def.records.length)) missing.push(o);
           }
+          if (!missing.length && unread.length) return { ok: false, detail: 'unread', text: `${sftkIdFieldName()} in ${label}: created, but the definition on ${unread.join(', ')} could not be re-read — read the table again to confirm it` };
           return missing.length
             ? { ok: false, text: `${sftkIdFieldName()} in ${label}: accepted by Salesforce, but the org shows no such field on ${missing.join(', ')} on re-read` }
             : { ok: true };
         },
       });
-      if (!dw.ok) { out.errors.push(`${label}: deploy failed — ${dw.raw?.error || dw.text}`); out.perOrg.push({ orgUrl, ok: false }); undoNote = 'the field deploy did not verify — nothing to undo'; continue; }
+      if (!dw.ok && dw.accepted && dw.detail === 'unread') out.errors.push(`${label}: ${dw.text}`);
+      else if (!dw.ok) { out.errors.push(`${label}: deploy failed — ${dw.raw?.error || dw.text}`); out.perOrg.push({ orgUrl, ok: false }); undoNote = 'the field deploy did not verify — nothing to undo'; continue; }
       try {
         const ps = await sendBg({ type: 'SF_QUERY', tooling: false, orgUrl: sess.orgUrl, sid: sess.sid,
           query: `SELECT Id FROM PermissionSet WHERE Name = '${sftkIdPermSetName()}' LIMIT 1` });
@@ -5074,7 +5092,7 @@ async function reconcileStampPairs(p, scan) {
     production: gate ? { label: gate.label || orgLabel(p.targetOrg) } : null,
   });
   if (!stampOk) return;
-  let ok = 0, failed = 0; const errs = [];
+  let ok = 0, failed = 0, unread = 0; const errs = [];
   const idField = sftkIdFieldName();
   // History (sftk-history.js): one journal for this button press — done
   // here (outside runReconcile) because it is an identity-stamp step, not a
@@ -5126,6 +5144,7 @@ async function reconcileStampPairs(p, scan) {
         },
       });
       if (!dw.accepted) { failed += recs.length; errs.push(dw.raw?.error || dw.text); continue; }
+      if (!dw.ok && !(Array.isArray(dw.detail) && dw.detail.length)) { unread += recs.length; if (errs.length < 3) errs.push(dw.text); }
       const r = dw.raw;
       const staleSet = new Set(Array.isArray(dw.detail) ? dw.detail : []);
       const doneIds = [];
@@ -5163,10 +5182,10 @@ async function reconcileStampPairs(p, scan) {
   } finally {
     await sftkHistoryEnd(journal, { undo: undoSteps.length ? { steps: undoSteps, note: 'each step restores the exact records it stamped, whether their previous identity value was blank or already set' } : { none: 'nothing was confirmed stamped' } });
   }
-  showToast(failed
-    ? `🪪 ${ok} stamped, ${failed} failed: ${errs.join(' · ')}`
+  showToast(failed || unread
+    ? `🪪 ${ok} stamped${unread ? ` (${unread} of them accepted by Salesforce and not re-read: scan again to check)` : ''}${failed ? `, ${failed} failed` : ''}: ${errs.join(' · ')}`
     : `🪪 ${ok} record(s) stamped — every scan now recognises these pairs by the identity field, whatever their names are.`,
-    failed ? 'warning' : 'success', 8000);
+    failed || unread ? 'warning' : 'success', 8000);
 }
 
 // 🔁 The duplicate-rule choice of a run, as the fields a page-side
@@ -5183,6 +5202,19 @@ function sftkRecDupFields(profile, dp) {
 // dupFields: sftkRecDupFields(...) for a write into the run's TARGET; absent
 // for the reverse-drift write into the source (the bypass is confirmed for the
 // target only).
+// PURE. Does the org hold what was written? Salesforce answers a date-time as …+0000 where the page sent …Z, and ends
+// the lines of a long text its own way: the same value, not a refused one (hunt 2026-12-19).
+function sftkSameWritten(got, want) {
+  const a = String(got ?? ''), b = String(want ?? '');
+  if (a === b) return true;
+  const iso = /^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:?\d\d)$/;
+  if (iso.test(a) && iso.test(b)) {
+    const ms = s => Date.parse(s.replace(/([+-]\d\d)(\d\d)$/, '$1:$2'));
+    return ms(a) === ms(b);
+  }
+  const t = s => s.replace(/\r\n?/g, '\n').trim();
+  return t(a) === t(b);
+}
 // PURE. A field only a Person Account holds, on a row that is a business account.
 function sftkRecPersonOnlyField(objType, row, field) {
   if (String(objType) !== 'Account' || !row || row.IsPersonAccount !== false) return false;
@@ -5628,13 +5660,30 @@ async function reconcileOverwrite(profile, objType, sourceIds, driftBucket, srcS
       warnings.push(`⚠ owners: couldn't load target users (${(tq && tq.error) || 'no response'}) — owner matching skipped. Reload the target org's tab and run the update again`);
       wantOwners = false;
     } else {
-      const idx = sftkOwnerAutoIndex(tq.records || []);
       const srcU = new Map();
       const ids = [...new Set(srcRecs.map(r => String(r.OwnerId || '')).filter(id => /^005[A-Za-z0-9]{12,15}$/.test(id)))];
       for (let i = 0; i < ids.length; i += 200) {
         const sq = await ownerUsers(srcSess, `Id IN (${ids.slice(i, i + 200).map(id => `'${id}'`).join(',')})`);
         for (const u of ((sq && !sq.error && sq.records) || [])) srcU.set(String(u.Id).slice(0, 15), u);
       }
+      // the list stops at 4,000 users: an org with more is asked for the owners of these records by name (hunt 2026-12-19)
+      let tgtUsers = tq.records || [];
+      if (tgtUsers.length >= 4000) {
+        const byId = new Map(tgtUsers.map(u => [u.Id, u]));
+        const want = [...new Set([...srcU.values()].flatMap(u => [['Name', u.Name], ['Email', u.Email], ['FederationIdentifier', u.FederationIdentifier]].filter(x => x[1]).map(x => x.join('\u001f'))).concat(srcRecs.map(r => r.Owner && r.Owner.Name ? `Name\u001f${r.Owner.Name}` : '').filter(Boolean)))].map(x => x.split('\u001f'));
+        let cut = '';
+        for (const fld of ['Name', 'Email', 'FederationIdentifier']) {
+          const vals = want.filter(x => x[0] === fld).map(x => x[1]);
+          for (let i = 0; i < vals.length; i += 100) {
+            const aq = await ownerUsers(tgtSess, `IsActive = true AND ${fld} IN (${vals.slice(i, i + 100).map(v => soqlStrLit(v)).join(',')})`);
+            if (!aq || aq.error) { cut = (aq && aq.error) || 'no response'; continue; }
+            for (const u of (aq.records || [])) byId.set(u.Id, u);
+          }
+        }
+        tgtUsers = [...byId.values()];
+        if (cut) warnings.push(`⚠ owners: the target has more than 4,000 active users and a search for the owners of these records failed (${cut}), so some may have been given the fallback owner. Run the update again`);
+      }
+      const idx = sftkOwnerAutoIndex(tgtUsers);
       for (const r of srcRecs) {
         const k = String(r.OwnerId || '').slice(0, 15);
         if (!k || k in ownerBySrc || /^00G/.test(k)) continue;
@@ -5888,7 +5937,7 @@ async function reconcileOverwrite(profile, objType, sourceIds, driftBucket, srcS
         if (vq?.error) return { ok: false, text: `${objType} overwrite: accepted by Salesforce, but the org could not be re-read to confirm it (${vq.error})` };
         for (const rec of (vq.records || [])) {
           const want = okById.get(rec.Id);
-          const mism = Object.keys(want).filter(k => k !== 'Id' && k !== 'attributes' && String(rec[k] ?? '') !== String(want[k] ?? ''));
+          const mism = Object.keys(want).filter(k => k !== 'Id' && k !== 'attributes' && !sftkSameWritten(rec[k], want[k]));
           if (mism.length) stale.push(rec.Id);
         }
       }
@@ -6714,7 +6763,9 @@ function sftkRunDrawers(map, counts) {
     const created = Number(c.created) || 0, updated = Number(c.updated) || 0, failed = Number(c.failed) || 0;
     const written = created + updated;
     if (!written && !failed) continue;
-    const groups = ['failed', 'created', 'written', 'updated'].filter(k => m[k] && m[k].length).map(k => ({ kind: k, title: TITLE[k], recs: m[k], more: (m.more && m.more[k]) || 0 }));
+    const groups = ['failed', 'created', 'written', 'updated'].filter(k => m[k] && m[k].length).map(k => ({ kind: k, title: TITLE[k], recs: m[k],
+      // the engine lists 200 records a kind and counts all: what is not listed is said (hunt 2026-12-19)
+      more: Math.max((m.more && m.more[k]) || 0, (k === 'written' ? written - ((m.created || []).length + (m.updated || []).length) : { created, updated, failed }[k]) - m[k].length, 0) }));
     out.push({ obj, created, updated, failed, written, failPct: Math.round(failed * 100 / (written + failed)),
       state: failed ? (written ? `${f(written)} written, ${f(failed)} failed` : `${f(failed)} failed`) : `${f(written)} written`,
       nums: [created ? `${f(created)} created` : '', updated ? `${f(updated)} updated` : '', failed ? `${f(failed)} failed` : ''].filter(Boolean).join(' · '),
@@ -6867,6 +6918,7 @@ function sftkRunResult(entry, lines, o) {
     let m;
     if ((m = /Relinked [\d,]+ (\w+).*?, ([\d,]+) skipped \(no parent in target\)/.exec(t))) skip(m[1], num(m[2]), 'no parent in the target');
     if ((m = /(\w+): ([\d,]+) Person Account contact\(s\) left out/.exec(t))) skip(m[1], num(m[2]), 'written with their Person Account');
+    if ((m = /(\w+): ([\d,]+) selected row\(s\) skipped — their parent is missing in the target/.exec(t)) && !(skips[m[1]] || []).some(x => x.why === 'their parent is missing in the target')) skip(m[1], num(m[2]), 'their parent is missing in the target');
     if ((m = /(\w+): ([\d,]+) of [\d,]+ hand-picked record\(s\) are NOT in this run/.exec(t))) skip(m[1], num(m[2]), 'hand-picked, their parent is outside the run');
     if ((m = /(\w+): ([\d,]+) lookup value\(s\) left empty \(([^)]+)\) — the (\w+) record/.exec(t))) {
       out.cards.push({ kind: 'lookup', obj: m[1], n: num(m[2]), title: `${f(num(m[2]))} ${m[1]} lookup value(s) left empty (${m[3]})`,
@@ -6913,7 +6965,7 @@ function sftkRunResult(entry, lines, o) {
     for (const k of Object.keys(out.total)) out.total[k] += row[k];
 
     // the reasons: one card per message of Salesforce, each with its way out
-    const group = (list, op) => {
+    const group = (list, op, total) => {
       const by = new Map();
       for (const x of (Array.isArray(list) ? list : [])) {
         const why = String((x && typeof x === 'object' && x.error) || 'Salesforce gave no reason');
@@ -6924,15 +6976,21 @@ function sftkRunResult(entry, lines, o) {
       for (const [why, g] of by) {
         const own = /^not confirmed/i.test(why) ? { what: 'not confirmed', by: '' } : /still shows a different value/i.test(why) ? { what: 'still shows a different value', by: '' } : null;
         const src = own || srcOf(g.code, why, undefined) || { what: 'Salesforce', by: '' };
-        const n = g.names.length;
+        // History keeps the first 200 failed records: with one reason, the number is the object's own (hunt 2026-12-19)
+        const n = by.size === 1 ? Math.max(g.names.length, total) : g.names.length;
         out.cards.push({ kind: 'refused', obj, op, n, shown: op === 'Insert',
           title: own ? `${f(n)} ${obj} ${own.what === 'not confirmed' ? 'not confirmed written' : 'written, and the org still shows another value'}`
             : `${f(n)} ${obj} ${n === 1 ? 'was' : 'were'} refused by ${src.what}${src.by ? `: ${src.by}` : ''}`,
           message: why, code: g.code, names: g.names.slice(0, 12), more: Math.max(0, n - 12), todo: sftkRunRefusalTodo(src, obj) });
       }
     };
-    group(s.failedSourceIds, 'Insert');
-    group(s.failedRecords, 'Update');
+    group(s.failedSourceIds, 'Insert', num(s.insertedFailed));
+    const updFailed = num(s.updatedFailed) + num(s.overwrittenFailed), updListed = num(s.failedRecords);
+    group(s.failedRecords, 'Update', updFailed);
+    if (updListed && updFailed > updListed && new Set(s.failedRecords.map(x => String((x && x.error) || ''))).size > 1) {
+      out.cards.push({ kind: 'refused', obj, op: 'Update', n: updFailed - updListed, title: `${f(updFailed - updListed)} more ${obj} failed`,
+        message: `The reasons above are of the first ${f(updListed)} failed records.`, todo: 'What to do: fix the reasons above, scan again and deploy the records that are still listed.' });
+    }
     if (num(s.unconfirmed)) {
       out.cards.push({ kind: 'unconfirmed', obj, n: num(s.unconfirmed), title: `${f(num(s.unconfirmed))} ${obj} not confirmed written`,
         message: s.writeError ? String(s.writeError) : 'Salesforce did not answer for these records, so they may or may not be in the target.',
@@ -6965,7 +7023,7 @@ function sftkRunResult(entry, lines, o) {
   const t = out.total;
   out.verdict = { tone: status === 'success' ? 'ok' : status === 'partial' ? 'warn' : 'bad', finished,
     text: o.headline ? String(o.headline)
-      : (status === 'success' && finished) ? `Deploy complete: ${f(done)} record(s) written.`
+      : (status === 'success' && finished) ? `Deploy complete: ${f(done)} record(s) written${t.skipped ? `, ${f(t.skipped)} skipped — the table says why` : ''}.`
       : `${finished ? 'Finished with errors' : 'The run did not finish'}: ${done ? `${f(done)} record(s) written` : 'nothing was written'}${t.refused ? `, ${f(t.refused)} failed` : ''}${t.skipped ? `, ${f(t.skipped)} skipped` : ''}. ${finished ? 'The reasons are below, each with what to do.' : 'Step by step below shows where it stopped. Scan again and deploy the records that are still listed.'}` };
   out.openSteps = !finished;
   const seenCards = new Set();
@@ -7364,7 +7422,7 @@ function _recLogLookupDups(log, raw) {
 function _recLogEngineLines(log, lines) {
   const shown = (typeof _recRefusedShown !== 'undefined' && _recRefusedShown) || new Set();
   const all = (lines || []).map(String);
-  const isNote = t => t.includes('ℹ') || t.includes('🔗') || t.includes('📎') || t.includes('⚠') || /hand-pick/i.test(t);
+  const isNote = t => typeof sftkRunLineIsError === 'function' && /📎/.test(t) && sftkRunLineIsError(t) ? false : t.includes('ℹ') || t.includes('🔗') || t.includes('📎') || t.includes('⚠') || /hand-pick/i.test(t);
   const errs = all.filter(t => !isNote(t) && ![...shown].some(w => t.includes(w)));
   for (const t of errs.slice(0, 40)) log('  ❌', t, 'ds-prog-err');
   if (errs.length > 40) log('  ❌', `…and ${errs.length - 40} more error line(s) — ⬇ Report has them all`, 'ds-prog-err');

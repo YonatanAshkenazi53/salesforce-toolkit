@@ -2602,7 +2602,8 @@ window.refreshProfileState = async function(profileId) {
 // again; the Deploy page's scan keeps only the ones still missing (what the run
 // wrote is in the target now and drops out by itself).
 window.continueRun = function(runId) {
-  const run = _history.find(h => h.id === runId);
+  // a card loaded from the archive has the same buttons (hunt 2026-12-19: they answered "Run not found")
+  const run = _history.find(h => h.id === runId) || (typeof _archShown !== 'undefined' && _archShown || []).find(h => h && h.id === runId);
   if (!run) return showToast('Run not found', 'error', 3000);
   const profile = _profiles.find(p => p.id === run.profileId);
   if (!profile) return showToast('Deployment no longer exists — cannot continue', 'error', 4000);
@@ -2614,7 +2615,8 @@ window.continueRun = function(runId) {
 };
 
 window.retryFailedRun = function(runId) {
-  const run = _history.find(h => h.id === runId);
+  // a card loaded from the archive has the same buttons (hunt 2026-12-19: they answered "Run not found")
+  const run = _history.find(h => h.id === runId) || (typeof _archShown !== 'undefined' && _archShown || []).find(h => h && h.id === runId);
   if (!run) return showToast('Run not found', 'error', 3000);
   const profile = _profiles.find(p => p.id === run.profileId);
   if (!profile) return showToast('Profile no longer exists — cannot retry', 'error', 4000);

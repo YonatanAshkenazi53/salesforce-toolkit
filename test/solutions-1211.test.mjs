@@ -21,6 +21,9 @@ const SRC = {};
 for (const f of [BG, RC, SC, DP]) SRC[f] = readFileSync(join(ROOT, f), 'utf8').split(/\r?\n/);
 
 const LIST = [
+  // ── hunt 2026-12-19 ──
+  [RC, "dw.detail === 'unread') out.errors.push", null, 'dw.text carries it: "read the table again to confirm it"'],
+  [RC, 'a search for the owners of these records failed', 'Run the update again'],
   // ── background.js — the parents brought along (say) ──
   [BG, 'whose parents outside the deployment are looked up before a run', 'Deploy those parents first from "Start with parents first", or run the records in smaller selections.'],
   [BG, 'the parents outside the deployment could not be looked up (${readErr})', 'Press the run again; if it stays, deploy those parents first'],

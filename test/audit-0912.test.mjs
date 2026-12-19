@@ -110,12 +110,12 @@ describe('3 + 5 · the completeness invariant covers EVERY engine read', () => {
     expect(e.message).toContain('Nothing was written');
   });
 
-  it('parent-scope prefetch refuses partial pages (both branches)', () => {
+  it('parent-scope prefetch refuses partial pages (all three branches)', () => {
     const fn = slice(BG, 'async function getScopeIds(entry)', '  ');
     const hits = fn.match(/if \(r\.incomplete\) throw sftkIncompleteErr\(objType, 'parent scope', r\.incomplete, /g) || [];
     // …and the consequence names the CHILD skip, not a phantom parent write
     expect(fn).toContain('The child object that depends on this scope was SKIPPED');
-    expect(hits.length).toBe(2);
+    expect(hits.length).toBe(3);
   });
 
   it('picked-id chunks refuse partial pages', () => {

@@ -2591,12 +2591,24 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
     const objType = node.objectType || node.childSObject;
     const ridList = Array.isArray(node.recordIds) && node.recordIds.length
       ? node.recordIds.filter(Boolean) : null;
-    const baseWhere = ridList
-      ? `Id IN (${ridList.map(id => `'${id}'`).join(',')})`
-      : (node.where || '');
+    const baseWhere = node.where || '';
     let ids = [];
     try {
-      if (parentField && parentNode) {
+      if (ridList) {
+        // hand-picked Ids are the scope themselves: one `Id IN (…)` of thousands is refused by Salesforce (HTTP 431,
+        // hunt 2026-12-19), so nothing is asked, or with a parent the Ids are asked 200 at a time
+        if (parentField && parentNode) {
+          const up = await getScopeIds(entryByNode.get(parentNode));
+          const inScope = new Set(nodeSourceIds.has(parentNode) ? up.filter(id => idMap[id]) : up);
+          for (let ci = 0; ci < ridList.length; ci += 200) {
+            const lit = ridList.slice(ci, ci + 200).map(id => `'${id}'`).join(',');
+            const r = await sfQueryAll(srcOrgUrl, srcSid, `SELECT Id, ${parentField} FROM ${objType} WHERE Id IN (${lit})`, false);
+            if (r.incomplete) throw sftkIncompleteErr(objType, 'parent scope', r.incomplete, 'The child object that depends on this scope was SKIPPED — nothing partial was deployed; the parent itself is written by its own step.');
+            for (const x of (r.records || [])) if (inScope.has(x[parentField])) ids.push(x.Id);
+          }
+        } else ids = ridList.slice();
+        ids = [...new Set(ids)];
+      } else if (parentField && parentNode) {
         const parentScope = await getScopeIds(entryByNode.get(parentNode));
         // If the parent was already inserted, narrow to parents that made it
         // into the target; otherwise (parent also pending) use its full scope.
@@ -3155,6 +3167,7 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
           const tgtAnchorMap = new Map();
           const ambiguousAnchors = new Set();
           const ambiguousIds = new Map();   // anchor value → every target id that carries it
+          const tgtByLower = new Map();     // the same value whatever its case → the target ids that carry it
           for (let ci = 0; ci < anchorValues.length && !bridgeErr; ci += VAL_CHUNK) {
             const valList = anchorValues.slice(ci, ci + VAL_CHUNK)
               .map(v => `'${String(v).replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`)
@@ -3166,12 +3179,21 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
             for (const r of (tgtQ.records || [])) {
               const v = mKeyOf(r);
               if (v == null) continue;
+              { const lk = String(v).toLowerCase(); if (!tgtByLower.has(lk)) tgtByLower.set(lk, []); tgtByLower.get(lk).push(r.Id); }
               if (tgtAnchorMap.has(v)) { const held = ambiguousIds.get(v) || [tgtAnchorMap.get(v)]; if (!held.includes(r.Id)) held.push(r.Id); ambiguousIds.set(v, held); }
               if (tgtAnchorMap.has(v)) { ambiguousAnchors.add(v); continue; }
               tgtAnchorMap.set(v, r.Id);
             }
           }
           for (const v of ambiguousAnchors) tgtAnchorMap.delete(v);
+          // Salesforce compares text without case, and so does the record window: 'Acme Corp' finds 'ACME CORP' when no
+          // record is spelled exactly so and only one carries it (hunt 2026-12-19: the lookup was left empty)
+          for (const v of new Set(anchorMap.values())) {
+            if (tgtAnchorMap.has(v) || ambiguousAnchors.has(v)) continue;
+            const held = tgtByLower.get(String(v).toLowerCase()) || [];
+            if (held.length === 1) tgtAnchorMap.set(v, held[0]);
+            else if (held.length > 1) { ambiguousAnchors.add(v); ambiguousIds.set(v, held.slice()); }
+          }
           if (ambiguousAnchors.size) {
             const ex = [...ambiguousAnchors].slice(0, 3).map(v => `“${String(v).split('\u001f').join(' + ')}”`).join(', ');
             diagnostics.push(`${objType}.${fieldName}: ${ambiguousAnchors.size} ${res.matchObject}.${mLabel} value(s) match MORE THAN ONE target record (${ex}${ambiguousAnchors.size > 3 ? '…' : ''}) — linking to either would be a guess, so those lookups were left null. Deduplicate the target (or match on an External ID) and re-run to wire them.`);
@@ -3887,13 +3909,16 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
           const textTypes = new Set(['string', 'textarea', 'email', 'phone', 'url']);
           const cols = [...new Set([...Object.keys(piiRules).map(fn => (node.fieldMappings && node.fieldMappings[fn]) || fn),
             ...tgtDescFields.filter(f => f && textTypes.has(f.type) && !f.calculated).map(f => f.name)])]
-            .filter(c => tgtDescFields.some(f => f.name === c)).slice(0, 40);
+            .filter(c => tgtDescFields.some(f => f.name === c));   // every text field, 100 a query (the first 40 only until the hunt of 2026-12-19)
           if (ids.length && cols.length) {
             const byField = {};
             for (let ai = 0; ai < ids.length; ai += 200) {
               const lit = ids.slice(ai, ai + 200).map(id => `'${String(id).replace(/'/g, '')}'`).join(',');
-              const q = await sfQueryAll(tgtOrgUrl, tgtSid, `SELECT ${cols.join(', ')} FROM ${objType} WHERE Id IN (${lit})`, false);
-              for (const rec of ((q && q.records) || [])) for (const c of cols) (byField[c] = byField[c] || []).push(rec[c]);
+              for (let ci = 0; ci < cols.length; ci += 100) {
+                const part = cols.slice(ci, ci + 100);
+                const q = await sfQueryAll(tgtOrgUrl, tgtSid, `SELECT ${part.join(', ')} FROM ${objType} WHERE Id IN (${lit})`, false);
+                for (const rec of ((q && q.records) || [])) for (const c of part) (byField[c] = byField[c] || []).push(rec[c]);
+              }
             }
             // fields the policy fabricates or scrubs look like what they are (a phone in the same shape) — expected, reported apart
             const fabricated = Object.keys(piiRules).filter(fn => piiRules[fn].rule && (piiRules[fn].rule.strategy === 'pattern' || piiRules[fn].rule.strategy === 'hash')).map(fn => (node.fieldMappings && node.fieldMappings[fn]) || fn);
@@ -4415,12 +4440,18 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
         for (const p of probeResult.persisted) { if (!byObj.has(p.objType)) byObj.set(p.objType, []); byObj.get(p.objType).push(p.id); }
         for (const [o, ids] of byObj) {
           try {
-            const lit = ids.slice(0, 200).map(id => `'${String(id).replace(/'/g, '')}'`).join(',');
-            const q = await sfQueryAll(tgtOrgUrl, tgtSid, `SELECT Id FROM ${o} WHERE Id IN (${lit})`, false);
-            const found = (q && Array.isArray(q.records)) ? q.records.map(r => r.Id) : [];
+            const found = [], del = [];
+            for (let pi = 0; pi < ids.length; pi += 200) {   // all of them, not the first 200 (hunt 2026-12-19)
+              const lit = ids.slice(pi, pi + 200).map(id => `'${String(id).replace(/'/g, '')}'`).join(',');
+              const q = await sfQueryAll(tgtOrgUrl, tgtSid, `SELECT Id FROM ${o} WHERE Id IN (${lit})`, false);
+              const here = (q && Array.isArray(q.records)) ? q.records.map(r => r.Id) : [];
+              if (!here.length) continue;
+              found.push(...here);
+              const d = await sfCollectionsDelete(tgtOrgUrl, tgtSid, here);
+              if (Array.isArray(d)) del.push(...d);
+            }
             if (!found.length) { diagnostics.push(`🧪 ${o}: Salesforce answered ${ids.length} id(s) as written in a dry-run round, and a re-read shows none of them in the org — rolled back as intended.`); continue; }
-            const del = await sfCollectionsDelete(tgtOrgUrl, tgtSid, found);
-            const delOk = (Array.isArray(del) ? del : []).filter(r => r.success).length;
+            const delOk = del.filter(r => r.success).length;
             errors.push(`🧪 ${o}: ${found.length} record(s) from the dry run WERE written (the transaction did not roll back) — ${delOk} deleted again to the Recycle Bin${delOk < found.length ? `, ${found.length - delOk} could NOT be deleted: ${found.slice(0, 10).join(', ')}` : ''}.`);
             probeResult.persistedFound = (probeResult.persistedFound || 0) + found.length;
           } catch (e) { errors.push(`🧪 ${o}: could not check whether dry-run records persisted (${(e && e.message) || e}) — look for records created in the last minute.`); }
@@ -6881,7 +6912,8 @@ async function sfRelationshipQuery(orgUrl, sid, rootObject, rootWhere, childRels
       total += sub?.records?.length ?? 0;
     }
     // If we hit the LIMIT 1000 on any parent, mark as approximate
-    const hitLimit = records.some(rec => (rec[rel.relationshipName]?.records?.length ?? 0) >= 1000);
+    // …and when only the first parents were read, or Salesforce cut a parent's list: the number is a minimum (hunt 2026-12-19)
+    const hitLimit = parentCount > records.length || records.some(rec => (rec[rn]?.records?.length ?? 0) >= 1000 || rec[rn]?.done === false);
     childCounts[rn] = hitLimit ? `${total}+` : total;
   }
 
