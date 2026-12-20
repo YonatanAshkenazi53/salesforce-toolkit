@@ -481,6 +481,12 @@ window.sftkHistExportOne = async function (id) {
 window.sftkHistExportAll = function () { _histShowExportAllModal(); };
 
 // PURE. One sentence for a run: what it did, where, and what failed.
+// PURE. How many failed inserts of one object a card names: the list keeps the first 200 as objects (the rest are bare ids),
+// the run counts them all (insertedFailed), a dry run counts them as refused. s = the summary of the object, listed = the objects of the list.
+function sftkHistFailedInsCount(s, listed, probe) {
+  const n = v => Number(v) || 0;
+  return Math.max(Array.isArray(listed) ? listed.length : 0, n(s && s.insertedFailed), Array.isArray(s && s.failedSourceIds) ? s.failedSourceIds.length : 0, n(probe && probe.refused));
+}
 // PURE. The update half of a dry run's chip: what the dry run said about the updates of one object.
 // u = run.probe.updates[obj] { probed, wouldWrite, refused, unchecked, sampledOf } → html, '' when none were checked.
 function sftkHistProbeUpdateParts(u) {
@@ -707,7 +713,7 @@ function renderHistory() {
                 if (a.deep)      parts.push(`<span class="ds-rec-tag ds-rec-tag-fail" title="With their parents these records span more than 5 object levels, the most Salesforce takes in one rolled-back transaction. Deploy the upper levels first, then run the dry run again.">${a.deep} not checked (too deep)</span>`);
                 if (a.noLink)    parts.push(`<span class="ds-rec-tag" title="Child-first records are inserted before their parent and linked afterwards, so the dry run checked them without that link. Set the object to parent first to have the link checked.">${a.noLink} checked without their parent link</span>`);
                 if (a.unbuilt)   parts.push(`<span class="ds-rec-tag ds-rec-tag-fail" title="Selected, but the dry run stopped before these records were put in a transaction — they were never checked.">${a.unbuilt.toLocaleString('en-US')} never checked</span>`);
-                if (a.sampledOf) parts.push(`<span class="ds-rec-tag" title="A dry run sends the first 200 records of each object.">a sample of ${a.sampledOf.toLocaleString('en-US')}</span>`);
+                if (a.sampledOf) parts.push(`<span class="ds-rec-tag" title="This dry run checked only part of the selected records: the first 5,000 of each object, unless Every selected record was chosen in its dialog. To check them all, run the dry run again and choose Every selected record.">a sample of ${a.sampledOf.toLocaleString('en-US')}</span>`);
                 // 2026-12-02: the updates a dry run checked were on the page ("4 would be refused") and not on this card (3)
                 const up = sftkHistProbeUpdateParts(run.probe && run.probe.updates && run.probe.updates[obj]);
                 const insShown = !up || Number(a.probed) > 0 || Number(a.unbuilt) > 0 || Number(a.unreached) > 0;
@@ -832,10 +838,10 @@ function renderHistory() {
               const failedIns = (s.failedSourceIds || []).filter(f => f && typeof f === 'object' && f.id);
               if (srcBase && failedIns.length) {
                 // the list is cut at 200: the label says the real count (seen live 2026-12-19: "200 failed" of 250)
-                const insN = Math.max(failedIns.length, s.insertedFailed || 0);
+                const insN = sftkHistFailedInsCount(run.kind === 'dryrun' ? {} : s, failedIns, run.kind === 'dryrun' && run.probe && run.probe.byObj ? run.probe.byObj[obj] : null);
                 out.push(`
               <details class="ds-history-links ds-history-links-failed">
-                <summary>✗ ${esc(obj)}: ${insN.toLocaleString('en-US')} ${run.kind === 'dryrun' ? 'would be refused' : 'failed insert(s)'} — open the SOURCE record in ${esc(orgLabel(srcBase))}${insN > failedIns.length ? ` (first ${failedIns.length} listed)` : ''}</summary>
+                <summary>✗ ${esc(obj)}: ${insN.toLocaleString('en-US')} ${run.kind === 'dryrun' ? 'would be refused' : insN === 1 ? 'failed insert' : 'failed inserts'} — open the SOURCE record in ${esc(orgLabel(srcBase))}${insN > failedIns.length ? ` (first ${failedIns.length} listed)` : ''}</summary>
                 <div class="ds-history-links-list">
                   ${failedIns.map(fr =>
                     `<a href="${esc(srcBase)}/${esc(fr.id)}" target="_blank" rel="noopener" title="${esc(fr.error || '')}">${esc(fr.label || fr.id)}</a>`

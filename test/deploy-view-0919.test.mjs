@@ -91,7 +91,7 @@ describe('↻ Retry failed ticks what it can prove, and reports the rest', () =>
   it('the line says all three numbers and never claims more', () => {
     const t = line({ found: 1, inChanged: 1, lost: 2, total: 4 });
     expect(t).toContain('1 of 4 failed record(s) are ticked');
-    expect(t).toContain('1 are under 🟡 Changed');
+    expect(t).toContain('1 is under 🟡 Changed');
     expect(t).toContain('2 are not in an Insert list');
     expect(line({ total: 0 })).toBe('');
   });

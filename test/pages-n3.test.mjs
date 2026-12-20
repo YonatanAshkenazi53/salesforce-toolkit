@@ -263,7 +263,7 @@ describe('page-list dots resolve or say n/a — never pulse forever', () => {
   it('no-activation types get the neutral dot + collapsed fold', () => {
     // 2026-10-04: page types whose activation this tool does not read (Home, App…) get the same neutral dot
     expect(LP).toMatch(/\(isNA \|\| notRead\) && !ps \? 'lp-dot-na'/);
-    expect(LP).toContain('<details class="lp-group">');
+    expect(LP).toContain('<details class="lp-group" data-type="${esc(typeKey)}"');
     expect(LP).toContain('activation lives in each app — collapsed');
     // the n/a dot is calm — no pulse animation
     expect(CSSHARED).toMatch(/\.lp-dot-na\s+\{ background: var\(--subtext\); opacity: \.55; \}/);

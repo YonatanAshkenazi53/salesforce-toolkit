@@ -87,9 +87,9 @@ describe('the report page', () => {
   it('the page says where the list came from, for which minutes, and how it compares with the count', () => {
     expect(page).toContain('This list was read from the Recycle Bin of ${esc(orgLabel(org))} just now');
     expect(page).toContain('const v = sftkUndoBinVerdict(binNow.rows.length, s.deleted, !!binNow.capped);');
-    expect(page).toContain('Reading the ${n(s.deleted)} deleted ${esc(me.objKey)} records from the Recycle Bin of ${esc(orgLabel(org))} instead (≈${n(sftkUndoReadQuote(s.deleted).calls + 1)} API calls, nothing is changed)');
+    expect(page).toContain('the ${n(s.deleted)} deleted ${esc(me.objKey)} records`} from the Recycle Bin of ${esc(orgLabel(org))} instead (≈${n(sftkUndoReadQuote(s.deleted).calls + 1)} API calls, nothing is changed)');
     expect(page).toContain('open that org in a Chrome tab, then ${again}');
-    expect(page).toContain('the Recycle Bin keeps a record for 15 days, so the ${n(s.deleted)} deleted records can no longer be named.');
+    expect(page).toContain("the Recycle Bin keeps a record for 15 days, so ${Number(s.deleted) === 1 ? 'the deleted record' : `the ${n(s.deleted)} deleted records`} can no longer be named.");
   });
   it('the records card is always there (object bar, tabs, filter) — never "counts only" and a blank page', () => {
     expect(RB).not.toContain('counts only');

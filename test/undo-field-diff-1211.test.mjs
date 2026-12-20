@@ -208,7 +208,7 @@ describe('in mass — one pass in memory, no call per record', () => {
     expect(UI).toContain("writtenComplete = typeof sftkUndoWrittenComplete === 'function' && sftkUndoWrittenComplete(sibs, full);");
     expect(UI).toContain('written[o.objType] || null, editable, writtenComplete)');
     expect(RB).toContain("part.state === 'notRun' ? 'edited after the run → left alone: History lists no field the run changed on this record");
-    expect(RB).toContain('are not among the records History lists as changed by the run');
+    expect(RB).toContain("'are'} not among the records History lists as changed by the run");
     // a verdict never claims whose change it was: a relinked lookup is written by the run without a History line
     expect(F.sftkUndoVerdictText('notRun')).not.toMatch(/someone else/);
     expect(F.sftkUndoVerdictText('notRun')).toMatch(/set it by hand/);

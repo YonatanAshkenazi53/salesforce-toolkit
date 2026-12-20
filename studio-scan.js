@@ -760,7 +760,7 @@ function sftkScanPiiBlindLine(objType, blind) {
   const parts = [];
   if (blind.keys.length) parts.push(`${blind.keys.join(', ')} — the field${blind.keys.length === 1 ? '' : 's'} ${objType} records are matched by`);
   if (blind.filter.length) parts.push(`${blind.filter.join(', ')} — named in the record filter`);
-  return `🎭 the PII policy disguises ${parts.join('; and ')}. ${blind.filter.length ? 'If records listed under Insert are ones this deployment already wrote, the filter may not find them in the target under their blended value' : 'Some records are left over in both orgs. If those in the target are ones this deployment wrote before, they are held under their blended value and this scan cannot recognise them'}: they are listed under Insert again, and deploying them again creates duplicates. ${blind.keys.length ? 'Create the 🪪 identity field (Identity… on the Deploy page) and stamp after deploying, or match by a field the policy leaves alone. ' : ''}${blind.filter.length ? 'Filter by a field the policy leaves alone.' : ''}`.trim();
+  return `🎭 data blending covers ${parts.join('; and ')}. ${blind.filter.length ? 'If records listed under Insert are ones this deployment already wrote, the filter may not find them in the target under their blended value' : 'Some records are left over in both orgs. If those in the target are ones this deployment wrote before, they are held under their blended value and this scan cannot recognise them'}: they are listed under Insert again, and deploying them again creates duplicates. ${blind.keys.length ? 'Create the 🪪 identity field (Identity… on the Deploy page) and stamp after deploying, or match by a field the policy leaves alone. ' : ''}${blind.filter.length ? 'Filter by a field the policy leaves alone.' : ''}`.trim();
 }
 // PURE. How many Insert records past its list a root scan carries as packed Ids (scan.moreInsert).
 function sftkScanMoreMax() { return 2000000; }
@@ -2624,6 +2624,16 @@ window.continueRun = function(runId) {
   window.openReconcile?.(profile.id);
 };
 
+// PURE. The failed records whose object is no longer in the deployment cannot be ticked: the sentence that names
+// them and says what to do. failedByObj = { Object: [ids] }, mappedTypes = the Set of objects the walk found.
+function sftkRetryUnmappedLine(failedByObj, mappedTypes) {
+  const objs = Object.keys(failedByObj || {}).filter(o => !(mappedTypes && mappedTypes.has(o)));
+  if (!objs.length) return '';
+  const n = objs.reduce((s, o) => s + (failedByObj[o] || []).length, 0);
+  const one = objs.length === 1, anyMapped = mappedTypes && mappedTypes.size > 0;
+  const recs = n === 1 ? 'its one failed record' : `${one ? 'its' : 'their'} ${n.toLocaleString('en-US')} failed records`;
+  return `${objs.join(', ')} ${one ? 'is' : 'are'} no longer in this deployment, so ${recs} ${anyMapped ? (n === 1 ? 'is' : 'are') + ' not ticked here' : 'cannot be ticked'}. Add ${one ? 'it' : 'them'} back in ✏ Profile, then press ↻ Retry failed again.`;
+}
 window.retryFailedRun = function(runId) {
   // a card loaded from the archive has the same buttons (hunt 2026-12-19: they answered "Run not found")
   const run = _history.find(h => h.id === runId) || (typeof _archShown !== 'undefined' && _archShown || []).find(h => h && h.id === runId);
@@ -2643,17 +2653,22 @@ window.retryFailedRun = function(runId) {
 
   // Walk the tree, find each node whose objectType has failures, and seed
   // a transferNodeFilter with the failed IDs for that exact tree path.
-  const filters = {};
+  const filters = {}, mappedTypes = new Set();
   function walk(node, path) {
     if (!node) return;
     const t = node.objectType || node.childSObject;
     const pathKey = path.join('.');
     if (t && failedByObj[t]) {
       filters[pathKey] = { recordIds: failedByObj[t] };
+      mappedTypes.add(t);
     }
     (node.children || []).forEach((c, i) => walk(c, [...path, i]));
   }
   walk(profile.tree, []);
+  // an object removed from the deployment since the run: its failed records have no place to be ticked
+  const unmappedLine = sftkRetryUnmappedLine(failedByObj, mappedTypes);
+  if (unmappedLine && !mappedTypes.size) return showToast(unmappedLine, 'warning', 12000);
+  if (unmappedLine) showToast(unmappedLine, 'warning', 12000);
 
   // A failed CHILD whose parents were written cannot be retried as a tree
   // run: its ancestors carry no filter, so ▶ Run would insert the WHOLE parent
@@ -3181,7 +3196,7 @@ async function sftkPushFieldsToTarget(profile, objType, srcId, tgtId, picks) {
         : { ok: true, text: `push to ${objType} — verified by re-reading the org` };
     },
   });
-  await sftkHistoryEnd(journal, { undo: { none: `this push writes ${fields.join(', ')} on ${objType} ${tgtId} — some fields may be PII-masked or resolved lookup Ids rather than the source's raw values, so this tool does not attempt to write the target's previous values back; check the field(s) in Setup if the push was a mistake` } });
+  await sftkHistoryEnd(journal, { undo: { none: `this push writes ${fields.join(', ')} on ${objType} ${tgtId} — some fields may hold blended values or lookup Ids resolved in the target rather than the source's real values, so this tool does not attempt to write the target's previous values back; if the push was a mistake, open the record in the target and correct the value by hand` } });
   if (!w.accepted) { out.errors.push(`target write failed: ${w.raw?.error || w.text}`); out.applied = []; return out; }
   if (!w.ok) { out.errors.push(w.text); out.applied = []; return out; }
   out.ok = true;

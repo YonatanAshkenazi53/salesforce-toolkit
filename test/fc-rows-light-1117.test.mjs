@@ -18,7 +18,7 @@ describe('↗ Setup on every row', () => {
     expect(FC).toContain(`data-type="\${c.pb ? 'ProcessBuilder' : 'Flow'}" title="Open this kind in Salesforce Setup, in a new tab">↗ Setup</button>`);
   });
   it('every kind a row can be of opens its own Setup page', () => {
-    const paths = FC.slice(FC.indexOf('function openSetup(type) {'), FC.indexOf('// ── Delete field ──'));
+    const paths = FC.slice(FC.indexOf('function openSetup(type, ofObj) {'), FC.indexOf('// ── Delete field ──'));
     const cfg = FC.slice(FC.indexOf('const TYPE_CFG = {'), FC.indexOf('const TYPE_CFG_DEFAULT'));
     const kinds = [...cfg.matchAll(/^    ([A-Za-z0-9]+):\s*\{/gm)].map(m => m[1]).filter(k => k !== 'AskNamed');
     expect(kinds.length).toBeGreaterThan(35);

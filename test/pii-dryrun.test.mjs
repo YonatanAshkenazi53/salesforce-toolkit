@@ -152,7 +152,7 @@ describe('per-object masking disclosure', () => {
     const r = await sftkDryRunAgainst({ objectType: 'Account' }, SRC, TGT,
       (i, m, c) => lines.push([i, m, c]), null, policy, SALT, null);
     expect(lines.some(([, m]) =>
-      m === 'Account: 3 field(s) masked before writing (2 hashed, 1 set to null)')).toBe(true);
+      m === 'Account: 3 fields blended before writing (2 blended, 1 written empty)')).toBe(true);
     expect(r).toEqual({ issues: 0, checked: 1, unchecked: 0 });
   });
 
@@ -202,11 +202,11 @@ describe('masked-not-raw value checks', () => {
     expect(r.issues).toBe(1);
     const bad = lines.find(([, m]) => /restricted picklist in the target/.test(m));
     expect(bad).toBeTruthy();
-    expect(bad[1]).toMatch(/^Account\.Industry: restricted picklist in the target — this field is masked by the PII policy/);
+    expect(bad[1]).toMatch(/^Account\.Industry: restricted picklist in the target — this field is covered by data blending/);
     expect(bad[1]).toMatch(/INVALID_OR_NULL_FOR_RESTRICTED_PICKLIST/);
     expect(bad[1]).not.toContain('Banking');   // the raw value never leaks into the log
     expect(bad[2]).toBe('ds-prog-err');
-    expect(lines.some(([, m]) => m === 'Account: 1 field(s) masked before writing (1 hashed, 0 set to null)')).toBe(true);
+    expect(lines.some(([, m]) => m === 'Account: 1 field blended before writing (1 blended, 0 written empty)')).toBe(true);
   });
 
   const lengthOpts = () => ({
@@ -269,7 +269,7 @@ describe('match-key warnings — ds-prog-warn, never issues', () => {
       { 'Account.Name': { strategy: 'hash' } }, SALT, null);
     const warn = lines.find(([, m]) => /Contact\.AccountId: resolves by matching Account\.Name/.test(m));
     expect(warn).toBeTruthy();
-    expect(warn[1]).toMatch(/only matches targets seeded with the same salt/);
+    expect(warn[1]).toMatch(/only matches a target written by the same deployment/);
     expect(warn[2]).toBe('ds-prog-warn');
     expect(r.issues).toBe(0);                                  // a warning, not an issue
     // The probe ran, against MASKED values only: no target-org query may
@@ -299,7 +299,7 @@ describe('match-key warnings — ds-prog-warn, never issues', () => {
       (i, m, c) => lines.push([i, m, c]),
       { mode: 'match', matching: { fields: ['Name'] }, fallbackUserId: '005xx' },
       { 'User.Name': { strategy: 'hash' } }, SALT, null);
-    const warn = lines.find(([, m]) => /^Owner matching uses User\.Name, which this policy masks/.test(m));
+    const warn = lines.find(([, m]) => /^Owner matching uses User\.Name, which data blending covers/.test(m));
     expect(warn).toBeTruthy();
     expect(warn[2]).toBe('ds-prog-warn');
     expect(r.issues).toBe(0);
@@ -315,7 +315,7 @@ describe('match-key warnings — ds-prog-warn, never issues', () => {
     await sftkDryRunAgainst({ objectType: 'Account' }, SRC, TGT,
       (i, m) => lines.push(m), null,
       { 'Account.External_Key__c': { strategy: 'hash' } }, SALT, 'External_Key__c');
-    expect(lines.some(m => /^Upsert matches on Account\.External_Key__c, which this policy masks/.test(m))).toBe(true);
+    expect(lines.some(m => /^Upsert matches on Account\.External_Key__c, which data blending covers/.test(m))).toBe(true);
 
     // …and stays silent on an insert run (upsertField null).
     const lines2 = [];
@@ -400,9 +400,9 @@ describe('sftkPiiDryPlan / sftkPiiDryPlanLine', () => {
 
   it('the disclosure line reads exactly as specified — "fixed" appears only when present', () => {
     expect(sftkPiiDryPlanLine('Account', { counts: { hashed: 2, nulled: 1, fixed: 0 }, total: 3 }))
-      .toBe('Account: 3 field(s) masked before writing (2 hashed, 1 set to null)');
+      .toBe('Account: 3 fields blended before writing (2 blended, 1 written empty)');
     expect(sftkPiiDryPlanLine('Account', { counts: { hashed: 1, nulled: 0, fixed: 2 }, total: 3 }))
-      .toBe('Account: 3 field(s) masked before writing (1 hashed, 0 set to null, 2 fixed)');
+      .toBe('Account: 3 fields blended before writing (1 blended, 0 written empty, 2 fixed)');
   });
 });
 

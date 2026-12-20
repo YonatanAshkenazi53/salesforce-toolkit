@@ -152,6 +152,24 @@ function sftkFlowReachable(metadata) {
 //             Decisions and formulas alone on purpose) — these keep the lock
 //   emptied   elements the fix leaves with nothing in a part that needs
 //             something — Salesforce is likely to refuse the new version
+// PURE. Can "Remove · flow keeps running" work on this flow, known from the two previews the fix itself makes
+// (pv = the field taken out, pvO = the outcomes that rest on the field alone taken out as well; either may be null)?
+// '' = it can, or nothing is known (the click still reads and explains). Otherwise the reason, as the row says it
+// (owner 2026-12-20, on a flow whose only decision tests the field: the button was offered and refused on the click).
+function sftkFlowKeepRefusal(pv, pvO) {
+  if (!pv || pv.swap) return '';
+  const emptied = pv.emptied || [];
+  if (!(pv.removed || []).length) {
+    const rem = pv.remaining || [];
+    const where = [...new Set(rem.map(e => `${e.kind || 'element'} "${e.label || e.name || '?'}"`))];
+    return `the flow rests on the field in ${where.length ? `${where.slice(0, 3).join(', ')}${where.length > 3 ? ` and ${where.length - 3} more` : ''}` : 'its active version'}, and that cannot be taken out automatically (an outcome that tests the field alone, a filter, or a formula). Use Delete versions · flow off, pick a replacement field for Replace, or change the flow in Flow Builder and scan again`;
+  }
+  if (!emptied.length) return '';
+  if (pvO && !pvO.empty && !(pvO.emptied || []).length) return '';   // the outcome as a whole can go: the dialog offers that way
+  const names = emptied.slice(0, 3).map(e => `${e.kind} "${e.label || e.name || '?'}"`).join(', ');
+  return `taking the field out leaves ${names} with nothing in it, and Salesforce refuses a version like that. Use Delete versions · flow off, pick a replacement field for Replace, or change the flow in Flow Builder and scan again`;
+}
+
 function sftkFlowRefPreview(before, after, isRef) {
   const removedRaw = [], emptiedRaw = [], rewrittenRaw = [];
   const J = x => JSON.stringify(x);

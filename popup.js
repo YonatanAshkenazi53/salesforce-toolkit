@@ -948,6 +948,7 @@ async function getSalesforceSession() {
 // Load Flows
 // ============================================================
 async function loadFlows() {
+  _flowOpenKeys.clear();
   // No session yet (no SF tab open) — a sidebar click can land here before any
   // connect. Show the normal "connect to Salesforce" state instead of firing a
   // doomed query whose contract error would render as a scary banner.
@@ -1365,8 +1366,23 @@ async function loadFlowInterviews() {
   if (!orgUrl || !sid) return;
   const r = await sendBg({ type: 'SF_QUERY_ALL', tooling: false, orgUrl, sid, _suppressError: true, query: SFTK_FLOW_INTERVIEW_SOQL });
   if (!r || r.error) _flowInterviews.error = (r && r.error) || 'no answer';
-  else _flowInterviews = { byVersion: sftkFlowInterviewsByVersion(r.records || []), error: null, at: Date.now() };
+  else {
+    const cut = sftkFlowInterviewsCut(r.records || []);
+    _flowInterviews = { byVersion: sftkFlowInterviewsByVersion(cut.records), error: null, capped: cut.capped, at: Date.now() };
+  }
   if (document.getElementById('flowList')?.style.display !== 'none') renderFlowList();
+}
+// PURE. The interview rows and whether the read filled its limit of 2,000 (older ones may exist then).
+function sftkFlowInterviewsCut(records) {
+  const list = Array.isArray(records) ? records : [];
+  return { records: list.slice(0, 2000), capped: list.length >= 2000 };
+}
+// PURE. The line above the list when the interview read failed or reached its limit ('' when it was whole).
+function sftkFlowInterviewsNote(state) {
+  const st = state || {};
+  if (st.error) return `Flow interviews could not be read (${st.error}), so no flow shows a failed or paused chip. Reload the list to try again.`;
+  if (st.capped) return 'Only the newest 2,000 flow interviews were read. A flow without a chip may still have older failed or paused ones; delete the ones you see, then reload the list to read further back.';
+  return '';
 }
 function buildInterviewChip(versions) {
   const list = sftkFlowInterviewsFor(_flowInterviews.byVersion, versions.map(v => v.Id));
@@ -1600,6 +1616,12 @@ function renderFlowList() {
   } else for (const it of items) list.appendChild(it.el);
   // the workflow rules could not be read: said in the list, not as an org without any (hunt 2026-12-19)
   const wfNote = _wfRulesNote && !OWN_PKG && !_flowUses && (_flowTypeFilter === 'all' || _flowTypeFilter === 'wfrule') ? _wfRulesNote : '';
+  const fiNote = sftkFlowInterviewsNote(_flowInterviews);
+  if (fiNote && visibleCount > 0 && !OWN_PKG && !_flowUses) {
+    const el = document.createElement('div');
+    el.setAttribute('role', 'status'); el.style.cssText = 'padding:8px 12px;font-size:12px;opacity:.85'; el.textContent = `⚠ ${fiNote}`;
+    list.prepend(el);
+  }
   if (wfNote && visibleCount > 0) {
     const el = document.createElement('div');
     el.setAttribute('role', 'status'); el.style.cssText = 'padding:8px 12px;font-size:12px;opacity:.85'; el.textContent = `⚠ ${wfNote}`;
@@ -1831,7 +1853,7 @@ async function onWfBackupClick() {
   if (!rows.length) return;
   if (!entries.length) { _wfToast(false, `⚠ The ${sftkWfSelectedWords(rows.length)} could not be read: nothing was backed up.`); return; }
   _wfDownloadZip(entries);
-  if (missed.length) _wfToast(false, `⚠ ${missed.length} of ${rows.length} workflow rules could not be read and are NOT in the zip: ${missed.slice(0, 8).join(', ')}${missed.length > 8 ? ' …' : ''}`);
+  if (missed.length) _wfToast(false, rows.length === 1 ? `⚠ The workflow rule could not be read and is NOT in the zip: ${missed.join(', ')}` : `⚠ ${missed.length} of ${rows.length} workflow rules could not be read and ${missed.length === 1 ? 'is' : 'are'} NOT in the zip: ${missed.slice(0, 8).join(', ')}${missed.length > 8 ? ' …' : ''}`);
   _wfToast(true, `✅ Backed up ${sftkWfSelectedWords(entries.length)} — file downloaded. The actions a rule fires are separate components and are not in the backup.`);
 }
 // A RUNNING WRITE HOLDS ITS ORG (release review 2026-12-19). A delete, a restore and a Field Cleaner fix read the
@@ -1855,12 +1877,23 @@ function sftkOrgSwitchBusy() {
   if (!_orgWriteRunning && !fc) return '';
   return `⏳ The org was not switched: ${fc ? 'Field Cleaner is still working' : 'a delete or a restore is still running'} in ${sftkOrgKey(orgUrl)}. Wait until it ends${fc ? ', or press ⏹ Stop in Field Cleaner,' : ''} then switch.`;
 }
+// PURE. Why a flow backup read failed and what to do: fe is sftkFriendlyError's answer for the first failure (or null).
+function sftkBackupReadFailure(fe) {
+  const why = fe && fe.message ? `Salesforce said: ${fe.message}${/[.!?]$/.test(fe.message) ? '' : '.'}${fe.hint ? ' ' + fe.hint : ''} ` : '';
+  return `${why}Reload the org's tab and press ⬇ Backup again.`;
+}
+// PURE. The last line of the delete progress panel and the colour of its bar.
+function sftkDeleteEndLine(deleted, failed) {
+  const d = Number(deleted) || 0, f = Number(failed) || 0;
+  if (!f) return { text: '✅ All done! Kitty needs a nap.', color: '#2ecc71' };
+  return { text: `Finished: ${d} deleted, ${f} not deleted. The reasons are in the next window.`, color: '#f39c12' };
+}
 async function onWfDeleteClick() {
   if (!selectedWf.size) return;
   const { rows, entries, missed } = await _wfReadTicked();
   if (!rows.length) return;
   // no backup, no delete: a rule that could not be read cannot be brought back
-  if (missed.length) { _wfToast(false, `⚠ ${missed.length} of ${rows.length} workflow rules could not be read, so they cannot be backed up: nothing was deleted. Not read: ${missed.slice(0, 8).join(', ')}${missed.length > 8 ? ' …' : ''}`); return; }
+  if (missed.length) { _wfToast(false, sftkWfMissedText(missed, rows.length, 'nothing was deleted')); return; }
   const gate = await sftkOrgWriteGate(orgUrl);
   const ok = await sftkConfirmDestructive({
     title: `Delete ${sftkWfSelectedWords(rows.length)}`, icon: '🗑',
@@ -1872,7 +1905,7 @@ async function onWfDeleteClick() {
   if (!ok) return;
   _wfDownloadZip(entries);
   const journal = sftkHistoryBegin({ tool: 'Workflow rules', title: `🗑 ${sftkWfSelectedWords(rows.length)} deleted`, orgUrl });
-  const gone = [], kept = [];
+  const gone = [], kept = [], unconfirmed = [];
   for (let i = 0; i < rows.length; i++) {
     const r = rows[i], id = String(r.id).replace(/[^A-Za-z0-9]/g, '');
     showScanProgress(true, `🗑 Deleting workflow rules… ${i} / ${rows.length}`);
@@ -1886,14 +1919,27 @@ async function onWfDeleteClick() {
         return { ok: q.records.length === 0 };
       },
     });
-    if (wr.ok || (wr.accepted && !wr.verified)) { gone.push(r); selectedWf.delete(r.id); } else kept.push(`${r.name}: ${wr.text}`);
+    if (wr.ok) { gone.push(r); selectedWf.delete(r.id); }
+    else if (wr.accepted && !wr.verified) { unconfirmed.push(r); selectedWf.delete(r.id); }
+    else kept.push(`${r.name}: ${wr.text}`);
   }
   showScanProgress(false);
   await sftkHistoryEnd(journal, { undo: { none: 'a deleted workflow rule is re-created from its backup zip, in Restore mode' } });
   await loadWorkflowRules(orgUrl, sid);
   renderFlowList(); updateActionBar(); updateSelectionSummary();
   if (kept.length) _wfToast(false, `⚠ ${kept.length} workflow rule${kept.length === 1 ? ' was' : 's were'} NOT deleted — ${kept.slice(0, 4).join(' · ')}`);
+  if (unconfirmed.length) _wfToast(false, sftkWfUnconfirmedText(unconfirmed.length));
   if (gone.length) _wfToast(true, `✅ ${sftkWfSelectedWords(gone.length)} deleted — the backup zip was downloaded first.`);
+}
+// PURE. Salesforce accepted the delete, the re-read failed: accepted, not confirmed.
+function sftkWfUnconfirmedText(n) {
+  return `⚠ ${n === 1 ? '1 workflow rule was' : `${n} workflow rules were`} accepted by Salesforce for deletion, but the org could not be re-read to confirm it. Reload the list to check.`;
+}
+// PURE. The 'could not be read' line of a workflow-rule delete, in the singular for one rule.
+function sftkWfMissedText(missed, total, after) {
+  const n = missed.length, list = `${missed.slice(0, 8).join(', ')}${n > 8 ? ' …' : ''}`;
+  if (total === 1) return `⚠ The workflow rule could not be read, so it cannot be backed up: ${after}. Not read: ${list}`;
+  return `⚠ ${n} of ${total} workflow rules could not be read, so ${n === 1 ? 'it cannot' : 'they cannot'} be backed up: ${after}. Not read: ${list}`;
 }
 // Restore: one rule of a backup, created inactive. Throws with Salesforce's own words when it is refused.
 async function performWfRestore(f, journal) {
@@ -2043,6 +2089,12 @@ function updateTreeAllBoxes() {
   document.querySelectorAll('#flowList .flow-treebox').forEach(updateTreeAllBox);
 }
 
+// Flows the user opened to see their versions: kept across every repaint of the list (hunt 2026-12-20)
+const _flowOpenKeys = new Set();
+// PURE. The key of one flow in that set.
+function sftkFlowOpenKey(apiName, definitionId) {
+  return `${apiName || ''}|${definitionId || ''}`;
+}
 function buildGroupElement(label, versions, depMap, o) {
   o = o || {};
   const group = document.createElement('div');
@@ -2183,7 +2235,10 @@ function buildGroupElement(label, versions, depMap, o) {
   // Version rows (collapsed by default)
   const versionsContainer = document.createElement('div');
   versionsContainer.className = 'versions-container';
-  versionsContainer.style.display = 'none';
+  const openKey = sftkFlowOpenKey(apiName, versions[0] && versions[0].DefinitionId);
+  const wasOpen = _flowOpenKeys.has(openKey);
+  versionsContainer.style.display = wasOpen ? '' : 'none';
+  if (wasOpen) { toggleArrow.textContent = '▼'; header.classList.add('expanded'); }
 
   for (const v of versions) {
     versionsContainer.appendChild(buildVersionRow(v, versions, group, depMap));
@@ -2198,6 +2253,7 @@ function buildGroupElement(label, versions, depMap, o) {
     versionsContainer.style.display = isOpen ? 'none' : '';
     toggleArrow.textContent = isOpen ? '▶' : '▼';
     header.classList.toggle('expanded', !isOpen);
+    if (isOpen) _flowOpenKeys.delete(openKey); else _flowOpenKeys.add(openKey);
   });
 
   return group;
@@ -3150,11 +3206,12 @@ async function onBackupClick() {
   showScanProgress(true, `⬇ Fetching metadata… 0 / ${selected.length}`);
 
   const flows = [];
-  let done = 0;
+  let done = 0, firstReadError = '';
   for (const flow of selected) {
     showScanProgress(true, `⬇ Fetching metadata… ${done} / ${selected.length}`);
     try {
       const result = await sendBg({ type: 'SF_GET_METADATA', orgUrl, sid, id: flow.Id });
+      if (result && result.error && !firstReadError) firstReadError = String(result.error);
       if (!result.error && result.Metadata) {
         flows.push({
           MasterLabel:   flow.MasterLabel,
@@ -3166,13 +3223,14 @@ async function onBackupClick() {
           Metadata:      result.Metadata
         });
       }
-    } catch (_) {}
+    } catch (e) { if (!firstReadError) firstReadError = (e && e.message) || String(e); }
     done++;
   }
 
   showScanProgress(false);
   btn.disabled = false;
   updateActionBar();
+  const readFail = sftkBackupReadFailure(firstReadError ? sftkFriendlyError(firstReadError) : null);
 
   if (flows.length === 0) {
     sftkDialog({
@@ -3180,7 +3238,8 @@ async function onBackupClick() {
       title: `Backup Failed`,
       sev: 'red',
       bodyHtml: `
-<p>Could not fetch metadata for any of the selected flows.</p>`,
+<p>Could not fetch metadata for any of the selected flows.</p>
+<p>${escHtml(readFail)}</p>`,
       actions: [{ id: 'modalCancel', label: `Close`, kind: 'secondary' }],
     });
     document.getElementById('modalCancel').addEventListener('click', closeModal);
@@ -3192,7 +3251,7 @@ async function onBackupClick() {
     // backup must be visible where the user is looking, not only in a log.
     const warn = document.createElement('div');
     warn.className = 'result-toast';
-    warn.innerHTML = `<div class="toast-error">⚠ ${selected.length - flows.length} of ${selected.length} flow(s) could not be read and are NOT in the zip.</div>`;
+    warn.innerHTML = `<div class="toast-error">⚠ ${selected.length - flows.length} of ${selected.length} flows could not be read and ${selected.length - flows.length === 1 ? 'is' : 'are'} NOT in the zip. ${escHtml(readFail)}</div>`;
     const host = document.getElementById('flowList');
     if (host) host.insertBefore(warn, host.firstChild);
     setTimeout(() => warn.remove(), 9000);
@@ -3751,11 +3810,12 @@ async function performDeletion(toDelete, toDeactivate) {
   if (robot) robot.classList.add('robot-victory');
 
   const statusEl = document.getElementById('progressStatus');
-  if (statusEl) statusEl.textContent = '✅ All done! Kitty needs a nap.';
+  const endLine = sftkDeleteEndLine(deleted, errors.length);
+  if (statusEl) statusEl.textContent = endLine.text;
 
   updateProgressBar(deleted, total, '');
   const fillEl = document.getElementById('progressFill');
-  if (fillEl) { fillEl.style.width = '100%'; fillEl.style.background = '#2ecc71'; }
+  if (fillEl) { fillEl.style.width = '100%'; fillEl.style.background = endLine.color; }
 
   await wait(2000);
 

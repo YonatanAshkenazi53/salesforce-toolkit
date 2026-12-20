@@ -1116,14 +1116,14 @@ function sftkPiiFitPlanToTarget(plan, fieldMappings, tgtFields) {
   return notes;
 }
 
-// PURE — the per-object disclosure line ("masked", never the banned
-// stronger claim — deterministic hashing is pseudonymization). "fixed" only
+// PURE — the per-object disclosure line (the product term is "blended"; never a stronger claim than
+// pseudonymization). "fixed" only
 // appears when a fixed rule is present, so the common two-count line reads
 // exactly as specified.
 function sftkPiiDryPlanLine(objectApi, plan) {
   const c = plan.counts;
   const fixedTail = c.fixed ? `, ${c.fixed} fixed` : '';
-  return `${objectApi}: ${plan.total} field(s) masked before writing (${c.hashed} hashed, ${c.nulled} set to null${fixedTail})`;
+  return `${objectApi}: ${plan.total} ${plan.total === 1 ? 'field' : 'fields'} blended before writing (${c.hashed} blended, ${c.nulled} written empty${fixedTail})`;
 }
 
 // Substitute each sampled row's covered fields with the value the engine
@@ -1331,8 +1331,8 @@ async function sftkDryRunAgainst(profileTree, srcSess, tgtSess, log, ownerMappin
         path: `services/data/v62.0/sobjects/${obj}/describe`
       });
       if (srcDescPii.error) {
-        cutShort(obj, 'masked values', srcDescPii.error, true);
-        logRow('⚠️', `${obj}: PII masking is configured here but the source describe failed (${srcDescPii.error}) — masked values could NOT be validated on this object.`, 'ds-prog-warn');
+        cutShort(obj, 'blended values', srcDescPii.error, true);
+        logRow('⚠️', `${obj}: data blending is configured here but the source describe failed (${srcDescPii.error}) — its blended values could NOT be validated on this object. Press the dry run again once the source org answers.`, 'ds-prog-warn');
       } else {
         piiPlan = sftkPiiDryPlan(piiPolicy, obj, srcDescPii.fields);
         // 2026-12-01 — the plan is fitted to the target as the run fits it, and a unique target field is checked
@@ -1359,7 +1359,7 @@ async function sftkDryRunAgainst(profileTree, srcSess, tgtSess, log, ownerMappin
         const anchorRule = sftkPiiRuleFor(piiPolicy, lr.matchObject, lr.matchField);
         if (!anchorRule) continue;
         if (anchorRule.strategy === 'hash') {
-          logRow('⚠', `${obj}.${lookupField}: resolves by matching ${lr.matchObject}.${lr.matchField}, which this policy masks — deterministic masking only matches targets seeded with the same salt, so against an unmasked target the bridge finds nothing and the lookup lands null.`, 'ds-prog-warn');
+          logRow('⚠', `${obj}.${lookupField}: resolves by matching ${lr.matchObject}.${lr.matchField}, which data blending covers — a blended value only matches a target written by the same deployment, so against a target that holds the real values the bridge finds nothing and the lookup lands empty. Match by a field that data blending does not cover.`, 'ds-prog-warn');
         } else {
           logRow('⚠', `${obj}.${lookupField}: resolves by matching ${lr.matchObject}.${lr.matchField}, but its "${anchorRule.strategy}" rule collapses every anchor to one value — the engine skips this bridge entirely and the lookup lands null.`, 'ds-prog-warn');
         }
@@ -1569,7 +1569,7 @@ async function sftkDryRunAgainst(profileTree, srcSess, tgtSess, log, ownerMappin
                   // A covered field's oversize values are the MASKED ones —
                   // "shorten the data" would be the wrong advice there.
                   const remedy = (piiPlan && piiPlan.fields[c.srcField])
-                    ? 'These are the MASKED values the PII policy writes — widen the target field or switch the field\'s rule to "null" or a shorter "fixed" value.'
+                    ? 'These are the blended values data blending writes — widen the target field or switch the field\'s rule to "null" or a shorter "fixed" value.'
                     : 'Shorten the data or widen the target field.';
                   logRow('❌', `${obj}.${c.tgtField}: target field takes ${c.tgtMeta.length} chars but ${hits} of ${rows.length} sampled record(s) exceed that (longest ${worst}) — the real run fails with STRING_TOO_LONG. ${remedy}`, 'ds-prog-err');
                 }
@@ -1598,7 +1598,7 @@ async function sftkDryRunAgainst(profileTree, srcSess, tgtSess, log, ownerMappin
                 } else if (piiPlan && piiPlan.fields[c.srcField]) {
                   // Masked variant: a hashed value can NEVER be in the value
                   // set, and "fix the source data" would be the wrong advice.
-                  logRow('❌', `${obj}.${c.tgtField}: restricted picklist in the target — this field is masked by the PII policy, and its masked value(s) can never be in the target's active value set: ${list}${bad.size > 6 ? '…' : ''} — the real run fails with INVALID_OR_NULL_FOR_RESTRICTED_PICKLIST. Point the field's rule at "null" or a "fixed" allowed value instead of hashing.`, 'ds-prog-err');
+                  logRow('❌', `${obj}.${c.tgtField}: restricted picklist in the target — this field is covered by data blending, and its blended values can never be in the target's active value set: ${list}${bad.size > 6 ? '…' : ''} — the real run fails with INVALID_OR_NULL_FOR_RESTRICTED_PICKLIST. Point the field's rule at "null" or a "fixed" allowed value instead of a blended one.`, 'ds-prog-err');
                 } else {
                   logRow('❌', `${obj}.${c.tgtField}: restricted picklist in the target — sampled value(s) not in its active value set: ${list}${bad.size > 6 ? '…' : ''} — the real run fails with INVALID_OR_NULL_FOR_RESTRICTED_PICKLIST. Add the value(s) in the target via the Picklist Manager, or remap the data first.`, 'ds-prog-err');
                 }
@@ -1829,13 +1829,13 @@ async function sftkDryRunAgainst(profileTree, srcSess, tgtSess, log, ownerMappin
     if (ownerMapping?.mode === 'match') {
       for (const ownerField of ['Email', 'Name', 'FederationIdentifier']) {   // what an owner is found by (sftkOwnerAutoKeys)
         if (sftkPiiRuleFor(piiPolicy, 'User', ownerField)) {
-          logRow('⚠', `Owner matching uses User.${ownerField}, which this policy masks — deterministic masking only matches targets seeded with the same salt, so against an unmasked target no owner matches and every record falls back.`, 'ds-prog-warn');
+          logRow('⚠', `Owner matching uses User.${ownerField}, which data blending covers — a blended value only matches a target written by the same deployment, so against a target that holds the real values no owner matches and every record falls back. Match owners by a field that data blending does not cover.`, 'ds-prog-warn');
         }
       }
     }
     const piiRootObj = profileTree ? (profileTree.objectType || profileTree.childSObject) : null;
     if (upsertField && sftkPiiRuleFor(piiPolicy, piiRootObj, upsertField)) {
-      logRow('⚠', `Upsert matches on ${piiRootObj}.${upsertField}, which this policy masks — deterministic masking only matches targets seeded with the same salt, so against an unmasked target no row matches and every record inserts as new.`, 'ds-prog-warn');
+      logRow('⚠', `Upsert matches on ${piiRootObj}.${upsertField}, which data blending covers — a blended value only matches a target written by the same deployment, so against a target that holds the real values no row matches and every record inserts as new. Use an External Id that data blending does not cover.`, 'ds-prog-warn');
     }
   }
 

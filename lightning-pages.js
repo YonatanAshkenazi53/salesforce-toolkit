@@ -70,6 +70,7 @@ const LightningPages = (() => {
 
   // Live coverage of the org-default check. Every number here is MEASURED —
   // nothing is estimated, and `unresolved` is what drives the "?" row chips.
+  const _lpOpenGroups = new Set();   // the collapsed groups the user opened: kept across repaints of the list
   let _odRunToken  = 0;           // bumped by init()/refresh — invalidates a run
   let _odAbort     = false;       // user pressed Stop
   let _odPassDone  = new Set();   // FlexiPage ids whose Pass-1 GET has settled
@@ -882,7 +883,7 @@ const LightningPages = (() => {
       // show utility bar items"). Rows stay reachable inside.
       const isNA = LP_TYPES_NO_ACTIVATION.has(typeKey);
       html += isNA ? `
-        <details class="lp-group">
+        <details class="lp-group" data-type="${esc(typeKey)}"${_lpOpenGroups.has(typeKey) ? ' open' : ''}>
           <summary class="lp-group-hdr" style="cursor:pointer">
             <span class="lp-type-icon">${typeIcon(typeKey)}</span>
             <span class="lp-type-label">${esc(humanType(typeKey))}</span>
@@ -953,6 +954,9 @@ const LightningPages = (() => {
 
     content.innerHTML = html;
     wireOdStrip();
+    content.querySelectorAll('details.lp-group[data-type]').forEach(d => {
+      d.addEventListener('toggle', () => { if (d.open) _lpOpenGroups.add(d.dataset.type); else _lpOpenGroups.delete(d.dataset.type); });
+    });
     content.querySelectorAll('.lp-row').forEach(row => {
       row.addEventListener('click', () => {
         const page = allPages.find(p => p.Id === row.dataset.id);
@@ -2351,6 +2355,48 @@ const LightningPages = (() => {
   // The assignments shown are ALWAYS what the org answers now: the org default
   // from the object's describe, the app-level ones from the apps themselves.
   // Nothing is drawn from what a write was supposed to have done.
+  // The ticks of the Add Assignment tabs, kept across the rebuild that follows a write: a partly failed add or the
+  // removal of one assignment must not make the user tick every app, record type and profile again (hunt 2026-12-20).
+  let _lpFormKeep = null;
+  function lpFormSnap(bodyEl, pageId) {
+    if (!bodyEl) return null;
+    const vals = sel => [...bodyEl.querySelectorAll(sel)].map(cb => cb.value);
+    const withFf = sel => [...bodyEl.querySelectorAll(sel)].map(cb => ({ id: cb.value, ff: cb.closest('.lp-app-item')?.querySelector('.lp-app-ff-sel')?.value || 'Large' }));
+    return {
+      pageId, tab: bodyEl.querySelector('.lp-atab-active')?.dataset.tab || 'orgdefault',
+      appdef: withFf('#lpAppDefList .lp-appdef-cb:checked'), artpApps: withFf('#lpARTPAppList .lp-artp-app-cb:checked'),
+      rts: vals('#lpARTPRTList .lp-artp-rt-cb:checked'), profs: vals('#lpARTPProfileList .lp-artp-profile-cb:checked'),
+    };
+  }
+  function lpFormApply(bodyEl, snap) {
+    if (!bodyEl || !snap) return;
+    const tick = (sel, list) => {
+      for (const cb of bodyEl.querySelectorAll(sel)) {
+        const hit = list.find(x => (x && x.id !== undefined ? x.id : x) === cb.value);
+        if (!hit) continue;
+        cb.checked = true;
+        const ffSel = cb.closest('.lp-app-item')?.querySelector('.lp-app-ff-sel');
+        if (ffSel && hit.ff) ffSel.value = hit.ff;
+        cb.dispatchEvent(new Event('change'));
+      }
+    };
+    tick('#lpAppDefList .lp-appdef-cb', snap.appdef || []);
+    tick('#lpARTPAppList .lp-artp-app-cb', snap.artpApps || []);
+    tick('#lpARTPRTList .lp-artp-rt-cb', snap.rts || []);
+    tick('#lpARTPProfileList .lp-artp-profile-cb', snap.profs || []);
+    const allRt = document.getElementById('lpARTPRTAll');
+    const rtCbs = [...bodyEl.querySelectorAll('#lpARTPRTList .lp-artp-rt-cb')];
+    if (allRt && rtCbs.length && rtCbs.every(c => c.checked)) allRt.checked = true;
+    if (snap.tab && snap.tab !== 'orgdefault') bodyEl.querySelector(`.lp-atab[data-tab="${snap.tab}"]`)?.click();
+  }
+  // PURE. What is missing for the ARTP button to work, as a short line ('' when nothing is).
+  function lpArtpMissing(appCount, profileCount, rtCount, hasRecordTypes, rtTotal) {
+    const need = [];
+    if (!appCount) need.push('an app');
+    if (hasRecordTypes && !rtCount) need.push(`a record type (or All ${rtTotal} record types)`);
+    if (!profileCount) need.push('a profile');
+    return need.length ? `Tick at least one: ${need.join(', ')}.` : '';
+  }
   async function openDetail(page, errorMsg = null, note = null) {
     const content = document.getElementById('lpContent');
     if (!content) return;
@@ -2687,7 +2733,7 @@ const LightningPages = (() => {
       if (allApps.length === 0) addHtml += noApps;
       else addHtml += '<div class="lp-multi-list" id="lpAppDefList">' + allApps.map(a => appRow('lp-appdef-cb', a)).join('') + '</div>';
       addHtml += '<div class="lp-add-action">';
-      addHtml += '<button class="btn btn-primary btn-sm" id="lpAddBtnAppDef" disabled>⚡ Assign App Default</button>';
+      addHtml += '<button class="btn btn-primary btn-sm" id="lpAddBtnAppDef" disabled title="Tick at least one app first.">⚡ Assign App Default</button>';
       addHtml += '<span id="lpAddErrAppDef" class="lp-add-err" style="display:none"></span>';
       addHtml += '</div></div>';
 
@@ -2723,7 +2769,7 @@ const LightningPages = (() => {
 
       addHtml += '</div>'; // close lp-artp-grid
       addHtml += '<div class="lp-add-action">';
-      addHtml += '<button class="btn btn-primary btn-sm" id="lpAddBtnARTP" disabled>+ Add Assignments</button>';
+      addHtml += '<button class="btn btn-primary btn-sm" id="lpAddBtnARTP" disabled title="' + (recordTypes.length > 0 ? 'Tick at least one app, one record type and one profile.' : 'Tick at least one app and one profile.') + '">+ Add Assignments</button>';
       addHtml += '<span id="lpAddErrARTP" class="lp-add-err" style="display:none"></span>';
       addHtml += '</div></div>';
 
@@ -2799,6 +2845,7 @@ const LightningPages = (() => {
       const btn = document.getElementById('lpAddBtnAppDef');
       if (!btn) return;
       btn.disabled = checked.length === 0;
+      btn.title = checked.length === 0 ? 'Tick at least one app first.' : '';
       btn.textContent = checked.length === 0
         ? '⚡ Assign App Default'
         : `⚡ Assign ${checked.length} App Default${checked.length !== 1 ? 's' : ''}`;
@@ -2835,6 +2882,10 @@ const LightningPages = (() => {
       const total = appCount * profileCount * rtCount;
       btn.disabled = total === 0;
       btn.textContent = total === 0 ? '+ Add Assignments' : `+ Add ${total} Assignment${total !== 1 ? 's' : ''}`;
+      const missing = lpArtpMissing(appCount, profileCount, rtCount, recordTypes.length > 0, recordTypes.length);
+      btn.title = missing;
+      const hint = document.getElementById('lpAddErrARTP');
+      if (hint && !hint.dataset.sticky) { hint.textContent = (total === 0 && (appCount || profileCount || (recordTypes.length > 0 && rtCount))) ? missing : ''; hint.style.display = hint.textContent ? '' : 'none'; }
     }
     bodyEl.querySelectorAll('.lp-artp-app-cb').forEach(cb => {
       cb.addEventListener('change', () => {
@@ -2860,6 +2911,9 @@ const LightningPages = (() => {
       }
       doAdd(page, metaRes, assignments, 'artp', want, ctx);
     });
+    // after a write: the ticks the user had come back (only on the same page)
+    const keep = _lpFormKeep; _lpFormKeep = null;
+    if (keep && keep.pageId === page.Id) lpFormApply(bodyEl, keep);
   }
 
   // ── Render user chips for an assignment row ───────────────
@@ -3032,6 +3086,7 @@ const LightningPages = (() => {
         ? { steps: undoSteps.filter(Boolean), note: 'App and profile assignments are not part of this undo — remove them with ✕ on the page.' }
         : { none: done.length ? 'an app or profile assignment is taken back on the page itself: open it here and press ✕ on the assignment (an automatic undo would have to write the app’s whole definition back and could overwrite changes made since)' : 'nothing was confirmed changed, so there is nothing to undo' } });
     }
+    _lpFormKeep = lpFormSnap(document.getElementById('lpDetailBody'), page.Id);
     await openDetail(page,
       failed.length ? `${failed.length} of ${todo.length} could not be assigned:\n• ${failed.join('\n• ')}` : null,
       done.length ? `✅ ${done.length} assignment${done.length === 1 ? '' : 's'} written and verified by re-reading the org.` : null);
@@ -3091,6 +3146,7 @@ const LightningPages = (() => {
   async function doRemove(page, list, ctx) {
     _wswScan = null;
     const bodyEl = document.getElementById('lpDetailBody');
+    const formKeep = lpFormSnap(bodyEl, page.Id);
     const say = msg => { const b = document.getElementById('lpDetailBody'); if (b) b.innerHTML = sftkCat(msg); };
     if (bodyEl) say(list.length === 1 ? 'Removing assignment…' : `Removing ${list.length} assignments…`);
     const devName = ctx.devName, sobject = ctx.sobject;
@@ -3122,6 +3178,7 @@ const LightningPages = (() => {
         ? { steps: undoSteps.filter(Boolean), note: 'App and profile assignments are not part of this undo — add them again from the page.' }
         : { none: done.length ? 'an app or profile assignment is put back on the page itself: open it here and add it again (an automatic undo would have to write the app’s whole definition back and could overwrite changes made since)' : 'nothing was confirmed changed, so there is nothing to undo' } });
     }
+    _lpFormKeep = formKeep;
     await openDetail(page,
       failed.length ? `${failed.length} of ${list.length} could not be removed:\n• ${failed.join('\n• ')}` : null,
       done.length ? `✅ ${done.join(' · ')}` : null);

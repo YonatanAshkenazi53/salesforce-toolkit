@@ -46,8 +46,8 @@ describe('the automation ticks are remembered per deployment', () => {
     expect(D.sftkDupeBoxState(['dupe:Account', 'dupe:Contact'], back, true)).toEqual({ checked: false, half: true });
   });
   it('every list read puts the saved ticks back, and every paint saves them', () => {
-    expect(dep).toContain("if (!sftkDepAutoApply('flow', list.flows || [], _depPauseSkip, await _depAutoGet(p)))");
-    expect(dep).toContain("if (!sftkDepAutoApply('rule', list.rules || [], _depPauseSkip, await _depAutoGet(p)))");
+    expect(dep).toContain("if (_depFlowPause.touched || !sftkDepAutoApply('flow', list.flows || [], _depPauseSkip, await _depAutoGet(p)))");
+    expect(dep).toContain("if (_depRulePause.touched || !sftkDepAutoApply('rule', list.rules || [], _depPauseSkip, await _depAutoGet(p)))");
     expect(dep).toContain("sftkDepAutoApply('dupe', list.rules || [], _depPauseSkip, packed)");
     expect(dep).toMatch(/_depPauseSyncBoxes\(\);\r?\n  _depAutoRemember\(p\);/);
     expect(dep).toContain("chrome.storage.local.set({ sftk_dep_auto: _depAutoStore })");

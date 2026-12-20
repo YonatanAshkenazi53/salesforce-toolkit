@@ -43,6 +43,16 @@ window.openRollback = async function(runId, opts) {
   renderRollback();
 };
 
+// PURE. The banner of the roll back confirmation, from what the plan does: deletes go to the Recycle Bin, restored
+// values overwrite today's values and cannot be got back from here (hunt 2026-12-19: a roll back that only restores
+// spoke of deleted records).
+function sftkRbBanner(hasDelete, hasRestore) {
+  const html = hasDelete && hasRestore
+    ? '♻ <strong>Deleted records are recoverable</strong> — they go to the Recycle Bin and can be restored for 15 days. <strong>Restored values are not</strong>: they overwrite today’s values, so write down anything you want to keep first.'
+    : hasDelete || !hasRestore ? '♻ <strong>Recoverable</strong> — deleted records go to the Recycle Bin and can be restored for 15 days.'
+    : '✏ <strong>Overwrites today’s values</strong> — nothing is deleted. The values the run changed are put back, and what is in those fields now is not kept: write down anything you want to keep first.';
+  return { cls: hasDelete || !hasRestore ? 'sftk-rev-recycle' : 'sftk-rev-newver', html, needsCheckbox: true, ack: 'I understand and want to proceed' };
+}
 function renderRollback() {
   if (!_rb) { navigateToView('profiles'); return; }
   if (_rb.report) return _rbRenderReport();
@@ -159,6 +169,17 @@ function _rbTotals() {
   return { del, res, force, part, any: del + res + force + part > 0 };
 }
 // The picked Left alone records of one object in numbers: records, fields that go back, fields that stay.
+// PURE. The two sentences of the Left alone note about records a restore in part cannot help: pp.none have no field
+// nobody touched, pp.notRun are not among the records the run changed. N = the number formatter. One record reads as one.
+function sftkRbPartLines(pp, N) {
+  const none = Number(pp && pp.none) || 0, notRun = Number(pp && pp.notRun) || 0;
+  return {
+    none: none ? `${N(none)} ${none === 1 ? 'has' : 'have'} no such field (every field that differs was changed since the run, or you cannot edit it now): open "field by field" for the reason per field.` : '',
+    notRun: notRun ? `${N(notRun)} ${notRun === 1 ? 'is' : 'are'} not among the records History lists as changed by the run: the edit is not the run's, and there is nothing to take back on ${notRun === 1 ? 'it' : 'them'}.` : ''
+  };
+}
+// PURE. The label of the tick-all button of a Roll back list of n records: one record is "Tick it", not "All 1".
+function sftkRbAllLabel(n) { return n === 1 ? '✓ Tick it' : `✓ All ${Number(n).toLocaleString('en-US')}`; }
 function _rbPartCounts(it, set) {
   let records = 0, back = 0, stay = 0;
   for (const r of ((it && it.part && it.part.rows) || [])) {
@@ -280,20 +301,19 @@ function _rbPaintList(it) {
         : `<span class="ds-dep-open"><a href="${_rbRecUrl(org, r.id)}" target="_blank" rel="noopener">open ↗</a></span>`;
     return `<div class="ds-dep-row ds-dep-row-amb">${ctl}<span class="ds-dep-key" title="${esc(r.id)}">${esc(r.name)}</span><span class="ds-dep-mid">${mid}</span><span class="ds-dep-tail">${tail}</span></div>`;
   };
-  const nAll = rows.length.toLocaleString('en-US');
   const partRows = me.tab === 'later' ? rows.filter(r => r.partable) : [];
   const bulk = selectable && rows.length && !me.executing && !me.result
-    ? `<button class="ds-btn ds-btn-xs" data-rb-bulk="all">✓ All ${nAll}</button><button class="ds-btn ds-btn-xs" data-rb-bulk="none">✗ None</button>`
+    ? `<button class="ds-btn ds-btn-xs" data-rb-bulk="all">${sftkRbAllLabel(rows.length)}</button><button class="ds-btn ds-btn-xs" data-rb-bulk="none">✗ None</button>`
     : partRows.length && !me.executing && !me.result
-    ? `<button class="ds-btn ds-btn-xs" data-rb-bulk="all" title="Tick every edited record listed here that has a field nobody touched">↩ Restore the fields nobody touched — all ${partRows.length.toLocaleString('en-US')}</button><button class="ds-btn ds-btn-xs" data-rb-bulk="none">Leave all alone</button>` : '';
+    ? `<button class="ds-btn ds-btn-xs" data-rb-bulk="all" title="Tick every edited record listed here that has a field nobody touched">↩ Restore the fields nobody touched — ${partRows.length === 1 ? 'this one' : `all ${partRows.length.toLocaleString('en-US')}`}</button><button class="ds-btn ds-btn-xs" data-rb-bulk="none">Leave all alone</button>` : '';
   // 2026-12-11: the Left alone tab says what it offers, in numbers, before anything is ticked — and what it cannot judge.
   const pp = it.part;
   const pc = _rbPartCounts(it, sel.part);
   const N = v => Number(v || 0).toLocaleString('en-US');
   const partNote = me.tab !== 'later' || !pp || !pp.rows.length ? '' : `<div class="ds-dep-note" id="dsRbPartNote">🕒 <b>${N(pp.rows.length)}</b> record(s) were edited after the run and are left alone.
       ${pp.eligible ? `<b>${N(pp.eligible)}</b> of them still hold the value the run wrote in <b>${N(pp.restoreFields)}</b> field(s) nobody touched: tick a record to put only those fields back to their value before the run. The <b>${N(pp.keptFields)}</b> field(s) changed since stay as they are, named per record in the result. Ticked now: <b>${N(pc.records)}</b> record(s), ${N(pc.back)} field(s) go back, ${N(pc.stay)} stay.` : 'None of them has a field that can go back on its own.'}
-      ${pp.none ? `${N(pp.none)} have no such field (every field that differs was changed since the run, or you cannot edit it now): open "field by field" for the reason per field.` : ''}
-      ${pp.notRun ? `${N(pp.notRun)} are not among the records History lists as changed by the run: the edit is not the run's, and there is nothing to take back on them.` : ''}
+      ${sftkRbPartLines(pp, N).none}
+      ${sftkRbPartLines(pp, N).notRun}
       ${pp.eligible ? 'A rollback that completes and verifies closes this run, and this choice is not offered again: tick now every edited record you want restored in part.' : ''}
       ${pp.unknown ? `${N(pp.unknown)} cannot be judged: History holds no written values for them (counts-only mode, a run from before values were kept, or a list that could not be saved). They stay whole; compare them by hand with "open".` : ''}
       The comparison uses the read this page already made, so it covers every record of a restore point (up to ${N(sftkUndoMaxRows())} per object) with no extra API call.</div>`;
@@ -396,7 +416,8 @@ async function _rbGo() {
     undoHint: 'Deleted records go to the Recycle Bin (15 days). Restored values overwrite today’s values — the restore point keeps nothing newer, so write down anything you want to keep first.',
     confirmLabel: '↩ Roll back',
     revWord: lines.some(l => / — delete /.test(l.label)) ? 'Recycle Bin · 15 days' : 'Overwrites values',   // the chip said "Permanent" above "Recoverable"
-    revOverride: { cls: 'sftk-rev-recycle', html: '♻ <strong>Recoverable</strong> — deleted records go to the Recycle Bin and can be restored for 15 days.', needsCheckbox: true, ack: 'I understand and want to proceed' },
+    // the banner says what THIS roll back does: one that only restores values deletes nothing (hunt 2026-12-19)
+    revOverride: sftkRbBanner(lines.some(l => / — delete /.test(l.label)), lines.some(l => /restore/.test(l.label))),
     production: ctx.prod ? { label: ctx.prodLabel } : null,
   });
   if (!sure) return;
@@ -525,8 +546,8 @@ function _rbRenderReport() {
   const again = '<button class="ds-btn ds-btn-xs" id="dsRbBinRead">🔎 Read again</button>';
   let note = '';
   if (me.tab === 'deleted' && missing) {
-    if (tooOld) note = `<div class="ds-dep-note">${esc(why)} It ran ${n(days)} days ago and the Recycle Bin keeps a record for 15 days, so the ${n(s.deleted)} deleted records can no longer be named.</div>`;
-    else if (!binNow || binNow.state === 'loading') note = `<div class="ds-dep-note">🔎 ${esc(why)} Reading the ${n(s.deleted)} deleted ${esc(me.objKey)} records from the Recycle Bin of ${esc(orgLabel(org))} instead (≈${n(sftkUndoReadQuote(s.deleted).calls + 1)} API calls, nothing is changed)…</div>`;
+    if (tooOld) note = `<div class="ds-dep-note">${esc(why)} It ran ${n(days)} days ago and the Recycle Bin keeps a record for 15 days, so ${Number(s.deleted) === 1 ? 'the deleted record' : `the ${n(s.deleted)} deleted records`} can no longer be named.</div>`;
+    else if (!binNow || binNow.state === 'loading') note = `<div class="ds-dep-note">🔎 ${esc(why)} Reading ${Number(s.deleted) === 1 ? `the deleted ${esc(me.objKey)} record` : `the ${n(s.deleted)} deleted ${esc(me.objKey)} records`} from the Recycle Bin of ${esc(orgLabel(org))} instead (≈${n(sftkUndoReadQuote(s.deleted).calls + 1)} API calls, nothing is changed)…</div>`;
     else if (binNow.state === 'nosession') note = `<div class="ds-dep-note">⚠ ${esc(why)} The records it deleted can still be read from the Recycle Bin of ${esc(orgLabel(org))} — open that org in a Chrome tab, then ${again}</div>`;
     else if (binNow.state === 'error') note = `<div class="ds-dep-note">❌ ${esc(why)} Reading the Recycle Bin of ${esc(orgLabel(org))} failed: ${esc(binNow.error || 'unknown error')}. Nothing is listed. ${again}</div>`;
     else {
@@ -534,7 +555,9 @@ function _rbRenderReport() {
       note = `<div class="ds-dep-note">${v.kind === 'match' ? '✅' : '⚠'} ${esc(why)} This list was read from the Recycle Bin of ${esc(orgLabel(org))} just now (${n(binNow.calls)} API calls): ${esc(me.objKey)} records deleted between ${esc(_rbWhen(binNow.from))} and ${esc(_rbWhen(binNow.to))} — the rollback’s own time, ${n(binNow.tolMin)} minutes either side. ${esc(v.text)} ${again}</div>`;
     }
   } else if (me.tab === 'restored' && Number(s.updated || 0) > stored.restored.length) {
-    note = `<div class="ds-dep-note">${esc(stored.restored.length ? `History keeps the first ${n(stored.restored.length)} names per object.` : why)} ${n(Number(s.updated) - stored.restored.length)} restored record(s) are counted but not named — a restored record leaves no trace in the org to read them from.</div>`;
+    note = `<div class="ds-dep-note">${esc(stored.restored.length ? `History keeps the first ${n(stored.restored.length)} names per object.` : why)} ${Number(s.updated) - stored.restored.length === 1 ? '1 restored record is counted but not named — a restored record leaves no trace in the org to read it from.' : `${n(Number(s.updated) - stored.restored.length)} restored records are counted but not named — a restored record leaves no trace in the org to read them from.`}</div>`;
+  } else if (me.tab === 'failed' && tab.n > stored.failed.length) {
+    note = `<div class="ds-dep-note">${esc(stored.failed.length ? `History keeps the first ${n(stored.failed.length)} failed records by name.` : 'History kept no failed record by name.')} ${n(tab.n - stored.failed.length)} more ${tab.n - stored.failed.length === 1 ? 'is' : 'are'} counted in the chip above but not named. Fix the cause shown on the rows, then roll the run back again: the records that still fail are named again.</div>`;
   }
   const waiting = me.tab === 'deleted' && missing && !tooOld && (!binNow || binNow.state === 'loading');
   setMain(`${_rbHeader(`${esc(e.profileName || '↩ Rollback')} — what it did`, `${esc(orgLabel(org))} · ${esc(_rbWhen(e.completedAt || e.startedAt))} · ${esc(e.status || '')}`)}

@@ -1509,7 +1509,7 @@ function renderTreeNode(node, path, isRoot, depth = 0) {
             const nMask = bldPiiCountForObject(_editingProfile?.piiPolicy, objName);
             // a button since 2026-10-27 (user: "when you masked fields you can't cancel it. also i dont understand how
             // the masking does"): it lists the masked fields, says what masking does, and unmasks one or all
-            return nMask && sftkShips('pii') ? `<button class="ds-config-badge ds-badge-masked" data-pii-chip="${esc(objName)}" title="${nMask} ${esc(objName)} field(s) are written masked, on every record of this object the deployment writes — it counts fields, not records. Click to see which, what that means, and to unmask">${dsIcon('lock')}${nMask} ${nMask === 1 ? 'field' : 'fields'} masked</button>` : '';
+            return nMask && sftkShips('pii') ? `<button class="ds-config-badge ds-badge-masked" data-pii-chip="${esc(objName)}" title="${nMask} ${esc(objName)} ${nMask === 1 ? 'field is' : 'fields are'} blended, on every record of this object the deployment writes — it counts fields, not records. Click to see which, what that means, and to write the real values again">${dsIcon('lock')}${nMask} ${nMask === 1 ? 'field' : 'fields'} blended</button>` : '';
           })()}
           ${!isRoot && cfOn ? `<button class="ds-btn ds-btn-xs ds-btn-config ds-btn-config--active" data-order-btn="${esc(pathKey)}" title="${esc(cfTitle)}">
             ⤴ Created before parent — click for the normal order
@@ -2350,13 +2350,13 @@ function bldPiiMaskTitle(fieldType, active) {
   const maskable = sftkPiiMaskable({ type: fieldType });
   if (active) {
     return { enabled: true, title: maskable
-      ? 'Masked at write time: replaced by a deterministic pseudonymized value — the same source value always masks to the same output, so joins and match keys survive. Click to remove the mask rule.'
-      : `Masked at write time: ${fieldType || 'this'} values can't be re-rendered from a hash, so this rule writes NULL (the run summary counts it as nulled). Click to remove the mask rule.` };
+      ? 'Blended at write time: a blended value is written in place of the real one — the same source value always gives the same blended value, so joins and match keys survive. Click to stop blending this field.'
+      : `Blended at write time: a ${fieldType || 'value of this type'} has no blended form, so the field is written empty (the run summary counts it). Click to stop blending this field.` };
   }
   if (!maskable) {
-    return { enabled: false, title: `Hash-masking can't produce a valid ${fieldType || 'value of this type'} — a mask rule here would write NULL at deploy time (counted, never the raw value). Use ✕ to exclude the field from the transfer instead.` };
+    return { enabled: false, title: `A ${fieldType || 'value of this type'} has no blended form — blending this field would write it empty at deploy time (counted, never the real value). Use ✕ to leave the field out of the transfer instead.` };
   }
-  return { enabled: true, title: 'Mask this field at write time — the value is replaced by a deterministic pseudonymized rendering (hash); the raw value is never written to the target. Click to add the rule.' };
+  return { enabled: true, title: 'Blend this field at write time — a blended value is written in place of the real one, which never reaches the target. Click to blend it.' };
 }
 
 // ── 🎭 in the Fields & mapping modal ──────────────────────────────
@@ -2549,11 +2549,11 @@ function bldOpenPiiListModal(objectApi) {
   if (!p) return;
   const rules = bldPiiRulesForObjectList(p.piiPolicy, objectApi);
   const what = key => bldPiiRuleWords((p.piiPolicy || {})[key]);
-  showModal(`<div class="ds-modal-header">${dsIcon('lock')} Masked fields of ${esc(objectApi)}<button class="ds-btn ds-btn-xs ds-dc-modal-close" data-dsaction="closeModal" title="Close">✕</button></div>
+  showModal(`<div class="ds-modal-header">${dsIcon('lock')} Blended fields of ${esc(objectApi)}<button class="ds-btn ds-btn-xs ds-dc-modal-close" data-dsaction="closeModal" title="Close">✕</button></div>
     <div class="ds-modal-body">
       <div class="ds-pii-how"><b>What a treatment does.</b> When ▶ Deploy writes a record, a treated field never gets the real value: it gets a <b>blended</b> value of the same kind (a name that is a name, a phone in the same shape, an e-mail made from the blended name on a domain that cannot receive mail), a <b>pseudonym</b> (a code made from the value) or it is <b>written empty</b>. Every blended value derives from a hash of the real value with a key kept on this PC — the same value always becomes the same blended value, so re-runs still match — and nothing in the target can be turned back without the key. The source org is never changed. After the write the run reads a sample back and says whether anything still looks like PII.</div>
-      <div class="ds-pii-list" id="dsPiiList">${rules.length ? rules.map(r => `<div class="ds-pii-row" data-pii-row="${esc(r.key)}"><code>${esc(r.field)}</code><span class="ds-dep-muted">${esc(what(r.key))}</span><button class="ds-btn ds-btn-xs" data-pii-unmask="${esc(r.key)}" title="Write the real value again">✕ Unmask</button><span class="ds-pii-row-ex" data-pii-ex="${esc(r.key)}"><span class="ds-pii-prev-none">reading an example…</span></span></div>`).join('') : '<div class="ds-dep-muted">No field of this object is masked.</div>'}</div>
-      <div class="ds-pii-foot">${rules.length ? `<button class="ds-btn ds-btn-sm" id="dsPiiUnmaskAll">✕ Unmask all ${rules.length} — write the real values</button>` : ''}<span class="ds-dep-sp"></span><span class="ds-dep-muted">Pick fields: 🎭 in Fields &amp; mapping, or Suggest PII treatments. Changes count when you Save the deployment.</span></div>
+      <div class="ds-pii-list" id="dsPiiList">${rules.length ? rules.map(r => `<div class="ds-pii-row" data-pii-row="${esc(r.key)}"><code>${esc(r.field)}</code><span class="ds-dep-muted">${esc(what(r.key))}</span><button class="ds-btn ds-btn-xs" data-pii-unmask="${esc(r.key)}" title="Stop blending this field: it is written with its real value again">✕ Write the real value</button><span class="ds-pii-row-ex" data-pii-ex="${esc(r.key)}"><span class="ds-pii-prev-none">reading an example…</span></span></div>`).join('') : '<div class="ds-dep-muted">No field of this object is blended. Pick fields below to blend them.</div>'}</div>
+      <div class="ds-pii-foot">${rules.length ? `<button class="ds-btn ds-btn-sm" id="dsPiiUnmaskAll">${rules.length === 1 ? '✕ Stop blending this field — write its real value' : `✕ Stop blending all ${rules.length} — write the real values`}</button>` : ''}<span class="ds-dep-sp"></span><span class="ds-dep-muted">Pick fields: 🎭 in Fields &amp; mapping, or Suggest PII treatments. Changes count when you Save the deployment.</span></div>
     </div>`);
   bldPiiFillListExamples(p, objectApi, rules);   // one real value of each field and what it is written as
   const policy = () => (p.piiPolicy && typeof p.piiPolicy === 'object') ? p.piiPolicy : null;
@@ -2565,7 +2565,7 @@ function bldOpenPiiListModal(objectApi) {
   }));
   eid('dsPiiUnmaskAll')?.addEventListener('click', () => {
     drop(rules.map(r => r.key));
-    showToast(`${rules.length} field${rules.length === 1 ? '' : 's'} of ${objectApi} unmasked — the real values are written.`, 'warning', 4500);
+    showToast(rules.length === 1 ? `The one blended field of ${objectApi} is written with its real value from now on.` : `All ${rules.length} blended fields of ${objectApi} are written with their real values from now on.`, 'warning', 4500);
     refreshTree(); closeModal();
   });
 }
@@ -3100,13 +3100,13 @@ async function bldOpenPiiFieldModal(objectApi, field, opts) {
     const res = bldPiiSetRule(p, objectApi, field, rule);
     if (res === 'added') bldPiiEnsureSalt(_editingProfile);
     closeModal();
-    showToast(`${objectApi}.${field} will be masked (pseudonymized) at write time: ${bldPiiRuleWords(rule)} — never the raw value.`, 'info', 5000);
+    showToast(`${objectApi}.${field} will be blended at write time: ${bldPiiRuleWords(rule)} — never the real value.`, 'info', 5000);
     bldPiiDecorateRows(); refreshTree();
   });
   eid('dsPiiFieldRemove')?.addEventListener('click', () => {
     bldPiiToggleHashRule(p, objectApi, field);   // a rule of any kind comes off
     closeModal();
-    showToast(`Mask rule removed — ${objectApi}.${field} will be written unmasked.`, 'warning', 4500);
+    showToast(`Blending removed — ${objectApi}.${field} will be written with its real value.`, 'warning', 4500);
     bldPiiDecorateRows(); refreshTree();
   });
 }

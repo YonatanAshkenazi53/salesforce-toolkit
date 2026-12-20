@@ -49,6 +49,7 @@ const T = new Function('deps', `
   let _selObj = { api: '${OBJ}' }, _selField = { api: '${F}' }, _replField = null, _flowVerInfo = {}, _flowCards = [];
   const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   const _replOn = () => !!_replField;                    // harness state: is a replacement field chosen
+  const _preWhy = () => '';                              // no pre-check verdict in this harness: ✂ is offered
   const _lxBuildStoredZip = entries => entries;          // the zip container is not under test — its entries are
   const TYPE_CFG = {}, TYPE_CFG_DEFAULT = {};
   ${constBlock("  const _LX_SKIP = new Set(", ');')}

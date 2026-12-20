@@ -1735,7 +1735,7 @@ async function sftkPiiMaskAnchorMap(anchorMap, rule, fieldDesc, salt) {
     return { map: null, degraded: `its "${strategy}" rule collapses every anchor to one value` };
   }
   if (!sftkPiiMaskable(fieldDesc)) {
-    return { map: null, degraded: `type "${fieldDesc ? fieldDesc.type : 'unknown'}" cannot hold a hashed value — masked targets have null there` };
+    return { map: null, degraded: `type "${fieldDesc ? fieldDesc.type : 'unknown'}" cannot hold a blended value — blended records have it empty there` };
   }
   const out = new Map();
   for (const [srcId, val] of (anchorMap || new Map())) {
@@ -2433,6 +2433,17 @@ function sftkProbeNoLinkNote(node) {
 // The verdict of a whole dry run: 'success' = every probed record would be
 // written and nothing else went wrong; 'partial' = some refused or unreached;
 // 'failed' = nothing would be written, or the probe itself could not run.
+// PURE. The run's lines mark a note with ℹ and a warning with ⚠; the words Salesforce answers with are the org's own
+// (a validation rule's message may open with either sign), and a refusal read as a note left a run with refused
+// records as a success (hunt 2026-12-19). The org's words go into a line without those two signs.
+function sftkOrgWords(m) {
+  return String(m == null ? '' : m).replace(/[ℹ⚠]\uFE0F?\s*/g, '').trim();
+}
+// PURE. Is this line one of the engine's notes: the ℹ mark opens it, or follows the object's name ("Account: ℹ ...").
+function sftkIsNoteLine(e) {
+  const s = String(e == null ? '' : e);
+  return /^\s*ℹ/.test(s) || /^[^:\n]{1,80}: ℹ /.test(s);
+}
 function sftkProbeStatus(probe, errors) {
   const by = (probe && probe.byObj) || {};
   const objs = Object.values(by);
@@ -2440,7 +2451,7 @@ function sftkProbeStatus(probe, errors) {
   const bad = objs.reduce((t, a) => t + (a.refused || 0) + (a.cascade || 0) + (a.unreached || 0) + (a.earlier || 0) + (a.deep || 0), 0);
   // per-record refusals are already in `bad` (one error line each, counted
   // in refusedLines); anything else without the ℹ mark is a hard error
-  const hard = Math.max(0, (errors || []).filter(e => !String(e).includes('ℹ')).length - ((probe && probe.refusedLines) || 0));
+  const hard = Math.max(0, (errors || []).filter(e => !(typeof sftkIsNoteLine === 'function' ? sftkIsNoteLine(e) : String(e).includes('ℹ'))).length - ((probe && probe.refusedLines) || 0));
   const refused = objs.reduce((t, a) => t + (a.refused || 0), 0);
   if (probe && (probe.persistedFound || (Array.isArray(probe.updatedExisting) && probe.updatedExisting.length))) return 'failed';
   if (!objs.length) return hard ? 'failed' : 'success';
@@ -3807,7 +3818,7 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
             // like this already exists") lost the fact that it WAS a duplicate
             // rule — the status code is kept in the text so History and the
             // friendly reading recognise it whatever the rule's words are.
-            const msg = (result.errors || []).map(e => (e.statusCode === 'DUPLICATES_DETECTED' && !/DUPLICATES_DETECTED/.test(e.message || '')) ? `${e.message} [DUPLICATES_DETECTED]` : e.message).join('; ');
+            const msg = (result.errors || []).map(e => (e.statusCode === 'DUPLICATES_DETECTED' && !/DUPLICATES_DETECTED/.test(e.message || '')) ? `${e.message} [DUPLICATES_DETECTED]` : e.message).map(m => (typeof sftkOrgWords === 'function' ? sftkOrgWords(m) : m)).join('; ');
             // B3 — a cancelled Bulk job marks every record it never reached.
             // Those are "not attempted", not "rejected": counting them as
             // failures would report 38 000 failures for a run the user simply
@@ -3992,13 +4003,13 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
             ...tgtDescFields.filter(f => f && textTypes.has(f.type) && !f.calculated).map(f => f.name)])]
             .filter(c => tgtDescFields.some(f => f.name === c));   // every text field, 100 a query (the first 40 only until the hunt of 2026-12-19)
           if (ids.length && cols.length) {
-            const byField = {};
+            const byField = {}, gotIds = new Set();   // the records that CAME BACK: the count said is theirs, not the number asked for (hunt 2026-12-19)
             for (let ai = 0; ai < ids.length; ai += 200) {
               const lit = ids.slice(ai, ai + 200).map(id => `'${String(id).replace(/'/g, '')}'`).join(',');
               for (let ci = 0; ci < cols.length; ci += 100) {
                 const part = cols.slice(ci, ci + 100);
-                const q = await sfQueryAll(tgtOrgUrl, tgtSid, `SELECT ${part.join(', ')} FROM ${objType} WHERE Id IN (${lit})`, false);
-                for (const rec of ((q && q.records) || [])) for (const c of part) (byField[c] = byField[c] || []).push(rec[c]);
+                const q = await sfQueryAll(tgtOrgUrl, tgtSid, `SELECT Id, ${part.join(', ')} FROM ${objType} WHERE Id IN (${lit})`, false);
+                for (const rec of ((q && q.records) || [])) { if (rec.Id) gotIds.add(rec.Id); for (const c of part) (byField[c] = byField[c] || []).push(rec[c]); }
               }
             }
             // fields the policy fabricates or scrubs look like what they are (a phone in the same shape) — expected, reported apart
@@ -4007,12 +4018,15 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
             summary[objType] = summary[objType] || {};
             const line = o => Object.entries(o).map(([k, h]) => `${h.n} × ${k} in ${h.fields.join(', ')}`);
             const hitLines = line(audit.hits), expLines = line(audit.expected);
+            const got = gotIds.size, short = ids.length - got;
+            const shortNote = short > 0 ? ` Only ${got.toLocaleString('en-US')} of the ${ids.length.toLocaleString('en-US')} written record(s) asked for came back: the other ${short.toLocaleString('en-US')} ${short === 1 ? 'was' : 'were'} not checked (deleted or merged by the target's automation right after the write, or not visible to this user). Open them from the run's result in History to check by eye.` : '';
             const expNote = expLines.length ? ` Blended by the policy, as expected: ${expLines.join('; ')}.` : '';
-            if (hitLines.length) errors.push(`🔎 ${objType}: PII audit after the write — ${ids.length} record(s)${ofAll} read back, ${audit.sampled} value(s) in ${cols.length} field(s): ${hitLines.join('; ')} in field(s) the policy does not cover. Something readable landed — roll the run back from History and widen the policy.${expNote}`);
-            else diagnostics.push(`🔎 ${objType}: PII audit after the write — ${ids.length} record(s)${ofAll} read back, ${audit.sampled} value(s) in ${cols.length} text field(s): nothing that looks like an e-mail, a phone, a card, an IBAN, an SSN or an Israeli ID outside the fields the policy blends.${expNote}`);
-            summary[objType].piiAudit = { records: ids.length, sampled: audit.sampled, fields: cols.length, hits: audit.hits, expected: audit.expected };
+            if (hitLines.length) errors.push(`🔎 ${objType}: PII audit after the write — ${got} record(s)${ofAll} read back, ${audit.sampled} value(s) in ${cols.length} field(s): ${hitLines.join('; ')} in field(s) the policy does not cover. Something readable landed — roll the run back from History and widen the policy.${expNote}${shortNote}`);
+            else if (!got) diagnostics.push(`🔎 ${objType}: the PII audit read none of the ${ids.length.toLocaleString('en-US')} written record(s) back, so nothing was checked (deleted or merged by the target's automation right after the write, or not visible to this user). To check by eye, open a few of the written records in the target.`);
+            else diagnostics.push(`🔎 ${objType}: PII audit after the write — ${got} record(s)${ofAll} read back, ${audit.sampled} value(s) in ${cols.length} text field(s): nothing that looks like an e-mail, a phone, a card, an IBAN, an SSN or an Israeli ID outside the fields the policy blends.${expNote}${shortNote}`);
+            if (got || hitLines.length) summary[objType].piiAudit = { records: got, ...(short > 0 ? { asked: ids.length } : {}), sampled: audit.sampled, fields: cols.length, hits: audit.hits, expected: audit.expected };
           }
-        } catch (e) { diagnostics.push(`🔎 ${objType}: the PII audit could not read the written records back (${(e && e.message) || e}) — the masking counts above are the engine's own. To check by eye, open a few of the written records in the target.`); }
+        } catch (e) { diagnostics.push(`🔎 ${objType}: the PII audit could not read the written records back (${(e && e.message) || e}) — the data blending counts above are the engine's own. To check by eye, open a few of the written records in the target.`); }
       }
       summary[objType] = { ...(summary[objType] || {}), created: ok, failed: fail,
         ...(personContactsSkipped ? { personContactsSkipped } : {}),
@@ -4105,7 +4119,7 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
           if (leftover.length) {
             const strat = node.matching && node.matching.strategy;
             if ((piiPolicyKeys || []).length > 0) {
-              diagnostics.push(`ℹ ${objType}: 📎 ${leftover.length} already-in-target record(s) skipped for files — PII masking is active, so matching them by raw key values is unsafe. Upload their files in the target by hand if they are needed there.`);
+              diagnostics.push(`ℹ ${objType}: 📎 ${leftover.length} already-in-target record(s) skipped for files — data blending is on, so matching them by their real key values is unsafe. Upload their files in the target by hand if they are needed there.`);
             } else if (strat === 'composite') {
               diagnostics.push(`ℹ ${objType}: 📎 ${leftover.length} already-in-target record(s) skipped for files — composite match keys aren't supported for the files pass yet (single-field keys only). To bring their files, match this object by one field (✏ Edit → Records → Matching) and run again.`);
             } else {
@@ -4587,7 +4601,7 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
           if (v.state === 'ok') { agg.wouldWrite++; const w = summary[o].probeWould = summary[o].probeWould || []; if (w.length < 200) w.push({ id: row.srcId, label: row.label || row.srcId, ...(noLink ? { note: noLink } : {}) }); }
           else if (v.state === 'refused') {
             agg.refused++;
-            const msg = (v.errors || []).map(e => (e.statusCode === 'DUPLICATES_DETECTED' && !/DUPLICATES_DETECTED/.test(e.message || '')) ? `${e.message} [DUPLICATES_DETECTED]` : (e.message || e.statusCode || 'refused')).join('; ');
+            const msg = (v.errors || []).map(e => (e.statusCode === 'DUPLICATES_DETECTED' && !/DUPLICATES_DETECTED/.test(e.message || '')) ? `${e.message} [DUPLICATES_DETECTED]` : (e.message || e.statusCode || 'refused')).map(m => (typeof sftkOrgWords === 'function' ? sftkOrgWords(m) : m)).join('; ');
             errors.push(`${o}: ${msg}`); probeResult.refusedLines = (probeResult.refusedLines || 0) + 1;
             const named = [];
             for (const e of (v.errors || [])) for (const fn of (Array.isArray(e.fields) ? e.fields : [])) if (fn && !named.includes(fn)) named.push(fn);
@@ -4705,7 +4719,7 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
     // refused came out 'partial' because of one (2026-10-16)
     status: PROBE
       ? sftkProbeStatus(probeResult, errors)
-      : (errors.filter(e => !String(e).includes('ℹ')).length === 0 ? 'success' : (Object.values(summary).some(s=>s.created>0) ? 'partial' : 'failed')),
+      : (errors.filter(e => !(typeof sftkIsNoteLine === 'function' ? sftkIsNoteLine(e) : String(e).includes('ℹ'))).length === 0 && !Object.values(summary).some(s => s && s.failed > 0) ? 'success' : (Object.values(summary).some(s=>s.created>0) ? 'partial' : 'failed')),
     ...(_runCancelled ? { cancelled: true, stopped: _runStopReason() } : {}),
     ...(PROBE ? { probe: probeResult || { byObj: {}, rounds: 0, sample: PL.sample * PL.maxWindows, persisted: [] } } : {}),
     summary, errors: finalErrors.slice(0, 50),
@@ -4799,7 +4813,7 @@ function sftkRunPartsMergeObj(acc, s) {
 function sftkRunPartsLines(lists) {
   const seen = new Set(), notes = [], errs = [];
   for (const l of (lists || [])) for (const e of (l || [])) { const t = String(e); if (seen.has(t)) continue; seen.add(t); (t.startsWith('ℹ') ? notes : errs).push(t); }
-  return { lines: [...notes.slice(0, 30), ...errs].slice(0, 50), failures: errs.filter(e => !e.includes('ℹ')).length };
+  return { lines: [...notes.slice(0, 30), ...errs].slice(0, 50), failures: errs.filter(e => !(typeof sftkIsNoteLine === 'function' ? sftkIsNoteLine(e) : String(e).includes('ℹ'))).length };
 }
 
 // PURE. Lookups that waited for a record of a later part and never found it — the engine's own line for them
@@ -5261,7 +5275,7 @@ async function sftkWipeObject(orgUrl, sid, objType, mode) {
         if (row.success) { out.deleted++; delOk++; }
         else {
           out.failed++;
-          if (out.errors.length < 20) out.errors.push(`${objType}: ${(row.errors || []).map(e => e.message).join('; ')}`);
+          if (out.errors.length < 20) out.errors.push(`${objType}: ${(row.errors || []).map(e => (typeof sftkOrgWords === 'function' ? sftkOrgWords(e.message) : e.message)).join('; ')}`);
         }
       }
       // A purge shortfall means rows sit in the Recycle Bin — SAFER than
@@ -5275,7 +5289,7 @@ async function sftkWipeObject(orgUrl, sid, objType, mode) {
         if (row.success) out.deleted++;
         else {
           out.failed++;
-          if (out.errors.length < 20) out.errors.push(`${objType}: ${(row.errors || []).map(e => e.message).join('; ')}`);
+          if (out.errors.length < 20) out.errors.push(`${objType}: ${(row.errors || []).map(e => (typeof sftkOrgWords === 'function' ? sftkOrgWords(e.message) : e.message)).join('; ')}`);
         }
       }
     }
@@ -5299,7 +5313,7 @@ async function sftkWipeObject(orgUrl, sid, objType, mode) {
 async function sftkTransferFilesForNode(objType, srcOrgUrl, srcSid, tgtOrgUrl, tgtSid, idMap, piiActive, errors, diagnostics, only, stop = null) {
   const stats = { copied: 0, linksCreated: 0, skippedExisting: 0, skippedSize: 0, failed: 0 };
   if (piiActive) {
-    diagnostics.push(`${objType}: 📎 files NOT transferred — a PII policy is active and file bodies cannot be masked (fail-closed). Upload them in the target by hand if they are needed there.`);
+    diagnostics.push(`${objType}: 📎 files NOT copied — data blending is on for this deployment and the content of a file cannot be blended. Upload them in the target by hand if they are needed there.`);
     return stats;
   }
   const srcIds = Object.keys(idMap || {});

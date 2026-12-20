@@ -231,6 +231,18 @@ function sftkDepBlendOnlyTicked(ids, ticked) {
   const on = new Set(blend);
   return blend.length ? { blend, plain: all.filter(id => !on.has(id)) } : { blend: [], plain: [] };
 }
+// PURE. The toast of "Blend all" for a list of n records of obj: one record is a sentence of its own.
+function sftkDepBlendAllLine(obj, n) {
+  return n === 1 ? `🎭 The one ${obj} of this list is blended.` : `🎭 All ${Number(n).toLocaleString('en-US')} ${obj} of this list are blended.`;
+}
+// PURE. The toast of "Blend only the ticked": nBlend records stay blended, nPlain are marked as not blended.
+function sftkDepBlendTickedLine(obj, nBlend, nPlain) {
+  const f = n => Number(n).toLocaleString('en-US');
+  if (nPlain) return `🎭 ${f(nBlend)} ticked ${obj} blended, ${f(nPlain)} marked as not blended: ${nPlain === 1 ? 'it is written with its real values' : 'they are written with their real values'} when you deploy ${nPlain === 1 ? 'it' : 'them'}. 🎭 Blend all puts ${nPlain === 1 ? 'it' : 'them'} back.`;
+  return nBlend === 1
+    ? `🎭 The one ${obj} of this list is ticked, so it is blended. To write it with its real values, untick it and press this again, or press 🎭 on its row.`
+    : `🎭 Every ${obj} of this list is ticked, so all ${f(nBlend)} are blended and none is marked as not blended. To write some with their real values, untick them and press this again, or press 🎭 on their rows.`;
+}
 function _depPlainSet(p) {
   return typeof sftkRecPiiPlain === 'function' ? sftkRecPiiPlain(p && p.piiPlain, _orgKey((p && p.targetOrg) || '')) : new Set();
 }
@@ -368,6 +380,7 @@ function _depPauseTickByName(kind, obj, name, quiet) {
 function _depRefuseCardDone(b) {
   b.disabled = true; b.textContent = b.dataset.refuseName + ' will be off for the run';
   const card = b.closest('.ds-refuse'); if (card) { const n = card.querySelector('.ds-refuse-note'); if (n) n.remove(); const o = card.querySelector('.ds-refuse-or'); if (o) o.remove(); }
+  _depDupFixKeep(b);   // the log is re-drawn from its saved HTML: the card keeps what it now says
 }
 if (typeof document !== 'undefined' && document.addEventListener) document.addEventListener('click', e => {
   const all = e.target && e.target.closest && e.target.closest('[data-refuse-fix-all]');
@@ -384,7 +397,7 @@ if (typeof document !== 'undefined' && document.addEventListener) document.addEv
       const host = eid('dsDepPausePanel');
       if (host) { const d = host.querySelector('details'); if (d) d.open = true; try { host.scrollIntoView({ block: 'center', behavior: 'auto' }); } catch (_) { /* no view */ } }
     }
-    if (!missed.length) { all.disabled = true; all.textContent = 'All ' + done + ' will be off for the run'; }
+    if (!missed.length) { all.disabled = true; all.textContent = 'All ' + done + ' will be off for the run'; _depDupFixKeep(all); }
     showToast((done ? done + (done === 1 ? ' item is' : ' items are') + ' ticked: each is switched off before the first write of the run and back on when the run ends. A 🧪 dry run does the same, so press 🧪 Dry run again to see the result without them.' : '')
       + (missed.length ? (done ? ' ' : '') + 'Not in the Automation list of this run: ' + missed.join(', ') + '. Press Rescan to read the list again, or change the value in the record instead: its name on the card opens it in the source org.' : ''), missed.length ? 'warning' : 'success', 10000);
     return;
@@ -393,7 +406,7 @@ if (typeof document !== 'undefined' && document.addEventListener) document.addEv
   if (b && _depPauseTickByName(b.dataset.refuseFix, b.dataset.refuseObj, b.dataset.refuseName)) {
     _depRefuseCardDone(b);
     const box = b.closest('.ds-prog-verdict'), allBtn = box && box.querySelector('[data-refuse-fix-all]');
-    if (allBtn && !box.querySelector('[data-refuse-fix]:not(:disabled)')) { allBtn.disabled = true; allBtn.textContent = 'All will be off for the run'; }
+    if (allBtn && !box.querySelector('[data-refuse-fix]:not(:disabled)')) { allBtn.disabled = true; allBtn.textContent = 'All will be off for the run'; _depDupFixKeep(allBtn); }
   }
 });
 // 2026-12-11 (owner, the two duplicate accounts): a lookup of the run found more than one record for one key — the
@@ -412,7 +425,7 @@ async function _depLookupDupMerge(b) {
   try { done = await _depMergeCopies(full, side, name, ids, { obj }); }
   finally { if (b.isConnected) b.disabled = !!done; }
   if (!done) return;
-  if (b.isConnected) b.textContent = 'Merged';
+  if (b.isConnected) { b.textContent = 'Merged'; _depDupFixKeep(b); }
   showToast(`The ${obj} records of "${name}" are one record now, and both orgs were read again. Run again: ${field || 'the lookup'} finds the record that stayed and links to it.`, 'success', 10000);
 }
 if (typeof document !== 'undefined' && document.addEventListener) document.addEventListener('click', e => {
@@ -815,8 +828,8 @@ function sftkDeployRetryPicks(scan, byPath, rowState) {
 function sftkDeployRetryLine(r) {
   if (!r || !r.total) return '';
   return `↻ Retry: ${r.found} of ${r.total} failed record(s) are ticked under 🔴 Insert — check them, then ▶ Run.`
-    + (r.inChanged ? ` ${r.inChanged} are under 🟡 Changed — pick which org wins each row.` : '')
-    + (r.lost ? ` ${r.lost} are not in an Insert list of the last scan (already in the target, outside the scan, or an object not scanned yet) — 🔄 Refresh state measures again.` : '');
+    + (r.inChanged ? ` ${r.inChanged} ${r.inChanged === 1 ? 'is' : 'are'} under 🟡 Changed — pick which org wins ${r.inChanged === 1 ? 'it' : 'each row'}.` : '')
+    + (r.lost ? ` ${r.lost} ${r.lost === 1 ? 'is' : 'are'} not in an Insert list of the last scan (already in the target, outside the scan, or an object not scanned yet) — 🔄 Refresh state measures again.` : '');
 }
 // PURE. The sentence for ▶ Continue (a paused or interrupted run): what was
 // ticked then is ticked again where the scan still lists it as missing.
@@ -825,7 +838,7 @@ function sftkDeployContinueLine(r) {
   const written = r.inTarget || 0, lost = Math.max(0, (r.lost || 0) - written);
   return `▶ Continue: ${r.found} of the ${r.total} record(s) you had ticked are ticked again under 🔴 Insert — the run did not reach them.`
     + (written ? ` ${written} ${written === 1 ? 'is' : 'are'} in the target already (written before the stop) and ${written === 1 ? 'is' : 'are'} left alone.` : '')
-    + (r.inChanged ? ` ${r.inChanged} are under 🟡 Changed — pick which org wins each row.` : '')
+    + (r.inChanged ? ` ${r.inChanged} ${r.inChanged === 1 ? 'is' : 'are'} under 🟡 Changed — pick which org wins ${r.inChanged === 1 ? 'it' : 'each row'}.` : '')
     + (lost ? ` ${lost} ${lost === 1 ? 'is' : 'are'} not listed by this scan (a record that failed keeps its place under ↻ Retry failed).` : '')
     + ' Check the ticks, then ▶ Deploy.';
 }
@@ -1193,7 +1206,7 @@ async function renderDeploy() {
       <div class="ds-dep-ab-row ds-dep-ab-top">
         <div class="ds-dep-summary" id="dsDepSummary"></div>
         <button class="ds-btn ds-btn-lg" id="dsDepPiiSel" disabled title="Reads every record you selected for an insert or an update, in every object, and suggests which fields to blend — each with a real example. One Apply covers them all. Nothing is written to an org.">🎭 Blend</button>
-        <button class="ds-btn ds-btn-lg" id="dsRecProbeBtn" disabled title="A real write that Salesforce rolls back: the selected inserts and updates go to the target in one transaction together with a record that always fails, so every validation rule, trigger, flow and duplicate rule runs on your real records — and nothing is kept. Every selected record is checked, up to 5,000 of each object, 200 of an object in each transaction. Deletes, updates and relinks are not part of it.">${dsIcon('flask')} Dry run</button>
+        <button class="ds-btn ds-btn-lg" id="dsRecProbeBtn" disabled title="A real write that Salesforce rolls back: the selected inserts and updates go to the target in one transaction together with a record that always fails, and nothing is kept. The validation rules and flows ticked in the Automation panel are switched off for it, like in the real run; everything else runs on your real records. It checks the first 5,000 records of each object, or every selected record if you choose so in its dialog. Deletes and relinks are not part of it.">${dsIcon('flask')} Dry run</button>
         <button class="ds-btn ds-btn-lg ds-btn-primary" id="dsRecRunBtn" disabled>▶ Deploy</button>
       </div>
       <details class="ds-dep-opts ds-dep-fold" data-fold="opts"${_depFoldOpen('opts', false)}>
@@ -2843,8 +2856,10 @@ function _depLoaderDone() {
 // which objects the 🔄 button reads again — ticked in the table; empty = every object
 let _depRescanPick = new Set();
 function _depRescanLabel(total, unread) {
+  if (total === 1) return unread ? '🔎 Scan' : '🔄 Rescan';   // a deployment of one object: no "all 1"
   if (unread) return `🔎 Scan all ${total}`;
   const k = _depRescanPick.size;
+  if (k === 1) return '🔄 Rescan the selected one';
   return k ? `🔄 Rescan the ${k} selected` : `🔄 Rescan all ${total}`;
 }
 async function _depRescan(p, opts) {
@@ -3129,12 +3144,13 @@ function _depPaintList(p, scan, cur, s, tabDef, opts) {
   const more = q ? [] : moreAll;
   const moreOn = moreAll.length ? moreAll.reduce((n, id) => n + (moreSet.has(id) ? 1 : 0), 0) : 0;
   const nAll = (rows.length + more.length).toLocaleString('en-US');
+  const oneRec = rows.length + more.length === 1, nTail = oneRec ? '' : ' ' + nAll;   // one record: "✓ All", not "✓ All 1"
   // the bulk editor writes ONE value to every ticked record — the button says so, with the count, and sleeps at zero (user 2026-10-31)
   const nSel = (tabDef.k === 'chg' ? (isRoot ? _recSel.overwrite : sel.overwrite) : (isRoot ? _recSel.push : sel.push)).size;
-  const bulk = tabDef.k === 'ins' ? `<button class="ds-btn ds-btn-xs" data-dep-bulk="all" title="Select every ${nAll} record(s) ${more.length ? `to insert — the ${rows.length.toLocaleString('en-US')} listed and the ${more.length.toLocaleString('en-US')} after them` : 'in this list'}${rows.length > shown.length ? ` — including the ${(rows.length - shown.length).toLocaleString('en-US')} not shown yet (Show all lists them)` : ''}">✓ All ${nAll}</button><button class="ds-btn ds-btn-xs" data-dep-bulk="none">✗ None</button><button class="ds-btn ds-btn-xs" data-dep-vals-many="1" ${nSel ? '' : 'disabled '}title="One value for every ticked record of this list: type it once, it is written on each of them — the same value on each">✏ Set one value on the ${nSel.toLocaleString('en-US')} selected</button>`
-    : tabDef.k === 'chg' ? `<button class="ds-btn ds-btn-xs" data-dep-bulk="all" title="Overwrite every ${nAll} changed record(s) ${more.length ? `— the ${rows.length.toLocaleString('en-US')} listed and the ${more.length.toLocaleString('en-US')} after them —` : 'in this list'} with the source's values">→ all ${nAll}</button><button class="ds-btn ds-btn-xs" data-dep-bulk="none">✗ None</button><button class="ds-btn ds-btn-xs" data-dep-vals-many="1" ${nSel ? '' : 'disabled '}title="One value for every ticked record of this list: type it once, it is written on each of them — the same value on each">✏ Set one value on the ${nSel.toLocaleString('en-US')} selected</button>`
-    : tabDef.k === 'ext' ? `<button class="ds-btn ds-btn-xs" data-dep-bulk="all" title="Select every ${nAll} record(s) in this list for deletion">🗑 all ${nAll}${!isRoot ? ' (no orphans)' : ''}</button><button class="ds-btn ds-btn-xs" data-dep-bulk="none">✗ None</button>`
-    : tabDef.k === 'link' ? `<button class="ds-btn ds-btn-xs" data-dep-bulk="all" ${relinkBlocked ? 'disabled' : ''}>⇄ all ${nAll}</button><button class="ds-btn ds-btn-xs" data-dep-bulk="none">✗ None</button>`
+  const bulk = tabDef.k === 'ins' ? `<button class="ds-btn ds-btn-xs" data-dep-bulk="all" title="${oneRec ? 'Select the one record' : `Select every ${nAll} records`} ${more.length && !oneRec ? `to insert — the ${rows.length.toLocaleString('en-US')} listed and the ${more.length.toLocaleString('en-US')} after them` : 'in this list'}${rows.length > shown.length ? ` — including the ${(rows.length - shown.length).toLocaleString('en-US')} not shown yet (Show all lists them)` : ''}">✓ All${nTail}</button><button class="ds-btn ds-btn-xs" data-dep-bulk="none">✗ None</button><button class="ds-btn ds-btn-xs" data-dep-vals-many="1" ${nSel ? '' : 'disabled '}title="One value for every ticked record of this list: type it once, it is written on each of them — the same value on each">✏ Set one value on the ${nSel.toLocaleString('en-US')} selected</button>`
+    : tabDef.k === 'chg' ? `<button class="ds-btn ds-btn-xs" data-dep-bulk="all" title="${oneRec ? 'Overwrite the one changed record' : `Overwrite every ${nAll} changed records`} ${more.length && !oneRec ? `— the ${rows.length.toLocaleString('en-US')} listed and the ${more.length.toLocaleString('en-US')} after them —` : 'in this list'} with the source's values">→ all${nTail}</button><button class="ds-btn ds-btn-xs" data-dep-bulk="none">✗ None</button><button class="ds-btn ds-btn-xs" data-dep-vals-many="1" ${nSel ? '' : 'disabled '}title="One value for every ticked record of this list: type it once, it is written on each of them — the same value on each">✏ Set one value on the ${nSel.toLocaleString('en-US')} selected</button>`
+    : tabDef.k === 'ext' ? `<button class="ds-btn ds-btn-xs" data-dep-bulk="all" title="${oneRec ? 'Select the one record' : `Select every ${nAll} records`} in this list for deletion">🗑 all${nTail}${!isRoot ? ' (no orphans)' : ''}</button><button class="ds-btn ds-btn-xs" data-dep-bulk="none">✗ None</button>`
+    : tabDef.k === 'link' ? `<button class="ds-btn ds-btn-xs" data-dep-bulk="all" ${relinkBlocked ? 'disabled title="Master-detail and not reparentable — Salesforce blocks changing the parent after insert. Fix the parent in the source or in the target by hand."' : ''}>⇄ all${nTail}</button><button class="ds-btn ds-btn-xs" data-dep-bulk="none">✗ None</button>`
     : ambRoot && sftkAmbMergeAllPlan(rows, key).length ? (n => `<button class="ds-btn ds-btn-xs" data-dep-amb-mergeall="1" title="Every name whose org holds more than one copy, one merge at a time: each opens its own picker and confirmation; Cancel stops the walk; both orgs are read again once at the end.">🔀 Merge all — ${n} merge${n === 1 ? '' : 's'}, one by one</button>`)(sftkAmbMergeAllPlan(rows, key).length) : '';
   const nPlain = _blendObj ? rows.filter(r => r.sourceId && _plain.has(r.sourceId)).length : 0;
   const blendBulk = _blendObj && rows.length && (tabDef.k !== 'same' || nPlain) ? `<button class="ds-btn ds-btn-xs" data-dep-blend-bulk="all" title="Data blending for every record of this list: each is written with blended values in the fields data blending covers. This is how a list starts.">🎭 Blend all${nPlain ? ` (${nPlain.toLocaleString('en-US')} not blended now)` : ''}</button>${tabDef.k === 'same' ? '' : `<button class="ds-btn ds-btn-xs" data-dep-blend-bulk="ticked" title="Data blending for the ticked records of this list only: every other record of this list is marked as not blended and is written with its real values when you deploy it. Example: tick 3 of 50, press this, then tick all 50 and deploy: 3 go out blended, 47 with their real values. The 🎭 on a row changes one record.">🎭 Blend only the ticked</button>`}` : '';
@@ -3142,7 +3158,7 @@ function _depPaintList(p, scan, cur, s, tabDef, opts) {
     <div class="ds-dep-tools">
       <input type="search" id="dsDepFilter" class="ds-dep-filter" placeholder="🔍 filter by name${isRoot ? '' : ' or parent'}…" value="${esc(_depFilter)}" aria-label="Filter records">
       <span>${tabDef.k === 'amb' && !all.length && !oneSidedAll.length && !tgtCopiesAmb.length && pairedDupsAll.length ? `No ${esc(cur.obj)} waits for a decision · ${pairedDupsAll.length.toLocaleString('en-US')} name${pairedDupsAll.length === 1 ? '' : 's'} held more than once, below` : tabDef.k === 'amb' && !all.length && (oneSidedAll.length + tgtCopiesAmb.length) ? `No ${esc(cur.obj)} waits for a decision · ${(oneSidedAll.length + tgtCopiesAmb.length).toLocaleString('en-US')} name${oneSidedAll.length + tgtCopiesAmb.length === 1 ? '' : 's'} with copies to merge, below` : `${esc(sftkDeployCountLabel(info.shown, info.total, info.capped, info.totalIsFloor))} ${esc(cur.obj)} ${esc(tabDef.noun)}`}${info.capped ? ` — the first ${Number(info.shown || 0).toLocaleString('en-US')} are listed here` : ''}</span>
-      <span class="ds-dep-sp"></span>${bulk}${blendBulk}${ambRoot && rows.length ? `<button class="ds-btn ds-btn-xs ds-btn-primary" id="dsDepAmbApply" disabled>📌 Apply</button>` : ''}
+      <span class="ds-dep-sp"></span>${bulk}${blendBulk}${ambRoot && rows.length ? `<button class="ds-btn ds-btn-xs ds-btn-primary" id="dsDepAmbApply" disabled title="Choose an answer on at least one name first, then press this.">📌 Apply</button>` : ''}
     </div>
     ${paired && (howN.mem || howN.stamp) ? `<div class="ds-dep-howbar" role="group" aria-label="How the pairs were found">
       <span class="ds-dep-howlbl">Paired by</span>
@@ -3179,7 +3195,12 @@ function _depPaintList(p, scan, cur, s, tabDef, opts) {
   }));
 
   // ── wiring: every control writes into the classic Sets ──
-  const repaint = () => { _depPaintList(p, scan, cur, s, tabDef, opts); _depSummary(p, p.tree?.objectType || p.tree?.childSObject || '?', null); };
+  const repaint = () => {
+    const list = host.querySelector('.ds-dep-list'), top = list ? list.scrollTop : 0;   // a row action keeps the place in the list
+    _depPaintList(p, scan, cur, s, tabDef, opts);
+    const again = host.querySelector('.ds-dep-list'); if (again && top) again.scrollTop = top;
+    _depSummary(p, p.tree?.objectType || p.tree?.childSObject || '?', null);
+  };
   host.querySelectorAll('[data-dep-how]').forEach(b => b.addEventListener('click', () => { _depHow = b.dataset.depHow || ''; repaint(); }));
   const fEl = eid('dsDepFilter');
   fEl?.addEventListener('input', () => { _depFilter = fEl.value; const pos = fEl.selectionStart; repaint(); const n = eid('dsDepFilter'); if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch (_) {} } });
@@ -3355,14 +3376,12 @@ function _depPaintList(p, scan, cur, s, tabDef, opts) {
     const ids = rows.map(r => r.sourceId).filter(Boolean);
     if (b.dataset.depBlendBulk === 'all') {
       if (!await _depPlainMark(p, ids, true)) return;
-      showToast(`🎭 All ${ids.length.toLocaleString('en-US')} ${cur.obj} of this list are blended.${blendStale()}`, 'success', 6000);
+      showToast(`${sftkDepBlendAllLine(cur.obj, ids.length)}${blendStale()}`, 'success', 6000);
     } else {
       const pick = sftkDepBlendOnlyTicked(ids, tabDef.k === 'chg' ? (isRoot ? _recSel.overwrite : sel.overwrite) : (isRoot ? _recSel.push : sel.push));
       if (!pick.blend.length) { showToast(`Tick the ${cur.obj} records to blend first — "Blend only the ticked" blends them and marks every other record of this list as not blended. Nothing changed.`, 'info', 7000); return; }
       if (!await _depPlainMark(p, pick.blend, true) || !await _depPlainMark(p, pick.plain, false)) return;
-      showToast(pick.plain.length
-        ? `🎭 ${pick.blend.length.toLocaleString('en-US')} ticked ${cur.obj} blended, ${pick.plain.length.toLocaleString('en-US')} marked as not blended: they are written with their real values when you deploy them. 🎭 Blend all puts them back.${blendStale()}`
-        : `🎭 Every ${cur.obj} of this list is ticked, so all ${pick.blend.length.toLocaleString('en-US')} are blended and none is marked as not blended. To write some with their real values, untick them and press this again, or press 🎭 on their rows.${blendStale()}`, 'success', 9000);
+      showToast(`${sftkDepBlendTickedLine(cur.obj, pick.blend.length, pick.plain.length)}${blendStale()}`, 'success', 9000);
     }
     repaint();
   }));
@@ -3761,15 +3780,16 @@ async function _depFlowPauseWire(p) {
       const list = await sftkFlowPauseList(sess, objects);
       // listed up front (2026-11-13): every flow starts UNTICKED — it stays on unless the user ticks it or the box
       // above. A ⏰ scheduled flow does not run on a write: the box above never ticks it (2026-11-10).
-      if (!sftkDepAutoApply('flow', list.flows || [], _depPauseSkip, await _depAutoGet(p)))   // the ticks left here last time come back
-        for (const f of (list.flows || [])) if (f.scheduled || !_depFlowPause.all) _depPauseSkip.add(sftkPauseKey('flow', f));
+      // a box pressed while the list was being read wins over the ticks left here last time (the list was empty then)
+      if (_depFlowPause.touched || !sftkDepAutoApply('flow', list.flows || [], _depPauseSkip, await _depAutoGet(p)))   // the ticks left here last time come back
+        for (const f of (list.flows || [])) { const k = sftkPauseKey('flow', f); if (f.scheduled || !_depFlowPause.all) _depPauseSkip.add(k); else if (_depFlowPause.touched) _depPauseSkip.delete(k); }
       if (_depFlowPause.key === key && _depFlowPause.on) { _depFlowPause.list = list; _depFlowPause.memKey = _depAutoKey(p); }
     } catch (e) { if (_depFlowPause.key === key) _depFlowPause.error = (e && e.message) || String(e); }
     paint();
   };
   // the box = every record-triggered flow of the list, ticked or unticked at once
   box?.addEventListener('change', () => {
-    _depFlowPause.all = box.checked;
+    _depFlowPause.all = box.checked; _depFlowPause.touched = true;
     for (const f of ((_depFlowPause.list && _depFlowPause.list.flows) || [])) { const k = sftkPauseKey('flow', f); if (box.checked && !f.scheduled) _depPauseSkip.delete(k); else _depPauseSkip.add(k); }
     paint();
   });
@@ -3848,14 +3868,15 @@ async function _depRulePauseWire(p) {
       const sess = await getOrgSession(p.targetOrg);
       if (!sess) throw new Error(`${orgLabel(p.targetOrg)} is not open in a Chrome tab — open it in a tab, then press 🔄 Rescan`);
       const list = await sftkVrPauseList(sess, objects, undefined, { light: true });   // names only; the definitions are read just before a switch
-      if (!sftkDepAutoApply('rule', list.rules || [], _depPauseSkip, await _depAutoGet(p)))   // the ticks left here last time come back
-        for (const r of (list.rules || [])) if (!_depRulePause.all) _depPauseSkip.add(sftkPauseKey('rule', r));   // unticked until chosen
+      // a box pressed while the list was being read wins over the ticks left here last time (the list was empty then)
+      if (_depRulePause.touched || !sftkDepAutoApply('rule', list.rules || [], _depPauseSkip, await _depAutoGet(p)))   // the ticks left here last time come back
+        for (const r of (list.rules || [])) { const k = sftkPauseKey('rule', r); if (!_depRulePause.all) _depPauseSkip.add(k); else if (_depRulePause.touched) _depPauseSkip.delete(k); }   // unticked until chosen
       if (_depRulePause.key === key && _depRulePause.on) { _depRulePause.list = list; _depRulePause.memKey = _depAutoKey(p); }
     } catch (e) { if (_depRulePause.key === key) _depRulePause.error = (e && e.message) || String(e); }
     paint();
   };
   box?.addEventListener('change', () => {
-    _depRulePause.all = box.checked;
+    _depRulePause.all = box.checked; _depRulePause.touched = true;
     for (const r of ((_depRulePause.list && _depRulePause.list.rules) || [])) { const k = sftkPauseKey('rule', r); if (box.checked) _depPauseSkip.delete(k); else _depPauseSkip.add(k); }
     paint();
   });

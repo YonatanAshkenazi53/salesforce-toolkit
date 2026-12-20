@@ -16,7 +16,7 @@ describe('bulk select covers the whole list', () => {
     const h = DV.slice(DV.indexOf("host.querySelectorAll('[data-dep-bulk]')"), DV.indexOf("host.querySelectorAll('[data-dep-fields]')"));
     expect(h).toContain('for (const r of rows) {');
     expect(h).not.toContain('for (const r of shown) {');
-    expect(DV).toContain('>✓ All ${nAll}</button>');
+    expect(DV).toContain('>✓ All${nTail}</button>');
     // 2026-10-02: the window grows (Show more / Show all); ✓ All says it covers the rows not shown yet
     expect(DV).toContain('not shown yet (Show all lists them)');
   });

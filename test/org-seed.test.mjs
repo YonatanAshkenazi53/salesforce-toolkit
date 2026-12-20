@@ -564,7 +564,7 @@ describe('files and archived rows are opt-in and disclosed', () => {
     expect(SEED).toMatch(/\.\.\.\(_seedFiles \? \{ includeFiles: true \} : \{\}\)/);
     expect(SEED).toContain('(blocked by masking)');
     // the engine end of the contract, unchanged
-    expect(BG).toContain('files NOT transferred — a PII policy is active');
+    expect(BG).toContain('files NOT copied — data blending is on for this deployment');
   });
 
   it('email history is seedable, including the recipient junction', () => {

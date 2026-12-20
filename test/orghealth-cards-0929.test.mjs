@@ -294,7 +294,7 @@ describe('fields — custom fields with no data and no references', () => {
   it('the card reads what the brief says, in the chunk sizes it says', () => {
     expect(SRC).toContain("id: 'fields'");
     expect(SRC).toContain("calls: () => '3 + 1 per 50 custom fields + 1 per 100 empty fields'");
-    expect(SRC).toContain('SELECT Id, DeveloperName, NamespacePrefix, TableEnumOrId FROM CustomField WHERE EntityDefinition.QualifiedApiName = ${soqlStrLit(obj)}');
+    expect(SRC).toContain('SELECT Id, DeveloperName, NamespacePrefix, ManageableState, TableEnumOrId FROM CustomField WHERE EntityDefinition.QualifiedApiName = ${soqlStrLit(obj)}');
     expect(SRC).toContain('services/data/v62.0/sobjects/${obj}/describe');
     expect(SRC).toContain('SELECT COUNT() FROM ${obj}');
     expect(SRC).toContain('i += 50) await _ohCountFilled(');

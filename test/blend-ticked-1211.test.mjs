@@ -247,7 +247,8 @@ describe('what the page says about a record marked as not blended (review 2026-1
     expect(VE).not.toContain("? ' A field the PII policy covers keeps its blended value — the policy wins.' : '';");
   });
   it('"Blend only the ticked" with every record ticked says that none is marked, not "0 marked ... they are written"', () => {
-    expect(DEP).toContain('showToast(pick.plain.length\n        ? `🎭 ${pick.blend.length.toLocaleString(\'en-US\')} ticked ${cur.obj} blended, ${pick.plain.length.toLocaleString(\'en-US\')} marked as not blended:');
+    expect(DEP).toContain('showToast(`${sftkDepBlendTickedLine(cur.obj, pick.blend.length, pick.plain.length)}${blendStale()}`');
+    expect(DEP).toContain('ticked ${obj} blended, ${f(nPlain)} marked as not blended:');
     expect(DEP).toContain('are blended and none is marked as not blended. To write some with their real values, untick them and press this again, or press 🎭 on their rows.');
   });
   it('the Run page\'s own dry run reads every sample as blended, and says so when records are marked, with what to do', () => {

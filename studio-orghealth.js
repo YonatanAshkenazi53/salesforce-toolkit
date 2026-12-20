@@ -410,6 +410,11 @@ function sftkOhLooksCapped(n) {
 //   fields: [{ name, label, type, state, filled, refs, why }] } where state is
 //   'unused' (0 filled, 0 refs) | 'empty-referenced' | 'filled' | 'skipped' | 'unread'.
 // hidden: fields the Tooling list has but the describe does not show (FLS).
+// PURE. A custom field that an installed package owns: it has a namespace and its manageable state is installed
+// (the same rule as sftkOhPageIsPackaged). The namespace is returned, '' for the org's own field.
+function sftkOhFieldPackage(r) {
+  return r && r.NamespacePrefix && /^installed/i.test(String(r.ManageableState || '')) ? String(r.NamespacePrefix) : '';
+}
 function sftkOhFieldsVerdict(inp) {
   const i = inp || {};
   const obj = i.obj || 'the object';
@@ -421,7 +426,8 @@ function sftkOhFieldsVerdict(inp) {
   }
   const unused = fields.filter(f => f.state === 'unused').sort((a, b) => String(a.name).localeCompare(String(b.name)));
   const unread = fields.filter(f => f.state === 'unread');
-  const skipped = fields.filter(f => f.state === 'skipped').length;
+  const pkgFields = fields.filter(f => f.pkg);
+  const skipped = fields.filter(f => f.state === 'skipped' && !f.pkg).length;
   const refd = fields.filter(f => f.state === 'empty-referenced').length;
   const judged = fields.filter(f => f.state !== 'skipped' && f.state !== 'unread').length;
   const lines = [
@@ -430,6 +436,10 @@ function sftkOhFieldsVerdict(inp) {
   ];
   if (hidden) lines.push(`${hidden} custom field(s) exist in the org but the describe does not list them (field-level security) — not judged`);
   if (refd) lines.push(`${refd} more field(s) hold no data but are referenced — not listed`);
+  if (pkgFields.length) {
+    const nss = [...new Set(pkgFields.map(f => f.pkg))].sort();
+    lines.push(`${pkgFields.length} field${pkgFields.length === 1 ? ' comes' : 's come'} from installed packages (${nss.join(', ')}): only the package can remove ${pkgFields.length === 1 ? 'it' : 'them'}, so ${pkgFields.length === 1 ? 'it is' : 'they are'} not judged`);
+  }
   if (skipped) lines.push(`${skipped} field(s) not judged (formula, auto-number, checkbox, long text and the like)`);
   const caveat = 'the API’s dependency index does not reliably return Lightning pages, list views or reports — open Field Cleaner before deleting';
   const incomplete = unread.length > 0 || hidden > 0;
@@ -732,10 +742,11 @@ const OH_CARDS = [
       // stands for "TableEnumOrId = the API name (standard object) or the entity id (custom object)"
       // in ONE query — checked live on a standard and a custom object.
       const cf = await sendBg({ type: 'SF_QUERY_ALL', orgUrl: sess.orgUrl, sid: sess.sid, tooling: true, _silentError: true,
-        query: `SELECT Id, DeveloperName, NamespacePrefix, TableEnumOrId FROM CustomField WHERE EntityDefinition.QualifiedApiName = ${soqlStrLit(obj)}` });
+        query: `SELECT Id, DeveloperName, NamespacePrefix, ManageableState, TableEnumOrId FROM CustomField WHERE EntityDefinition.QualifiedApiName = ${soqlStrLit(obj)}` });
       const cfProblem = sftkOhReadProblem(cf);
       if (cfProblem) throw new Error(`the custom fields could not be listed — ${cfProblem}`);
       const idOf = new Map((cf.records || []).map(r => [`${r.NamespacePrefix ? `${r.NamespacePrefix}__` : ''}${r.DeveloperName}__c`, r.Id]));
+      const pkgOf = new Map((cf.records || []).map(r => [`${r.NamespacePrefix ? `${r.NamespacePrefix}__` : ''}${r.DeveloperName}__c`, sftkOhFieldPackage(r)]));
       const customs = (d.fields || []).filter(f => f.custom);
       const described = new Set(customs.map(f => f.name));
       const hidden = [...idOf.keys()].filter(n => !described.has(n)).length;
@@ -744,6 +755,7 @@ const OH_CARDS = [
       const records = Number(total.totalSize) || 0;
       const list = customs.map(f => ({ name: f.name, label: f.label, type: f.type, id: idOf.get(f.name) || '',
         state: 'unread', filled: null, refs: null, why: '', skip: idOf.has(f.name) ? sftkOhFieldCountable(f) : (sftkOhFieldCountable(f) || 'no CustomField record') }));
+      list.forEach(f => { const pk = pkgOf.get(f.name); if (pk) { f.pkg = pk; f.skip = f.skip || 'installed package field'; } });
       list.forEach(f => { if (f.skip) { f.state = 'skipped'; f.why = f.skip; } });
       if (records === 0) return { ...sftkOhFieldsVerdict({ obj, records, custom: customs.length, fields: list, hidden }), fix };
       // fill counts — 50 per query

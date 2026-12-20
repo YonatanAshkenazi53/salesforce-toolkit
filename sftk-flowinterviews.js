@@ -12,7 +12,7 @@
 // (sftk-write.js): every DELETE is confirmed by a re-read, never by its own
 // answer. The kinds and the words come from sftk-flowsurgery.js.
 
-// One read for the whole org — FlowInterview tables are small; the newest 2,000 is every one in practice.
+// One read for the whole org — FlowInterview tables are small; the newest 2,000 is every one in practice; a read that fills the limit is said on the list (sftkFlowInterviewsCut, popup.js).
 const SFTK_FLOW_INTERVIEW_SOQL = 'SELECT Id, Name, InterviewLabel, InterviewStatus, CurrentElement, CreatedDate, FlowVersionViewId FROM FlowInterview ORDER BY CreatedDate DESC LIMIT 2000';
 
 // PURE. The 15-character form of a version id — FlowVersionViewId carries that form (live 2026-09-22: the

@@ -83,7 +83,8 @@ describe('the page', () => {
     const go = slice(RB, 'async function _rbGo() {', '\n}\n');
     expect(go).toContain('const sure = await sftkConfirmDestructive({');
     expect(go).not.toContain('typedWord');  // owner 2026-10-13: checkbox outside production
-    expect(go).toContain("needsCheckbox: true, ack: 'I understand and want to proceed'");
+    expect(go).toContain("revOverride: sftkRbBanner(");   // the banner is built from what this roll back does (2026-12-20)
+    expect(read('studio-rollback.js')).toContain("needsCheckbox: true, ack: 'I understand and want to proceed'");
     expect(go).toContain('production: ctx.prod ? { label: ctx.prodLabel } : null,');
     expect(go).toContain('progress: sftkRunProgressHandler(logEl)');
     expect(go).toContain('const res = await sftkUndoExecute(ctx, picks, io);');

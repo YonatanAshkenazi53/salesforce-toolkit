@@ -899,7 +899,13 @@ const FC_PKG_KINDS = new Set(['ApexClass', 'ApexTrigger', 'ApexPage', 'ApexCompo
 // adds by NAME (compact layouts, validation rules, approval processes …), which no Tooling id says it for (hunt
 // 2026-12-18: the packaged compact layout "Default Animal View" was listed with Remove and Delete, as the org's own).
 const FC_PKG_BY_NAME = new Set(['CompactLayout', 'ValidationRule', 'ValidationRuleInactive', 'ApprovalProcess', 'DuplicateRule',
-  'QuickAction', 'MatchingRule', 'CustomMetadataRecord', 'CustomMetadataText']);
+  'QuickAction', 'MatchingRule', 'CustomMetadataRecord', 'CustomMetadataText', 'SharingCriteriaRule', 'EntitlementProcess']);
+// PURE. Does an open fix button add a row to the count of listed blockers beside _manualBlockers? That list already
+// holds every blocker kind that is not 'fixable' and the Process Builder cards, each with its own button, so they
+// were counted twice: "1 blocker" in the gate, "2 items" in Salesforce's answer (hunt 2026-12-19).
+function fcAskCountsButton(cfg, isPbCard) {
+  return !!cfg && cfg.sev === 'blocker' && !!cfg.fixable && !isPbCard;
+}
 function fcPkgOfFullName(fullName, orgNs) {
   const s = String(fullName || ''), member = s.includes('.') ? s.slice(s.lastIndexOf('.') + 1) : s;
   const core = member.replace(/__(c|mdt|e|b|x|r|pc|pr|kav|ka|share|history|feed|tag)$/, '');   // as Salesforce writes them, in lower case: ns__R is a component named R
@@ -2118,7 +2124,7 @@ const FieldCleaner = (() => {
         const keep = `<button class="btn btn-secondary btn-sm fc-fix-btn" ${attrs} data-swap="0" data-way="keep" title="Saves a new active version without the field, then deletes the versions that mention it. The flow keeps running.">✂ Remove · flow keeps running</button>`;
         const off = `<button class="btn btn-secondary btn-sm fc-fix-btn" ${attrs} data-swap="0" data-way="off" title="Switches the flow off and deletes every version that mentions the field, the active one too. The flow stops running.">🗑 Delete versions · flow off</button>`;
         const move = _replOn() ? `<button class="btn btn-primary btn-sm fc-fix-btn" ${attrs} data-swap="1" title="Saves a new active version that uses ${esc(_replField.api)} instead of the field. The flow keeps running.">⇄ Replace</button>` : '';
-        return move + keep + off;
+        return move + (_preWhy(id) ? '' : keep) + off;   // the scan found ✂ cannot work here: the note under the card says why
       }
     }
     // 🗑 Delete the whole component — every blocker kind the delete engine knows (user 2026-11-07: one click for anything that must go)
@@ -2965,6 +2971,8 @@ const FieldCleaner = (() => {
           RefMetadataComponentId: null, RefMetadataComponentName: _selField.api,
           _supplemental: true, _fullName: rec.fullName, _columns: n,
           _managed: t.namespacePrefix || '',
+          // a package's report type gets the pill and no button, like every other package row (hunt 2026-12-19)
+          ...(fcPkgOfState(t.manageableState, t.namespacePrefix) ? { _pkg: fcPkgOfState(t.manageableState, t.namespacePrefix), _tag: `package ${fcPkgOfState(t.manageableState, t.namespacePrefix)}` } : {}),
         });
       }
       msg(`Scanning report types… ${Math.min(i + per, types.length)}/${types.length}`);
@@ -3395,7 +3403,7 @@ const FieldCleaner = (() => {
           const ids = (await sfQ(`SELECT Id, DeveloperName, SobjectType, NamespacePrefix FROM ListView WHERE SobjectType IN (${objs.map(o => `'${String(o).replace(/'/g, "\\'")}'`).join(',')})`, false))?.records || [];
           for (const x of found) {
             const row = ids.find(v => String(v.SobjectType).toLowerCase() === String(x.child).toLowerCase() && ((v.NamespacePrefix ? v.NamespacePrefix + '__' : '') + v.DeveloperName).toLowerCase() === String(x.dev).toLowerCase());
-            if (row) add('ListView', row.Id, `${x.label} (a view of ${x.child})`);
+            if (row) add('ListView', row.Id, `${x.label} (a view of ${x.child})`, { _setupObj: x.child });   // ↗ Setup opens the object the view belongs to
             else miss('list views of child objects', new Error(`the view “${x.label}” of ${x.child} names the field, but its record was not found`));
           }
         }
@@ -3772,7 +3780,7 @@ const FieldCleaner = (() => {
         const r = await sfQ(`SELECT Id, DeveloperName, NamespacePrefix, EntityDefinition.QualifiedApiName FROM CustomField WHERE Id IN (${ids.map(i => `'${i}'`).join(',')})`, true);
         // a package's own lookup field carries its namespace (hunt 2026-12-18)
         const by = new Map((r?.records || []).map(f => [String(f.Id).substring(0, 15), sftkFcNsFullName(f.EntityDefinition?.QualifiedApiName || '?', f.DeveloperName, f.NamespacePrefix) + '__c']));
-        for (const d of lf) if (by.has(idOf(d))) { d._lookupFieldId = idOf(d); d._lookupFieldName = by.get(idOf(d)); d.MetadataComponentName = `${by.get(idOf(d))} — its lookup filter`; }
+        for (const d of lf) if (by.has(idOf(d))) { d._lookupFieldId = idOf(d); d._lookupFieldName = by.get(idOf(d)); d.MetadataComponentName = `${by.get(idOf(d))} — its lookup filter`; if (String(by.get(idOf(d))).includes('.')) d._setupObj = String(by.get(idOf(d))).split('.')[0]; }
       }
     } catch (_) {/* non-fatal */}
 
@@ -4373,7 +4381,8 @@ const FieldCleaner = (() => {
     // the row's own (renderItem's canDel).
     const delCount = Object.entries(_groups)
       .filter(([t]) => fcKindHasOwnWay(TYPE_CFG[t] || TYPE_CFG_DEFAULT))
-      .reduce((n, [t, arr]) => n + arr.filter(d => !d._pkg && typeof sftkMdDeleteSpec === 'function' && (!!sftkMdDeleteSpec(t) || t === 'LookupFilter' || !!_extraDeleteSpec(t, d.MetadataComponentId))).length, 0);
+      .reduce((n, [t, arr]) => n + arr.filter(d => !d._pkg && typeof sftkMdDeleteSpec === 'function' && (!!sftkMdDeleteSpec(t) || t === 'LookupFilter' || !!_extraDeleteSpec(t, d.MetadataComponentId))).length, 0)
+      + pbCards;   // a Process Builder card draws 🗑 Delete process: it is not "by hand" (hunt 2026-12-19)
     // what goes with the field (owner 2026-12-14) is counted on its own: nothing to do there, by hand or otherwise
     const goesCount = typeof fcGoesCount === 'function' ? fcGoesCount(_groups) : 0;
     const manualCount = shownCount - autoCount - delCount - pkgCount - goesCount;
@@ -4474,7 +4483,7 @@ const FieldCleaner = (() => {
     const blockerTotal = _manualBlockers.reduce((n, b) => n + b.count, 0);
     const silentManual = Object.entries(_groups)
       .filter(([t]) => { const c = TYPE_CFG[t] || TYPE_CFG_DEFAULT; return c.sev === 'silent' && !c.fixable && !c.goes; })   // what goes with the field has its own sentence
-      .reduce((n, [, arr]) => n + arr.length, 0);
+      .reduce((n, [, arr]) => n + arr.filter(d => !d._pkg).length, 0);   // a package's row cannot be fixed here and has its own sentence
     const unread = (_lastScan && _lastScan.unread) || [];
     const delDisabled = autoCount > 0 || blockerTotal > 0 || unread.length > 0;   // unread: until Salesforce's own check accepts (_paintAsk)
     const unreadBlock = _unreadBlockHtml(unread, false);
@@ -4506,7 +4515,7 @@ const FieldCleaner = (() => {
               : unread.length
                 ? '🔒 The scan could not read everything — see above. Asking Salesforce whether it would accept the delete…'
               : silentManual > 0
-                ? '✅ The scan lists no blocker (the references below simply go with the field).'
+                ? `✅ The scan lists no blocker. The ${silentManual === 1 ? 'reference' : `${silentManual} references`} under 👀 Might break ${silentManual === 1 ? 'loses the field or stops' : 'lose the field or stop'} working after the delete: fix ${silentManual === 1 ? 'it' : 'them'} first if ${silentManual === 1 ? 'it matters' : 'they matter'}.`
                 : '✅ The scan lists no blocker.'}
         </div>
         <button class="btn btn-danger" id="fcDelBtn" ${delDisabled ? 'disabled' : ''}>
@@ -4552,7 +4561,7 @@ const FieldCleaner = (() => {
       });
     }
     results.querySelectorAll('.fc-setup-btn').forEach(btn => {
-      btn.addEventListener('click', () => openSetup(btn.dataset.type));
+      btn.addEventListener('click', () => openSetup(btn.dataset.type, btn.dataset.obj));
     });
 
     // Wire XML inspect buttons
@@ -5975,7 +5984,7 @@ const FieldCleaner = (() => {
     // QA 2026-10-06: this read "Empty on 99.9% of 8 of 10,266 records" — the
     // percentage is of ALL records, the count is how many hold a value. Two
     // facts, said as two facts.
-    const scope = `${v.total.toLocaleString('en-US')} ${v.sampled ? 'sampled' : 'records'}`;
+    const scope = `${v.total.toLocaleString('en-US')} ${v.sampled ? 'sampled' : v.total === 1 ? 'record' : 'records'}`;
     const holders = v.bool
       ? (v.filled === 0 ? 'none is ticked' : `${v.filled.toLocaleString('en-US')} ${v.filled === 1 ? 'is' : 'are'} ticked`)
       : v.filled === 0 ? 'none holds a value'
@@ -6088,7 +6097,7 @@ const FieldCleaner = (() => {
           <span class="fc-item-btns">
             ${inspBtn}
             <span class="${canDel ? 'fc-del-pair' : 'fc-fix-pair'}" data-id="${esc(id)}" data-type="${esc(type)}" data-name="${name}">${_fixBtnsHtml(type, id, rawName)}</span>
-            ${ownWay ? '' : `<button class="btn btn-sm fc-setup-btn" data-type="${esc(type)}" title="Open this kind in Salesforce Setup, in a new tab">↗ Setup</button>`}
+            ${ownWay ? '' : `<button class="btn btn-sm fc-setup-btn" data-type="${esc(type)}"${dep._setupObj ? ` data-obj="${esc(dep._setupObj)}"` : ''} title="Open this kind in Salesforce Setup, in a new tab">↗ Setup</button>`}
           </span>
         </div>${xmlPanel}`;
     }
@@ -6097,7 +6106,7 @@ const FieldCleaner = (() => {
         <span class="fc-item-name"${dep._how ? ` title="${name}"` : ''}>${name}</span>${dep._pkg ? _pkgPillHtml(dep._pkg) : dep._tag ? `<span class="fc-item-tag">${esc(dep._tag)}</span>` : ''}
         <span class="fc-item-btns">
           ${inspBtn}
-          <button class="btn btn-sm fc-setup-btn" data-type="${esc(type)}" title="Open this kind in Salesforce Setup, in a new tab">↗ Setup</button>
+          <button class="btn btn-sm fc-setup-btn" data-type="${esc(type)}"${dep._setupObj ? ` data-obj="${esc(dep._setupObj)}"` : ''} title="Open this kind in Salesforce Setup, in a new tab">↗ Setup</button>
         </span>
       </div>${howLine}${xmlPanel}`;
   }
@@ -9535,9 +9544,9 @@ const FieldCleaner = (() => {
   }
 
   // ── Setup links ────────────────────────────────────────────
-  function openSetup(type) {
+  function openSetup(type, ofObj) {
     if (!_orgUrl) return;
-    const obj = encodeURIComponent(_selObj?.api || '');
+    const obj = encodeURIComponent(ofObj || _selObj?.api || '');   // a row of another object (a child's list view, a lookup filter) opens that object's page
     const paths = {
       FlexiPage:      '/lightning/setup/FlexiPageList/home',
       Layout:         `/lightning/setup/ObjectManager/${obj}/PageLayouts/view`,
@@ -9805,6 +9814,25 @@ const FieldCleaner = (() => {
         if (ed && ed.refused && _lastScan === scan) { scan.pre[id] = ed.refused; _paintPre(id); _refreshFixEvery(); }
       } catch (_) { /* the row stays as it was — the click still reads and explains */ }
     }
+    // Flows too (owner 2026-12-20, on a flow whose only decision tests the field: "this flow doesn't support remove,
+    // why is it suggested than?" / "we need to scan for these kind of things as well"). One read of the ACTIVE
+    // version of each of the org's own flows, run through the real remover on a copy; nothing is written.
+    for (const c of _flowCards.slice()) {
+      if (_lastScan !== scan) return;
+      if (!c.active || c.pkg || c.pb) continue;
+      try {
+        const rd = await bg({ type: 'SF_TOOLING_GET', orgUrl: _orgUrl, sid: _sid, sobject: 'Flow', id: c.active.id, _suppressError: true });
+        if (!rd || rd.error || !rd.Metadata || _lastScan !== scan) continue;
+        const before = rd.Metadata, after = JSON.parse(JSON.stringify(before)), afterO = JSON.parse(JSON.stringify(before)), outcomes = [];
+        removeFieldRefs(after, obj, field);
+        const pv = sftkFlowRefPreview(before, after, _fieldStringTester());
+        removeFieldRefs(afterO, obj, field, { dropOutcomes: true, out: outcomes });
+        const was = sftkFlowReachable(before), now = sftkFlowReachable(afterO);
+        const pvO = outcomes.length ? { ...sftkFlowRefPreview(before, afterO, _fieldStringTester()), empty: was.size > 0 && now.size === 0 } : null;
+        const why = sftkFlowKeepRefusal(pv, pvO);
+        if (why && _lastScan === scan) { scan.pre[c.primaryId] = why; _paintPre(c.primaryId); }
+      } catch (_) { /* the card stays as it was — the click still reads and explains */ }
+    }
   }
   function _wireAsk() { const b = eid('fcAskBtn'); if (b) b.onclick = () => askSalesforce(); }
   let _askBusy = false;
@@ -9991,7 +10019,7 @@ const FieldCleaner = (() => {
   function _paintAsk(ask) {
     const box = eid('fcAskBox');
     if (!box || !ask) return;
-    const listed = (_manualBlockers || []).reduce((n, b) => n + b.count, 0) + new Set([...document.querySelectorAll('#fcResults .fc-fix-btn:not([disabled])')].filter(b => (TYPE_CFG[b.dataset.type] || TYPE_CFG_DEFAULT).sev === 'blocker').map(b => b.dataset.id)).size;
+    const listed = (_manualBlockers || []).reduce((n, b) => n + b.count, 0) + new Set([...document.querySelectorAll('#fcResults .fc-fix-btn:not([disabled])')].filter(b => fcAskCountsButton(TYPE_CFG[b.dataset.type] || TYPE_CFG_DEFAULT, _flowCards.some(c => c.pb && c.primaryId === b.dataset.id))).map(b => b.dataset.id)).size;
     const view = fcAskVerdict(ask.r, listed);
     box.hidden = false;
     box.className = `fc-ask-box fc-ask-${view.kind}`;
@@ -11734,7 +11762,7 @@ const FieldCleaner = (() => {
     if (_undoOneErr && _undoOneErr.subj !== subj) _undoOneErr = null;
     if (!list.length && !doneHtml && !_undoOneErr) { host.innerHTML = ''; return; }
     host.innerHTML = `<div class="fc-undoall">${list.length ? `<span class="fc-undoall-txt">↩ <b>${list.length}</b> change${list.length === 1 ? '' : 's'} made here for <code>${esc(subj)}</code> can be undone.</span>
-      <button type="button" class="btn btn-secondary btn-sm" id="fcUndoAllBtn" title="Takes every one of them back, newest first — one confirmation; each step is re-read from the org">↩ Undo all ${list.length}</button>` : ''}
+      <button type="button" class="btn btn-secondary btn-sm" id="fcUndoAllBtn" title="${list.length === 1 ? 'Takes this change back — one confirmation; it is re-read from the org' : 'Takes every one of them back, newest first — one confirmation; each step is re-read from the org'}">${list.length === 1 ? '↩ Undo' : `↩ Undo all ${list.length}`}</button>` : ''}
       ${list.length ? `<ol class="fc-undoall-each">${fcUndoLines(list).map(l => `<li class="fc-undoall-li"><span class="fc-undoall-what">${esc(l.title)}</span>${l.when ? `<span class="fc-undoall-when">${esc(l.when)}</span>` : ''}<button type="button" class="btn btn-secondary btn-sm fc-undoall-one" data-undo-id="${esc(l.id)}" title="Takes only this change back — it asks first, each step is re-read from the org, and the list is scanned again">↩ Undo</button></li>`).join('')}</ol>` : ''}
       ${_undoOneErr ? `<div class="fc-undoall-err">${esc(_undoOneErr.text)}</div>` : ''}${doneHtml || ''}</div>`;
     eid('fcUndoAllBtn')?.addEventListener('click', () => undoAllForField(list, subj));
@@ -11767,7 +11795,7 @@ const FieldCleaner = (() => {
     // text more readable"): every change has its tick — all ticked at first — and its line reads kind · name · what
     // was done. The button says how many go back.
     const picked = new Set(list.map(e => e.id));
-    const goText = () => picked.size === list.length ? `↩ Undo all ${list.length}` : picked.size ? `↩ Undo ${picked.size} of ${list.length}` : 'Nothing is ticked';
+    const goText = () => picked.size === list.length ? (list.length === 1 ? '↩ Undo' : `↩ Undo all ${list.length}`) : picked.size ? `↩ Undo ${picked.size} of ${list.length}` : 'Nothing is ticked';
     const rowsHtml = list.map((e, i) => {
       const p = fcUndoRowParts(e.profileName, subj), n = stepsOf(e);
       return `<label class="fc-us-row" data-i="${i}"><input type="checkbox" class="fc-us-tick" data-i="${i}" checked>

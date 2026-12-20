@@ -3548,7 +3548,7 @@ const ApexDebugger = (() => {
     }
     const ids = (res.records || []).map(r => r.Id);
     btn.disabled = false;
-    if (!ids.length) { _loadLogs(); return; }
+    if (!ids.length) { _loadLogs(); _renderStatus(_purgeNothingText(), 'info'); return; }
 
     const gate = await sftkOrgWriteGate(_orgUrl);
     const sure = await sftkConfirmDestructive({
@@ -3582,6 +3582,11 @@ const ApexDebugger = (() => {
     _loadLogs();   // reloads from the org, so surviving rows reappear
   }
 
+  // PURE. What "Purge >24h" says when no log is older than 24 hours.
+  function _purgeNothingText() {
+    return 'No log is older than 24 hours, so there was nothing to purge.';
+  }
+
   // ── D7: compare two logs side by side ─────────────────────
   function _syncCompareBtn() {
     const btn = document.getElementById('adbgCompareBtn');
@@ -3591,12 +3596,18 @@ const ApexDebugger = (() => {
   async function _ensureParsed(id) {
     if (_bodyCache[id]) return _bodyCache[id];
     const res = await _bg({ type: 'SF_REST_GET_TEXT', path: `${TAPI}/sobjects/ApexLog/${id}/Body` });
-    if (res.error) return null;
+    if (res.error) return { error: String(res.error), id };
     const parsed = _parseLog(res.text || '');
     parsed.id = id; parsed.raw = res.text || '';
     parsed.meta = _logs.find(l => l.Id === id) || {};
     _bodyCache[id] = parsed;
     return parsed;
+  }
+
+  // The detail panel when a log of a comparison could not be read: which log, why, and what to do.
+  function _compareFailHtml(meta, fe, both) {
+    const which = `${meta.Operation || 'one of the logs'}${meta.StartTime ? ' from ' + new Date(meta.StartTime).toLocaleString() : ''}`;
+    return `<div class="adbg-detail-err" title="${_esc(fe.raw)}">Could not compare: the log ${_esc(which)} could not be read${both ? ' (the other one failed too)' : ''}. ${_esc(fe.message)}<br><small>${_esc(fe.hint || 'The log may have been deleted.')} Refresh the list, then tick two logs again.</small></div>`;
   }
 
   async function _compareLogs() {
@@ -3605,7 +3616,12 @@ const ApexDebugger = (() => {
     if (!detail || !aId || !bId) return;
     detail.innerHTML = `<div class="adbg-detail-loading">${sftkCat('Comparing logs…')}</div>`;
     const [A, B] = await Promise.all([_ensureParsed(aId), _ensureParsed(bId)]);
-    if (!A || !B) { detail.innerHTML = '<div class="adbg-detail-err">Could not load one of the logs.</div>'; return; }
+    if (A.error || B.error) {
+      const bad = A.error ? A : B;
+      const meta = _logs.find(l => l.Id === bad.id) || {};
+      detail.innerHTML = _compareFailHtml(meta, sftkFriendlyError(bad.error), !!(A.error && B.error));
+      return;
+    }
 
     // Older log on the left = "before". StartTime from meta.
     const [L, R] = (Date.parse(A.meta.StartTime || 0) <= Date.parse(B.meta.StartTime || 0)) ? [A, B] : [B, A];
@@ -3655,6 +3671,17 @@ const ApexDebugger = (() => {
   // for the whole batch (verifyAll) — a Tooling query of the ids: gone = ok,
   // never the DELETE's own answer. onProgress(done, total) is called after
   // each delete request so callers can keep their live n/N counter.
+  // A log whose DELETE was refused but that the org no longer shows was deleted elsewhere: it counts as deleted, said so.
+  function _markAlreadyGone(results, ids, gone) {
+    let n = 0;
+    (results || []).forEach((r, i) => {
+      if (!r || r.accepted || !gone || gone.get(ids[i]) !== true) return;
+      r.accepted = true; r.verified = true; r.ok = true; r.alreadyGone = true;
+      r.text = `${ids[i]}: the log was already gone from the org (deleted elsewhere), confirmed by re-reading the org`;
+      n++;
+    });
+    return n;
+  }
   async function _deleteApexLogsVerified(ids, onProgress) {
     let done = 0;
     // History (sftk-history.js): one journal for this whole delete click —
@@ -3665,6 +3692,7 @@ const ApexDebugger = (() => {
     // confirmed-by: every caller confirms first — _deleteLog's, _deleteSelected's,
     // _deleteAll's, or _purgeOld's sftkConfirmDestructive (each is the only
     // caller of its own delete path)
+    let goneMap = new Map();
     const batch = await sftkWriteVerifiedAll(ids.map(id => ({
       describe: id,
       write: async () => {
@@ -3676,22 +3704,26 @@ const ApexDebugger = (() => {
     })), { journal,
       verifyAll: async results => {
         const okIds = ids.filter((id, i) => results[i] && results[i].accepted);
-        if (!okIds.length) return [];
+        // a log the DELETE refused may already be gone (deleted elsewhere): re-read those too
+        const refusedIds = ids.filter((id, i) => results[i] && !results[i].accepted);
+        if (!okIds.length && !refusedIds.length) return [];
         // Release QA 2026-11-14: one re-read per 200 ids. A single IN list of
         // every purged id (700+) overflowed the GET URL, the re-read failed,
         // and "Purge >24h" reported every deleted log as failed. A chunk whose
         // re-read fails leaves only ITS ids unverified (null), never "ok".
         const gone = new Map();   // id → true (gone) / false (still there)
-        for (const chunk of sftkDbgChunks(okIds, VERIFY_CHUNK)) {
+        for (const chunk of sftkDbgChunks(okIds.concat(refusedIds), VERIFY_CHUNK)) {
           const q = await _bg({ type: 'SF_QUERY_ALL', tooling: true, _suppressError: true,
             query: `SELECT Id FROM ApexLog WHERE Id IN (${chunk.map(x => `'${x}'`).join(',')})` });
           if (!q || q.error) continue;
           const stillThere = new Set((q.records || []).map(r => r.Id));
           chunk.forEach(id => gone.set(id, !stillThere.has(id)));
         }
+        goneMap = gone;
         return ids.map(id => (gone.has(id) ? { ok: gone.get(id), text: null } : null));
       },
     });
+    _markAlreadyGone(batch.results, ids, goneMap);
     await sftkHistoryEnd(journal, { undo: { none: 'deleted debug logs are gone — Salesforce keeps no copy' } });
     return batch.results;   // aligned with `ids`; each { ok, accepted, raw, text }
   }

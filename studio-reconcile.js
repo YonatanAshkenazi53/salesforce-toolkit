@@ -3365,7 +3365,7 @@ async function runReconcile(profile, objType, buckets, opts) {
     const bodyHtml = `
       <div class="ds-rec-plan">
         <div class="ds-rec-plan-hdr">What is checked</div>
-        <div class="ds-dryrun-lead">The real records, against every validation rule, trigger, flow and duplicate rule of <strong>${esc(orgLabel(profile.targetOrg))}</strong>${probePauseN ? ', except the ones you ticked in the Automation panel (listed below)' : ''}.</div>
+        <div class="ds-dryrun-lead">The real records, against every validation rule, trigger${_dp ? ' and flow' : ', flow and duplicate rule'} of <strong>${esc(orgLabel(profile.targetOrg))}</strong>${probePauseN ? ', except the ones you ticked in the Automation panel (listed below)' : ''}.${_dp ? ` ${sftkProbeDupLine(_dp)}` : ''}</div>
         ${(insLines.length || updLines.length) ? insLines.map(l => `<div class="ds-rec-plan-line">Insert ${esc(l)}</div>`).join('') + updLines.map(l => `<div class="ds-rec-plan-line">Update ${esc(l)}</div>`).join('') : '<div class="ds-rec-plan-line">nothing — no insert or update is selected</div>'}
       </div>
       ${plainBlock}
@@ -4576,7 +4576,7 @@ async function runReconcile(profile, objType, buckets, opts) {
   // 2026-11-15: did the connection drop? A hard error line the friendly classifier reads as a network failure.
   const netStop = allErrors.some(e => sftkRunLineIsError(e) && typeof sftkIsNetworkError === 'function' && sftkIsNetworkError(e));
   // …and a dry run that stopped or broke before every selected record got its answer is never 'success'
-  for (const u of Object.values(probeUpd)) { probeTotals.probed += u.probed; probeTotals.would += u.wouldWrite; probeTotals.refused += u.refused; probeTotals.unreached += u.unchecked; }   // the updates count in the headline too
+  for (const u of Object.values(probeUpd)) { probeTotals.probed += u.probed + (u.unchecked || 0); probeTotals.would += u.wouldWrite; probeTotals.refused += u.refused; probeTotals.unreached += u.unchecked; }   // the updates count in the headline too
   const probeIncomplete = PROBE && (probeBroke || netStop || !!stoppedWhy || probeTotals.unreached > 0);
   // 2026-11-15: what a stopped dry run never built, per object — into the counts History keeps, the run cards,
   // the log and the headline (sftkProbeReach)
@@ -4747,8 +4747,9 @@ async function runReconcile(profile, objType, buckets, opts) {
   log(endLine.icon, endLine.text, endLine.cls);
   // 2026-12-03: the result is what the eye meets — a headline, one closed drawer per object with its records, the
   // lines of the run folded under it (see sftkRunDrawers)
-  const _drawers = sftkRunDrawers(runRecs, { [objType]: { created: counts.inserted + _own.created, updated: counts.updated + (_own.overwritten || 0), failed: (counts.insertedFailed || 0) + (counts.updatedFailed || 0) + _own.failed + (_own.overwriteFailed || 0) },
-    ...Object.fromEntries(Object.entries(childCounts).filter(([o]) => o !== objType).map(([o, c]) => [o, { created: c.created, updated: c.overwritten, failed: (c.failed || 0) + (c.overwriteFailed || 0) }])) });
+  const _sumOf = o => (_endEntry && _endEntry.id === runId && _endEntry.summary && _endEntry.summary[o]) || null;
+  const _drawers = sftkRunDrawers(runRecs, { [objType]: { created: counts.inserted + _own.created, updated: counts.updated + (_own.overwritten || 0), failed: (counts.insertedFailed || 0) + (counts.updatedFailed || 0) + _own.failed + (_own.overwriteFailed || 0), other: sftkRunOtherFailed(_sumOf(objType)) },
+    ...Object.fromEntries(Object.entries(childCounts).filter(([o]) => o !== objType).map(([o, c]) => [o, { created: c.created, updated: c.overwritten, failed: (c.failed || 0) + (c.overwriteFailed || 0), other: sftkRunOtherFailed(_sumOf(o)) }])) });
   // 2026-12-11: and the table of the run, its notes as one line of facts, a way out on every reason (sftkRunResult)
   let _runRes = null;
   try {
@@ -5235,7 +5236,7 @@ async function reconcileStampPairs(p, scan) {
       for (const x of (Array.isArray(r) ? r : (r?.results || []))) {
         if (x && x.success && !staleSet.has(x.id)) { ok++; doneIds.push(x.id); }
         else if (x && x.success) { failed++; if (errs.length < 3) errs.push('accepted by Salesforce, but the org still shows the old value'); }
-        else { failed++; if (errs.length < 3) errs.push((x?.errors || []).map(e => e.message).join('; ') || 'rejected'); }
+        else { failed++; if (errs.length < 3) errs.push((x?.errors || []).map(e => (typeof sftkOrgWords === 'function' ? sftkOrgWords(e.message) : e.message)).join('; ') || 'rejected'); }
       }
       if (doneIds.length) {
         // Bucket by their OWN previous value — records in this chunk can
@@ -5418,7 +5419,7 @@ function sftkProbeScopeHtml(maxSelected) {
   return `<div class="ds-rec-plan ds-dryrun-scope">
         <div class="ds-rec-plan-hdr">How much to check — ${N(n)} records of one object are selected:</div>
         <label class="ds-dryrun-scope-opt"><input type="radio" name="sftkProbeScope" value="sample" checked> <span><strong>The first ${N(SFTK_PROBE_UPD_MAX)} of each object</strong> — ${sftkProbeEta(SFTK_PROBE_UPD_MAX, n)}. The rest is counted as not checked.</span></label>
-        <label class="ds-dryrun-scope-opt"><input type="radio" name="sftkProbeScope" value="all"> <span><strong>Every selected record${n > SFTK_PROBE_ALL_MAX ? `, up to ${N(SFTK_PROBE_ALL_MAX)} of each object` : ''}</strong> — ${sftkProbeEta(allN, n)} for ${N(allN)} records of an object with no automation. Every flow, trigger and rule of the target runs for each record, so an org with automation takes longer; ⏹ Stop ends it and keeps what was checked.</span></label>
+        <label class="ds-dryrun-scope-opt"><input type="radio" name="sftkProbeScope" value="all"> <span><strong>Every selected record${n > SFTK_PROBE_ALL_MAX ? `, up to ${N(SFTK_PROBE_ALL_MAX)} of each object` : ''}</strong> — ${sftkProbeEta(allN, n)} for ${N(allN)} records of an object with no automation. The target's flows, triggers and rules that stay on run for each record (the ones ticked in the Automation panel are switched off for the dry run), so an org with automation takes longer; ⏹ Stop ends it and keeps what was checked.</span></label>
       </div>`;
 }
 if (typeof document !== 'undefined') document.addEventListener('change', e => { const t = e && e.target; if (t && t.name === 'sftkProbeScope' && t.checked) _recProbeAll = t.value === 'all'; });
@@ -6052,7 +6053,7 @@ async function reconcileOverwrite(profile, objType, sourceIds, driftBucket, srcS
       if (keepValues && changes && Object.keys(changes).length) (window._sftkRunFieldChanges || (window._sftkRunFieldChanges = [])).push({ object: objType, id: rowMeta[i].id, label: rowMeta[i].label || rowMeta[i].id, changes });
     }
     else if (failedRecords.length < 200) {
-      failedRecords.push({ ...rowMeta[i], error: stale ? 'accepted by Salesforce, but the org still shows a different value' : (r.errors || []).map(e => e.message).join('; ') });
+      failedRecords.push({ ...rowMeta[i], error: stale ? 'accepted by Salesforce, but the org still shows a different value' : (r.errors || []).map(e => (typeof sftkOrgWords === 'function' ? sftkOrgWords(e.message) : e.message)).join('; ') });
     }
   });
   // Dedupe identical per-record failures — 20 rows all failing with the same
@@ -6061,7 +6062,7 @@ async function reconcileOverwrite(profile, objType, sourceIds, driftBucket, srcS
   for (const [i, r] of arr.entries()) {
     const stale = r.success && payloads[i] && staleSet.has(payloads[i].Id);
     if (r.success && !stale) continue;
-    const m = stale ? `${objType}: accepted by Salesforce, but the org still shows a different value` : `${objType}: ${(r.errors || []).map(e => e.message).join('; ')}`;
+    const m = stale ? `${objType}: accepted by Salesforce, but the org still shows a different value` : `${objType}: ${(r.errors || []).map(e => (typeof sftkOrgWords === 'function' ? sftkOrgWords(e.message) : e.message)).join('; ')}`;
     failCounts.set(m, (failCounts.get(m) || 0) + 1);
   }
   for (const [m, c] of failCounts) errors.push(c > 1 ? `${m}  (×${c})` : m);
@@ -6838,22 +6839,42 @@ function sftkRunRecsAdd(map, obj, kind, list, o) {
 }
 // PURE. counts: { [obj]: { created, updated, failed } } — the run's own numbers (the lists are capped at 200 a kind).
 // → [{ obj, created, updated, failed, written, failPct, state, nums, groups: [{ kind, title, recs, more }] }]
+// PURE. The failures of an object that are neither a failed insert nor a failed update: a relink, a connect, a
+// delete, a copy into the source, an update of the source. The result table counts them in its Failed column; the
+// drawer of the object said "N written" beside it (hunt 2026-12-19). s = the object's summary of the History entry.
+// PURE. What the dry run dialog says about duplicate rules when the deployment bypasses them: the dry run sends the
+// same bypass as the real run, and the dialog said the records are checked against every duplicate rule (hunt
+// 2026-12-19). dp = { objects: [..] | null, kept: [..] } as the run's confirmation reads it.
+function sftkProbeDupLine(dp) {
+  if (!dp) return '';
+  const objs = Array.isArray(dp.objects) ? dp.objects : null;
+  const where = objs === null ? 'on every object it writes' : objs.length ? `on ${objs.join(', ')}` : '';
+  if (objs && !objs.length) return '';
+  return `Duplicate rules are bypassed ${where}, as in the real run: a record a duplicate rule would only warn about is let through, and one it blocks is still refused.${(dp.kept || []).length ? ` Still checked: ${dp.kept.join(', ')}.` : ''}`;
+}
+function sftkRunOtherFailed(s) {
+  const n = v => Number(v) || 0, x = s || {};
+  const parts = [['relink', n(x.relinkFailed)], ['parent link', n(x.connectFailed)], ['delete', n(x.deletedFailed)], ['copy into the source', n(x.pulledFailed)], ['update of the source', n(x.updatedSourceFailed)]].filter(p => p[1] > 0);
+  const total = parts.reduce((t, p) => t + p[1], 0);
+  return { n: total, text: total ? `${total.toLocaleString('en-US')} failed outside insert and update (${parts.map(p => `${p[0]}: ${p[1].toLocaleString('en-US')}`).join(', ')}). The reason of each is in the notes under the result table; fix it and run again, or open the run in History.` : '' };
+}
 function sftkRunDrawers(map, counts) {
   const f = v => Number(v || 0).toLocaleString('en-US');
   const TITLE = { created: 'Created', updated: 'Updated', written: 'Created or updated', failed: 'Failed' };
   const out = [];
   for (const obj of [...new Set([...Object.keys(counts || {}), ...Object.keys(map || {})])]) {
     const c = (counts && counts[obj]) || {}, m = (map && map[obj]) || {};
-    const created = Number(c.created) || 0, updated = Number(c.updated) || 0, failed = Number(c.failed) || 0;
+    const other = (c.other && Number(c.other.n)) || 0;   // relinks, deletes and the like: counted in the table's Failed column
+    const created = Number(c.created) || 0, updated = Number(c.updated) || 0, failed = (Number(c.failed) || 0) + other;
     const written = created + updated;
     if (!written && !failed) continue;
     const groups = ['failed', 'created', 'written', 'updated'].filter(k => m[k] && m[k].length).map(k => ({ kind: k, title: TITLE[k], recs: m[k],
       // the engine lists 200 records a kind and counts all: what is not listed is said (hunt 2026-12-19)
-      more: Math.max((m.more && m.more[k]) || 0, (k === 'written' ? written - ((m.created || []).length + (m.updated || []).length) : { created, updated, failed }[k]) - m[k].length, 0) }));
+      more: Math.max((m.more && m.more[k]) || 0, (k === 'written' ? written - ((m.created || []).length + (m.updated || []).length) : { created, updated, failed: failed - other }[k]) - m[k].length, 0) }));
     out.push({ obj, created, updated, failed, written, failPct: Math.round(failed * 100 / (written + failed)),
       state: failed ? (written ? `${f(written)} written, ${f(failed)} failed` : `${f(failed)} failed`) : `${f(written)} written`,
       nums: [created ? `${f(created)} created` : '', updated ? `${f(updated)} updated` : '', failed ? `${f(failed)} failed` : ''].filter(Boolean).join(' · '),
-      groups });
+      groups, ...(other ? { note: c.other.text } : {}) });
   }
   return out;
 }
@@ -7171,9 +7192,9 @@ function _recRunDrawersHtml(drawers, tgtUrl, srcUrl) {
       <summary><span class="ds-run-drawer-hd"><b>${esc(d.obj)}</b><span class="ds-run-drawer-state">${esc(d.state)}</span><span class="ds-run-drawer-hint">${sftkRunDrawerNoun(d)}</span></span>
         <span class="ds-prog-bar"><span class="ds-prog-bar-fill" style="width:100%"></span><span class="ds-prog-bar-fail" style="width:${d.failPct}%"></span></span>
         <span class="ds-run-drawer-nums">${esc(d.nums)}</span></summary>
-      <div class="ds-run-drawer-body">${d.groups.length
+      <div class="ds-run-drawer-body">${d.note ? `<div class="ds-run-grp-hd">${esc(d.note)}</div>` : ''}${d.groups.length
         ? d.groups.map(g => `<div class="ds-run-grp ds-run-grp-${g.kind}"><div class="ds-run-grp-hd">${esc(g.title)} (${(g.recs.length + g.more).toLocaleString('en-US')})${g.more ? ` — the first ${g.recs.length} are listed${g.probe ? '' : '; History has the run, and the target org has every record'}` : ''}</div>${g.recs.map(r => rec(d.obj, g.kind, r)).join('')}</div>`).join('')
-        : `<div class="ds-run-grp-hd">${esc(d.emptyText || 'The records of this object are not listed for this run. Open the run in History, or the object in the target org.')}</div>`}</div>
+        : (d.note ? '' : `<div class="ds-run-grp-hd">${esc(d.emptyText || 'The records of this object are not listed for this run. Open the run in History, or the object in the target org.')}</div>`)}</div>
     </details>`).join('') + '</div>';
 }
 // PURE. The source record a target record is paired with, read from the scan of its object ('' = not in the scan).

@@ -12,6 +12,12 @@ function sftkDecodeEntities(s) {
     .replace(/&quot;/g, '"').replace(/&#39;/g, "'");
 }
 
+// PURE. The words Salesforce answers with, without the two signs the run's own lines use as marks (ℹ note, ⚠ warning):
+// a validation rule whose message opens with one was read as a note, not as a failure (hunt 2026-12-19).
+function sftkOrgWords(m) {
+  return String(m == null ? '' : m).replace(/[ℹ⚠]\uFE0F?\s*/g, '').trim();
+}
+
 // opts.where — the screen asking (2026-11-14). 'field-cleaner': a field the
 // user picked from the org's own metadata can only be "missing" from a data
 // query because the running user has no field-level access to it, so the

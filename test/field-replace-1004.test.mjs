@@ -546,7 +546,7 @@ describe('a flow that runs on the field — the decision is made on its card', (
     expect(btns).toContain('✂ Remove · flow keeps running</button>');
     expect(btns).toContain('data-swap="0" data-way="off"');
     expect(btns).toContain('🗑 Delete versions · flow off</button>');
-    expect(btns).toContain('return move + keep + off;');
+    expect(btns).toContain("return move + (_preWhy(id) ? '' : keep) + off;");   // ✂ is left out where the scan found it cannot work (2026-12-20)
     expect(btns).toContain("const move = _replOn() ? `<button class=\"btn btn-primary btn-sm fc-fix-btn\" ${attrs} data-swap=\"1\"");
   });
   it('the button pressed is the way: nothing is asked again in the dialog', () => {

@@ -566,8 +566,8 @@ function sftkUndoBinVerdict(found, counted, capped) {
   const N = v => Number(v).toLocaleString('en-US');
   if (capped) return { kind: 'capped', text: `The read stopped at ${N(f)} records; the rollback counted ${N(c)}.` };
   if (f === c) return { kind: 'match', text: `${N(f)} found — the same number the rollback counted.` };
-  if (f < c) return { kind: 'fewer', text: `${N(f)} found; the rollback counted ${N(c)}. The other ${N(c - f)} are no longer in the Recycle Bin (it keeps a record for 15 days and has a size limit), so they cannot be named.` };
-  return { kind: 'more', text: `${N(f)} found; the rollback counted ${N(c)}. ${N(f - c)} of these were deleted by something else in the same minutes — this list cannot tell which.` };
+  if (f < c) return { kind: 'fewer', text: `${N(f)} found; the rollback counted ${N(c)}. The other ${c - f === 1 ? 'one is' : `${N(c - f)} are`} no longer in the Recycle Bin (it keeps a record for 15 days and has a size limit), so ${c - f === 1 ? 'it' : 'they'} cannot be named. Open the run in History to see what it wrote.` };
+  return { kind: 'more', text: `${N(f)} found; the rollback counted ${N(c)}. ${f - c === 1 ? 'One of these was' : `${N(f - c)} of these were`} deleted by something else in the same minutes — this list cannot tell which. Check the Deleted By column in the org's Recycle Bin before you restore any.` };
 }
 
 // A record's name for a human: Name, else the person parts, else the usual

@@ -344,7 +344,9 @@ describe('4. the cross-log body budget is given back', () => {
 
   it('a log whose delete was refused keeps its body (it is still listed)', async () => {
     const org = bodyOrg(BODIES);
-    const { T } = loadDebugger(msg => (msg.type === 'SF_TOOLING_DELETE' ? { error: 'INSUFFICIENT_ACCESS' } : org(msg)), { store: {} });
+    // the org still holds the log: the re-read of the refused id lists it (a refused id the org no longer shows counts as deleted)
+    const { T } = loadDebugger(msg => (msg.type === 'SF_TOOLING_DELETE' ? { error: 'INSUFFICIENT_ACCESS' }
+      : msg.type === 'SF_QUERY_ALL' && /FROM ApexLog WHERE Id IN/.test(msg.query) ? { records: [{ Id: '07L1' }] } : org(msg)), { store: {} });
     T.setLogs(LOGS());
     await T.search('needle');
     T.check(['07L1']);

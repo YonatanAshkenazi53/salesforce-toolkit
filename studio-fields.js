@@ -459,7 +459,7 @@ function _faRenderTable() {
           <td>${flsCell(f)}</td>
           <td>${f.deps === null
             ? `<button class="ds-btn ds-btn-xs ds-fa-depbtn" data-fa-field="${esc(f.api)}">scan</button>`
-            : f.deps < 0 ? `<span class="ds-fa-na" style="text-decoration:underline dotted" title="${esc('Dependency scan FAILED — this is not "no references". Reason: ' + (f.depsErr || 'unknown'))}">error ⚠</span>`
+            : f.deps < 0 ? `<span class="ds-fa-na" style="text-decoration:underline dotted" title="${esc('Dependency scan FAILED — this is not "no references". Reason: ' + (f.depsErr || 'unknown'))}">error ⚠</span> <button class="ds-btn ds-btn-xs ds-fa-depbtn" data-fa-field="${esc(f.api)}" title="Scan this field again">↻</button>`
             : f.deps === 0 ? '<span class="ds-fa-empty">none found</span>'
             : `<strong>${f.deps}</strong> ref(s)`}</td>
         </tr>`).join('')}
@@ -511,7 +511,7 @@ async function _faScanDeps(fieldApi, btn) {
     const fe  = (typeof sftkFriendlyError === 'function') ? sftkFriendlyError(raw) : { message: raw };
     if (f) { f.deps = -1; f.depsErr = fe.message || raw; }
     faNote(`Dependency scan failed for ${fieldApi}`,
-      'its Dependencies cell says "error" — that means the scan could not run, NOT that the field is unreferenced', raw);
+      'its Dependencies cell says "error" — that means the scan could not run, NOT that the field is unreferenced. Press ↻ in the cell to scan again.', raw);
   }
   if (faTableIs(org, obj)) _faRenderTable();
 }

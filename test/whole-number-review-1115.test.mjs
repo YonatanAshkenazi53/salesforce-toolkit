@@ -24,7 +24,7 @@ function editor(type, srcValue, stored) {
   const inp = { value: '', dataset: { veField: 'NumberOfEmployees', veType: type, veSrc: srcValue } };
   const tr = { classList: { contains: () => false }, querySelector: sel => sel === '.ds-ve-in' ? inp : err };
   const saveRow = new Function('many', 'sftkMergeCoerce', 'sftkValOvClear', 'sftkValOvSet', 'sftkValOvGet', 'saveNode', 'eid', 'host', 'onSaved', 'node', 'p', 'ids',
-    `${nrm}\nconst nChanged = () => Object.keys(sftkValOvGet()).length;\n${VE.slice(a, b + 5)}\nreturn saveRow;`)(
+    `${nrm}\nconst nChanged = () => Object.keys(sftkValOvGet()).length;\nconst paintCounts = () => 0;\n${VE.slice(a, b + 5)}\nreturn saveRow;`)(
     false, C,
     (_n, _o, _id, field) => { delete store[field]; },
     (_n, _o, _id, field, v) => { store[field] = v; },

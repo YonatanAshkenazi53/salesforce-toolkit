@@ -92,6 +92,7 @@ function build(rows = [], opts = {}) {
     sendBg,
     _orgUrl: 'https://acme.my.salesforce.com', _sid: 'SID',
     _accessMap: opts.staleMap || {},
+    _selFlows: new Set(), _selPS: new Set(),   // the ticks doAssign clears after a fully verified run
   };
   const fns = new Function('env', `with (env) {\n${FP_FNS}\nreturn { insertFlowAccess, readFlowAccessRows, doAssign };\n}`)(env);
   const creates = () => calls.sent.filter(m => m.type === 'SF_COLLECTIONS_CREATE');

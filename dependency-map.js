@@ -2239,6 +2239,10 @@ const DependencyMap = (() => {
   // Deactivation stores each flow's active version PER ORG
   // (sftk_flow_prev_active) and reactivation restores exactly that,
   // disclosing per flow when it must fall back to latest.
+  // The ticks of the switches table, kept across a redraw (a look at the Flows view, "Reload the fresh state" after a
+  // switch): they lived only in the page, so twelve ticked flows had to be found again (hunt 2026-12-19). for = the
+  // orgs the table was read from; a flow that was switched is taken out, the others stay ticked.
+  let _fbTicks = { for: '', names: [] };
   let _fbState = null;   // { orgs:[{key,label,orgUrl,sid}], rowsByOrg, matrix, remembered:{orgKey:{}} }
   let _fbBusy = false;
 
@@ -2518,6 +2522,9 @@ const DependencyMap = (() => {
       <div id="depFbOut" class="dep-tool-out"></div>`;
     depWireOpenLinks(body);
     const cbs = [...body.querySelectorAll('.dep-fb-cb')];
+    const ticksFor = (st.orgs || []).map(o => o.key).join('|');
+    if (_fbTicks.for === ticksFor) { const keep = new Set(sftkFlowBulkTicks(_fbTicks.names, cbs.filter(c => !c.disabled).map(c => c.value), [])); cbs.forEach(c => { if (keep.has(c.value)) c.checked = true; }); }
+    else _fbTicks = { for: ticksFor, names: [] };
     // a subflow chip ticks the flows it names (a label click would toggle the row's own box — stop it)
     body.querySelectorAll('.dep-fb-sub').forEach(b => b.addEventListener('click', e => {
       e.preventDefault(); e.stopPropagation();
@@ -2531,6 +2538,7 @@ const DependencyMap = (() => {
     // A ticked flow in the other state is simply not part of that action.
     const sync = () => {
       const picked = cbs.filter(c => c.checked);
+      _fbTicks = { for: ticksFor, names: picked.map(c => c.value) };
       const nOn = picked.filter(c => c.dataset.on === 'on').length;
       const nOff = picked.filter(c => c.dataset.on === 'off').length;
       const hid = picked.filter(c => c.closest('.dep-list-row')?.classList.contains('dep-list-hid')).length;
@@ -2674,6 +2682,7 @@ const DependencyMap = (() => {
         },
       });
       const done = plan.jobs.filter((j, k) => batch.results[k] && batch.results[k].ok);
+      _fbTicks.names = sftkFlowBulkTicks(_fbTicks.names, _fbTicks.names, done.map(j => j.apiName));   // a switched flow is done: its tick goes, the rest stay for the next step
       const failed = batch.results.filter(r => !r.ok).map(r => r.text);
       // Remember / forget only what THIS org confirmed — a failed flip must
       // not overwrite the memory of what was truly active.

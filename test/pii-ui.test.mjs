@@ -154,15 +154,15 @@ describe('bldPiiMaskTitle — what the 🎭 control may claim', () => {
     for (const type of ['date', 'datetime', 'picklist', 'boolean', 'reference', 'id', undefined]) {
       const t = bldPiiMaskTitle(type, false);
       expect(t.enabled, String(type)).toBe(false);
-      expect(t.title).toMatch(/NULL/);
+      expect(t.title).toMatch(/would write it empty/);   // in the product words since 2026-12-20 (was: writes NULL)
     }
   });
 
   it('an EXISTING rule on a non-maskable type stays removable (enabled) and still discloses the NULL consequence', () => {
     const t = bldPiiMaskTitle('date', true);
     expect(t.enabled).toBe(true);
-    expect(t.title).toMatch(/NULL/);
-    expect(t.title).toMatch(/remove/i);
+    expect(t.title).toMatch(/written empty/);
+    expect(t.title).toMatch(/stop blending/i);
   });
 
   it('every title says masked/pseudonymized — never the banned stronger claim', () => {
@@ -199,8 +199,8 @@ describe('treatment wiring in the Fields & mapping modal (source)', () => {
 
   it('the added path mints the salt; both toggle toasts disclose what will be written', () => {
     expect(BUILDER).toMatch(/res === 'added'[\s\S]{0,200}bldPiiEnsureSalt\(_editingProfile\)/);
-    expect(BUILDER).toContain('will be masked (pseudonymized) at write time');
-    expect(BUILDER).toContain('will be written unmasked');
+    expect(BUILDER).toContain('will be blended at write time');
+    expect(BUILDER).toContain('will be written with its real value');
   });
 });
 
@@ -211,7 +211,7 @@ describe('tree config row — the "N masked" chip (source)', () => {
     const after = BUILDER.slice(i, i + 1600);
     expect(after).toContain("bldPiiCountForObject(_editingProfile?.piiPolicy, objName)");
     expect(after).toContain('ds-badge-masked');
-    expect(after).toContain("${nMask} ${nMask === 1 ? 'field' : 'fields'} masked");   // 2026-11-27: it counts fields, and says so
+    expect(after).toContain("${nMask} ${nMask === 1 ? 'field' : 'fields'} blended");   // 2026-11-27: it counts fields, and says so
   });
 });
 
@@ -266,8 +266,8 @@ describe('Suggest PII masks modal (source)', () => {
     expect(BUILDER).toContain('bldOpenPiiFieldModal(ctx.objType, field, { returnToMapping: true });');
     const fm = BUILDER.slice(BUILDER.indexOf('async function bldOpenPiiFieldModal'));
     expect(fm).toMatch(/const res = bldPiiSetRule\(p, objectApi, field, rule\);\s*\n\s*if \(res === 'added'\) bldPiiEnsureSalt\(_editingProfile\);/);
-    expect(fm).toContain('will be masked (pseudonymized) at write time');
-    expect(fm).toContain('will be written unmasked');
+    expect(fm).toContain('will be blended at write time');
+    expect(fm).toContain('will be written with its real value');
   });
 });
 

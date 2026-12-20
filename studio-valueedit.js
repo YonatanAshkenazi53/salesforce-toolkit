@@ -473,6 +473,14 @@ async function sftkOpenValueEditor(p, obj, node, srcIds, tgtId, label, mode, onS
   // a mixed row stays "changed" (its records keep their own typed values) until its ✕ is pressed
   const mark = tr => { const inp = tr.querySelector('.ds-ve-in'); const on = tr.classList.contains('ds-ve-null-on') || (inp && changedBox(inp)) || !!(inp && inp.dataset.veMixed && !inp.dataset.veCleared); tr.classList.toggle('ds-ve-row-on', on); const x = tr.querySelector('.ds-ve-clear'); if (x) x.style.visibility = on ? '' : 'hidden'; emptyDfl(tr); };
   // ── one record: saved as you type (debounced), on blur, and flushed when the dialog closes ──
+  // ONE count of what the rows show as changed (typed values, lookup picks, record type, owner): the toolbar's
+  // "only my changed values (N)" and the foot's "N changed values" both come from it (hunt 2026-12-20)
+  const paintCounts = () => {
+    const n = host.querySelectorAll('tr.ds-ve-row-on').length;
+    const stEl = eid('dsVeStatus'); if (stEl) stEl.textContent = n ? `✏ ${n} changed value${n === 1 ? '' : 's'} — saved` : 'saved as you type';
+    const only = eid('dsVeOnly'); if (only) { only.disabled = !n; if (only.parentElement && only.parentElement.lastChild) only.parentElement.lastChild.textContent = ` only my changed values (${n})`; }
+    return n;
+  };
   const timers = new Map();
   const saveRow = async tr => {
     if (many) return;
@@ -491,8 +499,7 @@ async function sftkOpenValueEditor(p, obj, node, srcIds, tgtId, label, mode, onS
     if (v === undefined) sftkValOvClear(node, p.targetOrg, ids[0], field); else sftkValOvSet(node, p.targetOrg, ids[0], field, v);
     await saveNode();
     const n = nChanged();
-    const stEl = eid('dsVeStatus'); if (stEl) stEl.textContent = n ? `✏ ${n} changed value${n === 1 ? '' : 's'} — saved` : 'saved as you type';
-    const only = eid('dsVeOnly'); if (only) { only.disabled = !n && !host.querySelector('.ds-ve-lkp-in-on'); only.parentElement.lastChild.textContent = ` only my changed values (${n})`; }
+    paintCounts();
     const ca = eid('dsVeClearAll'); if (ca) ca.disabled = !n;
     if (typeof onSaved === 'function') onSaved();
   };
@@ -527,7 +534,8 @@ async function sftkOpenValueEditor(p, obj, node, srcIds, tgtId, label, mode, onS
   // ── lookups: picked from the target org, saved at once, for every record of the dialog ──
   const saveNode = async () => { if (!p.ephemeral && typeof storageSaveProfiles === 'function') await storageSaveProfiles(); };
   // ── the record type: a pick is saved at once for every record of the dialog, like a lookup ──
-  const rtStatus = () => { if (many) { const ca0 = eid('dsVeClearAll'); if (ca0) ca0.disabled = false; return; } const n = nChanged(); const stEl = eid('dsVeStatus'); if (stEl) stEl.textContent = n ? `✏ ${n} changed value${n === 1 ? '' : 's'} — saved` : 'saved as you type'; const ca = eid('dsVeClearAll'); if (ca) ca.disabled = !n; };
+  const rtStatus = () => { paintCounts(); if (many) { const ca0 = eid('dsVeClearAll'); if (ca0) ca0.disabled = false; return; } const n = nChanged(); const ca = eid('dsVeClearAll'); if (ca) ca.disabled = !n; };
+  paintCounts();   // the first paint counts the rows the same way (a record type or an owner already picked is a changed row)
   host.querySelectorAll('[data-ve-rt]').forEach(sel => sel.addEventListener('change', async () => {
     const v = sel.value === '__mixed__' ? null : sel.value, tr = sel.closest('tr');
     if (v === null) return;
@@ -767,7 +775,7 @@ async function sftkOpenValueEditor(p, obj, node, srcIds, tgtId, label, mode, onS
       host.querySelectorAll('[data-ve-own]').forEach(b => { if (b._veReset) b._veReset(); });
       host.querySelectorAll('[data-ve-lkp]').forEach(lkpReset);
       host.querySelectorAll('[data-ve-rt]').forEach(sel => { sel.value = ''; const tr = sel.closest('tr'); if (tr) tr.classList.remove('ds-ve-row-on'); const x = tr && tr.querySelector('[data-ve-rt-clear]'); if (x) x.style.visibility = 'hidden'; });
-      const stEl = eid('dsVeStatus'); if (stEl) stEl.textContent = 'saved as you type';
+      paintCounts();
       const ca = eid('dsVeClearAll'); if (ca) ca.disabled = true;
     }
     showToast(`Every changed value removed for ${many ? `${ids.length.toLocaleString('en-US')} records` : (label || 'this record')} — the source's values are written.`, 'success', 5000);

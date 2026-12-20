@@ -91,7 +91,7 @@ describe('the whole-tree backup', () => {
     expect(click).toContain('if (!(await confirmTreeBackup(selected, plan))) return;');
     expect(click).toContain('selected = selected.concat(plan.add);');
     expect(PU).toContain("`SF_Backup_${date}${treeMode ? '_tree' : ''}_${flows.length}flow");
-    expect(PU).toContain('could not be read and are NOT in the zip');
+    expect(PU).toContain('flows could not be read and ${selected.length - flows.length === 1 ? \'is\' : \'are\'} NOT in the zip');
     expect(PU).toContain('toast-error');
   });
 });

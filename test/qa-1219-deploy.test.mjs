@@ -62,7 +62,7 @@ describe('the report of a run', () => {
     expect(H.histHistoryCsvRows([{ summary: { Account: s } }], {}).rows[0].join('|')).toContain('one row per record');
   });
   it('the History card counts every refused insert, not only the listed ones', () => {
-    expect(read('studio-history.js')).toContain('const insN = Math.max(failedIns.length, s.insertedFailed || 0);');
+    expect(read('studio-history.js')).toContain('const insN = sftkHistFailedInsCount(run.kind === \'dryrun\' ? {} : s, failedIns,');
   });
 });
 

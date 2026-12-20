@@ -200,6 +200,13 @@ function sftkFlowBulkGroup(rows) {
 //     active version so the way back is exact.
 //   mode 'activate'   — only currently-inactive picks; the remembered
 //     version wins, latest is the disclosed fallback.
+// PURE. The flows to tick again after the switches table is redrawn: the saved ticks that are still in the table,
+// without the ones that were just switched.
+function sftkFlowBulkTicks(saved, present, switched) {
+  const here = new Set(present || []), gone = new Set(switched || []);
+  return [...new Set(saved || [])].filter(n => here.has(n) && !gone.has(n));
+}
+
 // remembered: { apiName: versionNumber } from the last deactivation.
 // Returns { jobs: [{defId, apiName, label, version, from}],
 //           skipped: [{apiName, why}], remember: {apiName: version} }

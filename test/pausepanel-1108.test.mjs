@@ -134,8 +134,8 @@ describe('the wiring', () => {
     // QA 1.1 #7, #43: the definitions are read into fresh copies of the rules that are still active
     expect(DEP).toContain("const read = await sftkVrPauseHydrate(sess, still.go);");
     // every item starts unticked; the box above ticks the whole kind
-    expect(DEP).toContain("if (f.scheduled || !_depFlowPause.all) _depPauseSkip.add(sftkPauseKey('flow', f));");
-    expect(DEP).toContain("if (!_depRulePause.all) _depPauseSkip.add(sftkPauseKey('rule', r));");
+    expect(DEP).toContain("if (f.scheduled || !_depFlowPause.all) _depPauseSkip.add(k);");
+    expect(DEP).toContain("if (!_depRulePause.all) _depPauseSkip.add(k);");
     expect(DEP).toContain('switched back on when the run ends — also when it fails or is cancelled.');
     // 2026-11-11: one row per item with what happens to it in words — never items side by side
     expect(DEP).toContain('class="ds-dep-pause-row${ticked ? \'\' : \' ds-dep-pause-off\'}"');

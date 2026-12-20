@@ -15,7 +15,7 @@ describe('duplicate rules: what Bypass can and cannot do is said as it is', () =
     expect(BG).not.toContain('records a rule would have flagged were written.\');');
   });
   it('a per-record refusal keeps the DUPLICATES_DETECTED status code whatever the rule says', () => {
-    expect(BG).toContain("const msg = (result.errors || []).map(e => (e.statusCode === 'DUPLICATES_DETECTED' && !/DUPLICATES_DETECTED/.test(e.message || '')) ? `${e.message} [DUPLICATES_DETECTED]` : e.message).join('; ');");
+    expect(BG).toContain("const msg = (result.errors || []).map(e => (e.statusCode === 'DUPLICATES_DETECTED' && !/DUPLICATES_DETECTED/.test(e.message || '')) ? `${e.message} [DUPLICATES_DETECTED]` : e.message).map(m => (typeof sftkOrgWords === 'function' ? sftkOrgWords(m) : m)).join('; ');");
     // the friendly reading keys on the code, so a custom alert text is still recognised
     const i = FE.indexOf('function sftkFriendlyError(');
     const fn = new Function(FE.slice(i, FE.indexOf('\n}\n', i) + 3) + ' return sftkFriendlyError;')();

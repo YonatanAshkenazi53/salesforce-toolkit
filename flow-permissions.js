@@ -105,6 +105,12 @@ function sftkFlowAccessRetryOk(origOrgUrl, failedSid, fresh, orgKey) {
 // PURE. QA 1.1 (finding 53): the full name of a flow, ns__Name for a packaged one. FlowDefinitionView gives a
 // packaged flow's ApiName WITHOUT its prefix and the NamespacePrefix beside it (live note in sftk-flowbulk.js,
 // 2026-09-03); a name that already carries the prefix is left as it is.
+// PURE. The ticked ids that still exist after a reload (a reload from History or after an Assign must not drop the
+// user's ticks; only ids that are gone from the org are dropped). Returns a new Set.
+function sftkFlowAccessKeepTicks(ticked, items) {
+  const ids = new Set((Array.isArray(items) ? items : []).map(x => x && x.Id));
+  return new Set([...(ticked || [])].filter(id => ids.has(id)));
+}
 function sftkFlowAccessFullName(ns, name) {
   const n = String(name || '');
   return (ns && !n.startsWith(`${ns}__`)) ? `${ns}__${n}` : n;
@@ -292,8 +298,8 @@ const FlowPermissions = (() => {
     // the cat, one segment per step and the time left (user 2026-11-08: "every loading that might take time")
     const prog = window.sftkProgress ? sftkProgress(document.getElementById('fpLoading'), { what: 'Reading the flows that can be granted, and who has access to them today…', key: 'flowaccess', orgUrl: _orgUrl,
       legs: [{ key: 'flows', label: 'the flows', weight: 2 }, { key: 'defs', label: 'flow definitions', weight: 2 }, { key: 'access', label: 'permission sets and today’s access', weight: 3 }] }) : null;
-    _selFlows.clear();
-    _selPS.clear();
+    // the ticks stay across a reload (an undo from History, an Assign that partly failed); ids gone from the org
+    // are dropped once the new lists are read, below
 
     try {
       // ── Step 1: FlowDefinitionView (standard REST) ───────────────────────
@@ -410,6 +416,8 @@ const FlowPermissions = (() => {
       const allPs = psRes.records || [];
       _permSets = allPs.filter(p => !sftkFlowAccessLockedReason(p));
       _psLocked = allPs.length - _permSets.length;
+      _selFlows = sftkFlowAccessKeepTicks(_selFlows, _flows);
+      _selPS = sftkFlowAccessKeepTicks(_selPS, _permSets);
 
       // flowDefId → label, for naming flows in the reverse (per-PS) view.
       // Covers the assignable screen flows; flows we couldn't resolve fall
@@ -912,6 +920,7 @@ const FlowPermissions = (() => {
       }
       await sftkHistoryEnd(journal, { undo: steps.length ? { steps } : { none: 'this run created no flow access, so there is nothing to undo' } });
     }
+    if (wr.ok) { _selFlows.clear(); _selPS.clear(); }   // every pair is in the org: nothing left to retry
     await loadData();   // refresh the table; the verdict above comes from its own read, not from this one
     settle();
 
