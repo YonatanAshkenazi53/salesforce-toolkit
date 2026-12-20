@@ -1333,7 +1333,7 @@ function _runSenderKey(sender) {
 // sender can be told apart, the run's port is that page's latest live port (or
 // none: a page that opened no port gets no progress and nobody else can stop
 // its run); when it cannot, the last port to connect, as before.
-const SFTK_RUN_MESSAGES = new Set(['SF_EXECUTE_PROFILE_TRANSFER', 'SF_EXECUTE_SEQUENCE', 'SFTK_WIPE_OBJECT']);
+const SFTK_RUN_MESSAGES = new Set(['SF_EXECUTE_PROFILE_TRANSFER', 'SF_EXECUTE_SEQUENCE', 'SFTK_WIPE_OBJECT', 'SFTK_TRANSFER_FILES']);
 function _runClaimPort(sender) {
   if (_runActive) return;
   const key = _runSenderKey(sender);
@@ -3730,7 +3730,7 @@ async function executeProfileTransfer(profile, srcOrgUrl, srcSid, tgtOrgUrl, tgt
             // live row instead of opening a blank one; studio-transfer.js
             // intercepts phase:'bulk' and renders the job state in full.
             onProgress: p => postRunProgress({ phase: 'bulk', objType, obj: objType,
-              state: p.state, processed: p.processed, failed: p.failed, total: p.total }),
+              state: p.state, processed: p.processed, failed: p.failed, total: p.total, part: p.part, parts: p.parts }),
           });
         } else {
           res = useUpsert
@@ -5029,15 +5029,22 @@ async function executeProfileTransferParts(profile, srcOrgUrl, srcSid, tgtOrgUrl
 // org pair, threading ONE idMap through every step so cross-profile lookups
 // remap (e.g. CPQ: a "Price Rules" profile, then a "Lookup Queries" profile
 // whose SBQQ__PriceRule2__c points at the rules just created). Steps run
-// strictly in order; a thrown step is captured and the sequence continues so
-// one bad profile doesn't abort the rest (each step's status reflects its own
-// outcome).
+// strictly in order. A step that FAILED ENTIRELY (threw, or wrote nothing and says failed) ends the sequence: the
+// steps after it are listed as not run, with what to do. It used to carry on, and a later step whose lookups
+// point at that step's records was written without them (search of untested situations 2026-12-20). A step that
+// wrote part of its records does not stop the sequence: its own report says which records are missing.
 async function executeProfileSequence(profiles, srcOrgUrl, srcSid, tgtOrgUrl, tgtSid) {
   const startedAt    = new Date().toISOString();
   const sharedIdMap  = {};   // threaded across every profile in the sequence
   const steps        = [];
+  let failedAt = -1;         // the step that failed entirely; nothing after it runs
   for (let i = 0; i < profiles.length; i++) {
     const prof = profiles[i];
+    if (failedAt >= 0 && !_runCancelled) {
+      steps.push({ index: i, profileId: prof?.id, profileName: prof?.name || `Step ${i + 1}`, status: 'failed', notRun: true, summary: {},
+        errors: [`Not run: step ${failedAt + 1} (“${profiles[failedAt]?.name || `Step ${failedAt + 1}`}”) failed, and this step may point at records it did not write. Fix what step ${failedAt + 1} reports, then either ↩ Roll back this run in History and run the sequence again, or deploy the remaining steps one by one from Data Deployment.`] });
+      continue;
+    }
     if (_runCancelled) {
       steps.push({ index: i, profileId: prof?.id, profileName: prof?.name || `Step ${i + 1}`,
         status: 'failed', summary: {}, errors: ['Skipped — run cancelled.'] });
@@ -5047,14 +5054,17 @@ async function executeProfileSequence(profiles, srcOrgUrl, srcSid, tgtOrgUrl, tg
     if (!prof || !prof.tree) {
       steps.push({ index: i, profileId: prof?.id, profileName: prof?.name || `Step ${i + 1}`,
         status: 'failed', summary: {}, errors: ['Profile not found or has no object tree — skipped.'] });
+      failedAt = i;
       continue;
     }
     try {
       const res = await executeProfileTransfer(prof, srcOrgUrl, srcSid, tgtOrgUrl, tgtSid, sharedIdMap);
       steps.push({ index: i, ...res });
+      if (res && res.status === 'failed' && !_runCancelled) failedAt = i;
     } catch (e) {
       steps.push({ index: i, profileId: prof.id, profileName: prof.name,
         status: 'failed', summary: {}, errors: [e.message || String(e)] });
+      failedAt = i;
     }
   }
   // Sequence status: success only if every step succeeded; partial if anything
@@ -5187,10 +5197,18 @@ function sftkB64FromBuffer(buf) {
 
 // Binary download with Bearer auth — sfFetchWithProxy reads text and would
 // corrupt binary bodies, so files use a minimal direct fetch.
-async function sftkFetchBinary(orgUrl, sid, url) {
-  const res = await fetch(url, { headers: { Authorization: `Bearer ${sid}` } });
-  if (!res.ok) throw new Error(`HTTP ${res.status} downloading file body`);
-  return res.arrayBuffer();
+// size (bytes, optional): the wait is as long as 1 Mbit/s needs for it, never under a minute. There was no limit
+// at all: a download that stalled froze the whole files pass, and Stop is only looked at between files (2026-12-20).
+async function sftkFetchBinary(orgUrl, sid, url, size) {
+  const waitMs = Math.max(60000, Math.ceil((Number(size) || 0) / 125));
+  try {
+    const res = await fetch(url, { headers: { Authorization: `Bearer ${sid}` }, signal: AbortSignal.timeout(waitMs) });
+    if (!res.ok) throw new Error(`HTTP ${res.status} downloading file body`);
+    return await res.arrayBuffer();
+  } catch (e) {
+    if (e && (e.name === 'TimeoutError' || e.name === 'AbortError')) throw new Error(`the download from the source did not finish in ${Math.round(waitMs / 1000)} s (a slow or broken connection). Move the file again on a faster connection, or upload it in the target by hand`);
+    throw e;
+  }
 }
 
 // The files pass for one node. PII fail-closed: bodies can't be masked, so
@@ -5200,6 +5218,13 @@ async function sftkFetchBinary(orgUrl, sid, url) {
 // between chunks, progress + error lines streamed like any run. 'hard'
 // routes through the SOAP hard-delete (delete + emptyRecycleBin); default
 // leaves rows recoverable in the Recycle Bin for 15 days.
+// The line of a wipe that did not reach the end: how far it got, whether that is recoverable, what to do next.
+function sftkWipeStopLine(objType, deleted, total, mode, why, err) {
+  const how = why === 'closed' ? 'because its page was closed' : why === 'error' ? `by an error (${err})` : 'when it was cancelled';
+  const kept = !deleted ? 'Nothing was deleted.'
+    : mode === 'hard' ? `The ${deleted} deleted record(s) are gone for good.` : `The ${deleted} deleted record(s) are in the Recycle Bin for 15 days.`;
+  return `${objType}: the wipe stopped ${how} after ${deleted} of ${total} record(s). ${kept} The other ${Math.max(0, total - deleted)} are still in the org: run the wipe again to finish it.`;
+}
 async function sftkWipeObject(orgUrl, sid, objType, mode) {
   const out = { deleted: 0, failed: 0, total: 0, errors: [] };
   const q = await sfQueryAll(orgUrl, sid, `SELECT Id FROM ${objType}`, false);
@@ -5214,11 +5239,17 @@ async function sftkWipeObject(orgUrl, sid, objType, mode) {
   postRunProgress({ phase: 'fetched', obj: `🧹 ${objType}`, count: ids.length });
   for (let i = 0; i < ids.length; i += 200) {
     if (_runCancelled) {
-      out.errors.push(`${objType}: wipe cancelled after ${out.deleted} of ${ids.length} record(s).`);
+      // _runNoteStop: when the PAGE is gone nobody reads this result, so the line is left for the next Data Studio
+      // page (a half-wiped object that nothing mentioned, search of untested situations 2026-12-20).
+      out.stopped = true;
+      out.errors.push(_runNoteStop(sftkWipeStopLine(objType, out.deleted, ids.length, mode, _runStopReason())));
       break;
     }
     const chunk = ids.slice(i, i + 200);
     const errBefore = out.errors.length;
+    // One chunk that THROWS (API limit reached, session expired, a timeout) used to leave the function: the count
+    // of what was already deleted went with it and the Seeder seeded into the half-wiped object (2026-12-20).
+    try {
     if (mode === 'hard') {
       // sfHardDelete returns { deleteResults, purgedOk, purgeErrors } — the
       // first cut read a phantom r.ok and reported TOTAL FAILURE over a
@@ -5247,6 +5278,12 @@ async function sftkWipeObject(orgUrl, sid, objType, mode) {
           if (out.errors.length < 20) out.errors.push(`${objType}: ${(row.errors || []).map(e => e.message).join('; ')}`);
         }
       }
+    }
+    } catch (e) {
+      out.stopped = true;
+      out.errors.push(sftkWipeStopLine(objType, out.deleted, ids.length, mode, 'error', e?.message || String(e)));
+      postRunProgress({ phase: 'errs', obj: objType, lines: out.errors.slice(-1), more: 0 });
+      break;
     }
     postRunProgress({ phase: 'batch', obj: `🧹 ${objType}`,
       done: Math.min(i + 200, ids.length), total: ids.length,
@@ -5294,14 +5331,18 @@ async function sftkTransferFilesForNode(objType, srcOrgUrl, srcSid, tgtOrgUrl, t
   for (let i = 0; i < docIds.length; i += 100) {
     const lit = docIds.slice(i, i + 100).map(id => `'${id}'`).join(',');
     const q = await sfQueryAll(srcOrgUrl, srcSid,
-      `SELECT Id, ContentDocumentId, Title, PathOnClient, Checksum, ContentSize, VersionData FROM ContentVersion WHERE ContentDocumentId IN (${lit}) AND IsLatest = true`, false);
+      `SELECT Id, ContentDocumentId, Title, PathOnClient, Checksum, ContentSize, VersionData, VersionNumber FROM ContentVersion WHERE ContentDocumentId IN (${lit}) AND IsLatest = true`, false);
     for (const r of (q.records || [])) byDoc[r.ContentDocumentId] = r;
   }
+  // the links of each document, read once: a filter over every link for every document was 150,000 x 150,000
+  // comparisons on a big run, minutes of a silent worker with no progress and no Stop (2026-12-20)
+  const linksOfDoc = new Map();
+  for (const l of links) { let a = linksOfDoc.get(l.docId); if (!a) linksOfDoc.set(l.docId, a = []); a.push(l.srcRecordId); }
   const srcFiles = docIds.map(d => byDoc[d]).filter(Boolean).map(v => ({
     verId: v.Id, docId: v.ContentDocumentId, title: v.Title,
     pathOnClient: v.PathOnClient, checksum: v.Checksum, size: v.ContentSize,
-    dataUrl: v.VersionData,
-    linkedTo: links.filter(l => l.docId === v.ContentDocumentId).map(l => l.srcRecordId),
+    dataUrl: v.VersionData, versions: Number(v.VersionNumber) || 1,
+    linkedTo: linksOfDoc.get(v.ContentDocumentId) || [],
   })).map(f => onlyByRec
       // Narrow linkedTo to the records whose checkbox actually carried this
       // checksum — sftkFilePlan's need/firstPublishTo/extraLinkTo fan-out
@@ -5372,6 +5413,13 @@ async function sftkTransferFilesForNode(objType, srcOrgUrl, srcSid, tgtOrgUrl, t
   if (plan.skippedSize.length) {
     diagnostics.push(`${objType}: 📎 ${plan.skippedSize.length} file(s) skipped — larger than the ~35MB REST ceiling: ${plan.skippedSize.slice(0, 5).map(s => s.title).join(', ')}${plan.skippedSize.length > 5 ? '…' : ''}. Upload those in the target by hand.`);
   }
+  const srcByVer = new Map(srcFiles.map(s => [s.verId, s]));
+  // Only the latest version of a file travels, as a file of its own. Said when it matters (2026-12-20): the earlier
+  // versions stay in the source, and a file edited there after an earlier copy arrives as a second file.
+  const manyVer = plan.creates.filter(c => (srcByVer.get(c.verId) || {}).versions > 1).length;
+  if (manyVer) {
+    diagnostics.push(`${objType}: 📎 ${manyVer} file(s) have earlier versions in the source. Only the latest version of a file is copied; the earlier versions stay in the source. If an older copy of such a file is already on the target record, the new one arrives beside it as a second file: delete the older one in the target if it is not wanted.`);
+  }
   for (const [fi, c] of plan.creates.entries()) {
     // Pause, Cancel or a closed page (2026-12-19: every remaining file was still copied)
     if (stop && stop.is()) {
@@ -5380,17 +5428,23 @@ async function sftkTransferFilesForNode(objType, srcOrgUrl, srcSid, tgtOrgUrl, t
       break;
     }
     try {
-      const vRow = srcFiles.find(s => s.verId === c.verId);
-      const buf = await sftkFetchBinary(srcOrgUrl, srcSid, `${srcOrgUrl}${vRow.dataUrl}`);
+      const vRow = srcByVer.get(c.verId);
+      const buf = await sftkFetchBinary(srcOrgUrl, srcSid, `${srcOrgUrl}${vRow.dataUrl}`, vRow.size);
+      const upBody = JSON.stringify({ Title: c.title, PathOnClient: c.pathOnClient,
+        VersionData: sftkB64FromBuffer(buf), FirstPublishLocationId: c.firstPublishTo });
       const post = await sfFetchWithProxy(tgtOrgUrl, tgtSid,
         `${tgtOrgUrl}/services/data/${API_VERSION}/sobjects/ContentVersion`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ Title: c.title, PathOnClient: c.pathOnClient,
-            VersionData: sftkB64FromBuffer(buf), FirstPublishLocationId: c.firstPublishTo }),
+          body: upBody,
+          // as long as 1 Mbit/s of upload needs (2026-12-20): the 30 s of every other request failed each large
+          // file on a slow connection, the same way on every retry
+          sftkTimeoutMs: Math.max(30000, Math.ceil(upBody.length / 125)),
         });
       if (!post.ok) throw new Error(sfErrorMsg(post.status, post.body, 'ContentVersion'));
       stats.copied++; stats.linksCreated++;
+      // sent twice (the first send got a server error with no clear answer): the first may have been saved too
+      if (post.resent) errors.push(`${objType}: 📎 "${c.title}" may be on its target record twice: the upload was sent a second time after a server error, and the first may have been saved as well. Open the record in the target and delete one of the two if both are there.`);
       // Extra in-scope links need the NEW document id, then explicit CDLs.
       if (c.extraLinkTo.length) {
         const newVerId = JSON.parse(post.body).id;
@@ -5727,6 +5781,9 @@ async function dispatchMessage(message) {
       // idMap: { srcRecordId → tgtRecordId } for the SELECTED records;
       // only:  { srcRecordId → [checksum, …] } for the SELECTED files.
       const errs = [], diags = [];
+      // A run like the others (2026-12-20): it took no run lock, so it could write beside a deployment of another
+      // tab, and it had no Stop and went on after its page closed. busy: nothing was written by this request.
+      if (!_beginRun('files')) return { error: SFTK_RUN_BUSY, busy: true, errors: errs, diagnostics: diags };
       try {
         // piiActive rides from the caller — hard-coding false here bypassed
         // the fail-closed gate the engine path enforces (QA sweep
@@ -5734,10 +5791,13 @@ async function dispatchMessage(message) {
         const stats = await sftkTransferFilesForNode(
           message.objType, message.srcOrgUrl, message.srcSid,
           message.tgtOrgUrl, message.tgtSid,
-          message.idMap || {}, !!message.piiActive, errs, diags, message.only || null);
+          message.idMap || {}, !!message.piiActive, errs, diags, message.only || null,
+          { is: () => _runCancelled, todo: 'The files not copied are still listed: tick them and press Move again.' });
         return { stats, errors: errs, diagnostics: diags };
       } catch (e) {
         return { error: e?.message || String(e), errors: errs, diagnostics: diags };
+      } finally {
+        _endRun();
       }
     }
     case 'SF_EXECUTE_PROFILE_TRANSFER': {
@@ -6076,7 +6136,10 @@ function sfErrorMsg(status, body, url) {
   try {
     const parsed = JSON.parse(body);
     const msg = Array.isArray(parsed) ? parsed[0]?.message : parsed?.message;
-    if (msg) return `HTTP ${status}: ${msg}`;
+    // Salesforce words `message` in the USER's language; `errorCode` is the same for everyone. The callers that
+    // recognise a refusal (already assigned, no such object) read this text, so the code goes with it (2026-12-20).
+    const code = Array.isArray(parsed) ? parsed[0]?.errorCode : parsed?.errorCode;
+    if (msg) return `HTTP ${status}: ${msg}${code && typeof code === 'string' && !String(msg).includes(code) ? ` [${code}]` : ''}`;
   } catch (_) {}
   return `HTTP ${status}: ${body.slice(0, 300)}`;
 }

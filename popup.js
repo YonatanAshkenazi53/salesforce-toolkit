@@ -58,6 +58,11 @@ document.addEventListener('DOMContentLoaded', async () => {
   _termsOk = true;
   if (typeof initDebugMode === 'function') initDebugMode();   // absent in a build without the Debug Log
   initActivityBar();
+  // A tool action whose page closed mid-write (sftk-history.js): written to History now, and said once.
+  setTimeout(async () => {
+    try { const cut = typeof sftkHistoryCloseInterrupted === 'function' ? await sftkHistoryCloseInterrupted() : []; if (cut.length) _wfToast(false, sftkHistoryInterruptedLine(cut)); }
+    catch (_) { /* looked at again on the next load */ }
+  }, 3500);
   setupTabs();
   setupModeToggle();
   initTopbarOrgChip();
@@ -1839,6 +1844,14 @@ async function sftkHoldOrg(fn) {
 // '' = the org may be switched; else what to say
 function sftkOrgSwitchBusy() {
   const fc = typeof FieldCleaner !== 'undefined' && typeof FieldCleaner.isWriting === 'function' && FieldCleaner.isWriting();
+  // 2026-12-20: a debug trace still running, and any change with its History journal still open (every tool writes
+  // under one), hold the org too. A switch forgot the trace, which then ran on in the old org with no Stop.
+  if (typeof ApexDebugger !== 'undefined' && typeof ApexDebugger.tracing === 'function' && ApexDebugger.tracing()) {
+    return `The org was not switched: a debug trace is still running in ${sftkOrgKey(orgUrl)}, and after a switch nothing here could stop it. Open Apex Debugger and press Stop, then switch.`;
+  }
+  if (!_orgWriteRunning && !fc && typeof sftkHistoryOpenCount === 'function' && sftkHistoryOpenCount() > 0) {
+    return `⏳ The org was not switched: a change is still being written in ${sftkOrgKey(orgUrl)}. Wait until it ends, then switch.`;
+  }
   if (!_orgWriteRunning && !fc) return '';
   return `⏳ The org was not switched: ${fc ? 'Field Cleaner is still working' : 'a delete or a restore is still running'} in ${sftkOrgKey(orgUrl)}. Wait until it ends${fc ? ', or press ⏹ Stop in Field Cleaner,' : ''} then switch.`;
 }

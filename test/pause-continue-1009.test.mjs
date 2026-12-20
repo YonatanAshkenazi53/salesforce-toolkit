@@ -39,7 +39,7 @@ describe('a deployment can be paused and continued; a closed page stops it and s
     expect(CORE).toContain("chrome.storage.local.remove(['sftk_run_interrupted', 'sftk_active_run']).catch(() => {});");
   });
   it('the browser asks before the tab closes while a run is on', () => {
-    expect(CORE).toContain("window.addEventListener('beforeunload', e => {\n  if (window._sftkRunActive) { e.preventDefault(); e.returnValue = ''; }\n});");
+    expect(CORE).toContain("window.addEventListener('beforeunload', e => {\n  if (window._sftkRunActive || window._sftkSeedActive) { e.preventDefault(); e.returnValue = ''; }\n});");
   });
   it('History shows the reason and offers ▶ Continue, which re-ticks what was ticked', () => {
     expect(HIST).toContain('⏸ paused</span>');

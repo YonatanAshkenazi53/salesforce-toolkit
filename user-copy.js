@@ -696,6 +696,20 @@ const UserCopy = (() => {
       legs: [{ key: 'ps', label: 'permission sets', weight: 2 }, { key: 'psg', label: 'permission set groups', weight: 1 }, { key: 'locale', label: 'locale & timezone', weight: 1 }, { key: 'groups', label: 'public groups', weight: 1 }, { key: 'perms', label: 'user permissions', weight: 1 }] }) : null;
 
     try {
+      // Both users are read again first (2026-12-20): after a copy changed the target's profile, role or licence
+      // the preview still showed the old ones and judged permission sets by the OLD licence, so the copy looked
+      // half-failed and a second Copy recorded a change that changed nothing.
+      {
+        const picked = [sourceUser.Id, targetUser.Id];
+        const ur = await bg({ type: 'SF_QUERY', orgUrl: _orgUrl, sid: _sid, tooling: false, _suppressError: true,
+          query: `SELECT ${USER_FIELDS} FROM User WHERE Id IN (${picked.map(soqlLit).join(',')})` });
+        if (ur && !ur.error && sourceUser && targetUser && sourceUser.Id === picked[0] && targetUser.Id === picked[1]) {
+          for (const u of (ur.records || [])) {
+            const mine = u.Id === sourceUser.Id ? sourceUser : u.Id === targetUser.Id ? targetUser : null;
+            if (mine) { for (const k of ['Profile', 'UserRoleId', 'UserRole', 'IsActive', 'Name']) mine[k] = u[k] == null ? null : u[k]; }
+          }
+        }
+      }
       // A READ THAT FAILED IS NOT AN EMPTY ANSWER (QA 2026-11-11): bg() answers { error } and never throws, so none of
       // these reads was checked — a failed one read "Source user has no permission sets", or listed everything as
       // "can be copied". ucNeed throws; the catch below says which read failed and nothing is offered.
@@ -706,7 +720,9 @@ const UserCopy = (() => {
         query: `SELECT PermissionSetId,PermissionSet.Label,PermissionSet.Name,` +
           `PermissionSet.LicenseId,PermissionSet.License.Name,PermissionSet.IsCustom ` +
           `FROM PermissionSetAssignment WHERE AssigneeId=${soqlLit(sourceUser.Id)} ` +
-          `AND PermissionSet.IsOwnedByProfile=false`
+          // a row that comes from a permission set GROUP is the group's (listed under groups below): offered here too, it
+          // was assigned directly next to the group and stayed after the group was removed (2026-12-20)
+          `AND PermissionSet.IsOwnedByProfile=false AND PermissionSetGroupId = null`
       });
       // Sorted HERE, never in the query: "ORDER BY PermissionSet.Label" made Salesforce drop every standard,
       // licence-based permission set of the user without a word (live 2026-11-10 on npc: 10 rows, 5 with the sort).
@@ -909,7 +925,11 @@ const UserCopy = (() => {
 
       if (incompatible.length > 0) {
         html += `<div class="uc-group-label uc-danger-label">Incompatible license <span class="uc-count">${incompatible.length}</span></div>`;
-        html += `<div class="uc-license-note">⚠️ Target has license <strong>${esc(targetLicenseName)}</strong>. These require a different license:</div>`;
+        // 2026-12-20: a profile on another licence is part of this very copy, and these were "incompatible" with no
+        // word that the profile change makes them fit. Said, with the two steps that get them across.
+        const srcLic = sourceUser?.Profile?.UserLicense?.Id;
+        const fitAfter = opts.profile && srcLic && srcLic !== targetLicenseId ? incompatible.filter(x => !ucNeedsOtherUserLicense(x.PermissionSet?.LicenseId, srcLic)).length : 0;
+        html += `<div class="uc-license-note">⚠️ Target has license <strong>${esc(targetLicenseName)}</strong>. These require a different license${fitAfter ? `. ${fitAfter === incompatible.length ? 'They fit' : `${fitAfter} of them fit`} the license of the source user’s profile (<strong>${esc(sourceUser?.Profile?.UserLicense?.Name || 'the source license')}</strong>): press Copy once with Profile ticked, and when this list is drawn again ${fitAfter === 1 ? 'it is' : 'they are'} under “Can be copied”. Press Copy a second time for ${fitAfter === 1 ? 'it' : 'them'}` : ''}:</div>`;
         for (const psa of incompatible) {
           const ps = psa.PermissionSet;
           html += `

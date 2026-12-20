@@ -81,9 +81,110 @@ function _sftkHistSubject(o) {
   const fn = _sftkHistSubjects[String(o.tool || '')];
   try { return fn ? String(fn() || '') : ''; } catch (_) { return ''; }
 }
+// ── A JOURNAL THAT NEVER REACHED ITS END ────────────────────────────────────
+// A journal reached History only in sftkHistoryEnd. A tab closed in the middle of a long write (Field Cleaner
+// copying a field's values on 40,000 records) left the org changed with no entry, no undo and no word (search of
+// untested situations 2026-12-20). So, from Begin to End:
+//   - the page asks before it closes;
+//   - the journal is kept in `sftk_tool_open` (what it is, how many writes were accepted, and the undo steps the
+//     tool has checkpointed so far), and a Web Lock named after it is held;
+//   - the next Toolkit or Data Studio page that finds one whose lock nobody holds writes it to History as an
+//     action that stopped, with the undo it has, and says so.
+const SFTK_TOOL_OPEN_KEY = 'sftk_tool_open';
+const _sftkHistOpen = new Map();   // id → { release } of the journals this page has open
+function _sftkHistLocks() { return (typeof navigator !== 'undefined' && navigator.locks && navigator.locks.request) ? navigator.locks : null; }
+async function _sftkHistOpenStore(mutate) {
+  const run = async () => {
+    let all = {};
+    try { all = (await chrome.storage.local.get(SFTK_TOOL_OPEN_KEY))[SFTK_TOOL_OPEN_KEY] || {}; } catch (_) { all = {}; }
+    if (typeof mutate === 'function') {
+      mutate(all);
+      try { if (Object.keys(all).length) await chrome.storage.local.set({ [SFTK_TOOL_OPEN_KEY]: all }); else await chrome.storage.local.remove(SFTK_TOOL_OPEN_KEY); } catch (_) { /* no room: the entry is still written at End */ }
+    }
+    return all;
+  };
+  const L = _sftkHistLocks();
+  return (L && typeof mutate === 'function') ? L.request('sftk-mem-' + SFTK_TOOL_OPEN_KEY, run) : run();
+}
+function _sftkHistOpenSnap(j, undo) {
+  return { id: j.id, tool: j.tool, profileName: j.profileName, row: j.row, subject: j.subject, startedAt: j.startedAt,
+    sourceOrg: j.sourceOrg, targetOrg: j.targetOrg, what: (j.what || []).slice(-50), accepted: (j.what || []).filter(x => x.accepted).length,
+    ...(undo ? { undo } : {}) };
+}
+function _sftkHistOpenAdd(j) {
+  if (typeof chrome === 'undefined' || !chrome.storage || !chrome.storage.local) return;
+  const slot = { release: null };
+  _sftkHistOpen.set(j.id, slot);
+  const L = _sftkHistLocks();
+  if (L) { try { L.request('sftk-tool-' + j.id, () => new Promise(res => { slot.release = res; })).catch(() => {}); } catch (_) { /* no lock: closed by age */ } }
+  _sftkHistOpenStore(all => { all[j.id] = _sftkHistOpenSnap(j); }).catch(() => {});
+  _sftkHistOpenSay();
+}
+// A page that locks its pickers while a change is written listens for this (Field Cleaner).
+function _sftkHistOpenSay() { try { if (typeof window !== 'undefined' && window.dispatchEvent) window.dispatchEvent(new Event('sftk-journal')); } catch (_) { /* nobody listens */ } }
+function sftkHistoryOpenCount() { return _sftkHistOpen.size; }
+async function _sftkHistOpenDrop(j) {
+  const slot = _sftkHistOpen.get(j.id);
+  if (!slot) return;
+  _sftkHistOpen.delete(j.id);
+  _sftkHistOpenSay();
+  try { await _sftkHistOpenStore(all => { delete all[j.id]; }); } catch (_) { /* found and closed later */ }
+  if (slot.release) slot.release();
+}
+// A tool with a LONG write says, as it goes, how to undo what is written so far: sftkHistoryCheckpoint(j, { steps }).
+// Kept with the open journal, so an action cut off by a closed page can still be undone from History.
+async function sftkHistoryCheckpoint(j, undo) {
+  if (!j || !_sftkHistOpen.has(j.id)) return;
+  const u = _sftkHistNormalizeUndo(undo);
+  try { await _sftkHistOpenStore(all => { all[j.id] = _sftkHistOpenSnap(j, 'none' in u ? null : u); }); } catch (_) { /* best effort */ }
+}
+// The History entry of an open journal nobody is writing any more. PURE.
+function sftkHistoryInterruptedEntry(snap, nowIso) {
+  const s = snap || {};
+  const n = Number(s.accepted) || 0;
+  const steps = s.undo && Array.isArray(s.undo.steps) ? s.undo.steps : [];
+  const where = s.subject ? `${s.subject}` : 'what it was changing';
+  const what = (Array.isArray(s.what) ? s.what : []).slice();
+  what.push({ describe: 'stopped before the end', info: true, ok: false, accepted: false, verified: false,
+    text: `This action did not reach its end: its page was closed or reloaded while it was writing. ${n ? `${n} write${n === 1 ? ' was' : 's were'} accepted by Salesforce before that` : 'It is not known whether anything was written before that'}. ${steps.length ? '↩ Undo takes back what was recorded as written.' : `Check ${where} in the org, then run the action again to finish it.`}` });
+  return { id: s.id, kind: 'tool', tool: String(s.tool || 'tool'), profileName: String(s.profileName || 'change'), row: s.row || '', subject: s.subject || '',
+    startedAt: s.startedAt || nowIso, completedAt: nowIso, sourceOrg: s.sourceOrg || '', targetOrg: s.targetOrg || '',
+    status: n ? 'partial' : 'failed', interrupted: true, what, summary: {}, errors: ['The page was closed or reloaded before this action reached its end.'],
+    toolUndo: steps.length ? { steps, note: 'Only the writes recorded before the page closed are taken back.' }
+      : { none: `the page closed before this action could record how to undo it. Check ${where} in the org and run the action again` } };
+}
+// Run once per page, after History is readable. Returns the entries it wrote.
+async function sftkHistoryCloseInterrupted() {
+  let all = {};
+  try { all = await _sftkHistOpenStore(null); } catch (_) { return []; }
+  const ids = Object.keys(all).filter(id => !_sftkHistOpen.has(id));
+  if (!ids.length) return [];
+  let held = new Set(), canAsk = false;
+  const L = _sftkHistLocks();
+  if (L && L.query) { try { held = new Set(((await L.query()).held || []).map(l => l.name)); canAsk = true; } catch (_) { /* by age below */ } }
+  const out = [];
+  for (const id of ids) {
+    // no lock to ask: an open journal younger than an hour may be another page still writing
+    if (canAsk ? held.has('sftk-tool-' + id) : (Date.now() - Date.parse(all[id].startedAt || 0) < 3600000)) continue;
+    const e = sftkHistoryInterruptedEntry(all[id], new Date().toISOString());
+    try { await sftkHistoryAppend(e); out.push(e); } catch (_) { continue; }
+  }
+  if (out.length) { const gone = new Set(out.map(e => e.id)); try { await _sftkHistOpenStore(m => { for (const id of gone) delete m[id]; }); } catch (_) { /* written twice at worst: same id, same place */ } }
+  return out;
+}
+function sftkHistoryInterruptedLine(entries) {
+  const l = entries || [];
+  if (!l.length) return '';
+  const undo = l.some(e => e.toolUndo && e.toolUndo.steps);
+  return `${l.length === 1 ? `"${l[0].profileName}" did not reach its end` : `${l.length} actions did not reach their end`}: the page was closed while ${l.length === 1 ? 'it was' : 'they were'} writing. ${l.length === 1 ? 'It is' : 'They are'} in History${undo ? ', with ↩ Undo for what was recorded as written' : ''}: open it to see what was written and what to do.`;
+}
+if (typeof window !== 'undefined' && window.addEventListener) {
+  window.addEventListener('beforeunload', e => { if (_sftkHistOpen.size) { e.preventDefault(); e.returnValue = ''; } });
+}
+
 function sftkHistoryBegin(opts) {
   const o = opts || {};
-  return {
+  const j = {
     id: _sftkHistId('tool'),
     kind: 'tool',
     tool: String(o.tool || 'tool'),
@@ -100,6 +201,8 @@ function sftkHistoryBegin(opts) {
     errors: [],
     toolUndo: null,      // set by sftkHistoryEnd
   };
+  if (typeof _sftkHistOpenAdd === 'function') { try { _sftkHistOpenAdd(j); } catch (_) { /* the entry is still written at End */ } }
+  return j;
 }
 
 // Called by sftkWriteVerified when the spec names a journal.
@@ -113,6 +216,10 @@ function sftkHistoryNote(j, result, describe) {
     ...(result.resent === true ? { resent: true } : {}),
   });
   if (!result.accepted && result.text) j.errors.push(String(result.text));
+  // the open journal on disk learns of the write (an action cut off later says how many were accepted)
+  if (typeof _sftkHistOpen !== 'undefined' && _sftkHistOpen.has(j.id) && result.accepted) {
+    _sftkHistOpenStore(all => { if (all[j.id]) { all[j.id].what = j.what.slice(-50); all[j.id].accepted = j.what.filter(x => x.accepted).length; } }).catch(() => {});
+  }
 }
 
 // Normalise what a tool says about undoing this entry.
@@ -166,7 +273,8 @@ async function sftkHistoryEnd(j, opts) {
   else if (!('none' in undo) && !(j.what || []).some(x => x.accepted || x.resent)) undo = { none: 'nothing was accepted by Salesforce, so there is nothing to undo' };
   if (o.undo === undefined) { try { console.warn('[SFTK] sftkHistoryEnd without an undo statement:', j.tool, j.profileName); } catch (_) {} }
   j.toolUndo = undo;
-  await sftkHistoryAppend(j);
+  try { await sftkHistoryAppend(j); }
+  finally { if (typeof _sftkHistOpenDrop === 'function') await _sftkHistOpenDrop(j); }
   return j;
 }
 
@@ -184,13 +292,18 @@ async function sftkHistoryAppend(entry) {
   }
   // Popup: read → append → cap → write. The overflow goes to the on-PC
   // archive when that module is loaded (popup.html loads sftk-archive.js).
-  let list = [];
-  try { list = (await chrome.storage.local.get('sftk_history')).sftk_history || []; } catch (_) { list = []; }
-  const at = list.findIndex(h => h && h.id === entry.id);
-  if (at >= 0) list[at] = entry; else list.push(entry);   // a re-append keeps its place
-  const split = (typeof sftkHistorySplit === 'function') ? sftkHistorySplit(list, SFTK_HISTORY_CAP) : { keep: list.slice(-SFTK_HISTORY_CAP), overflow: [] };
-  if (split.overflow.length && typeof sftkArchPut === 'function') { try { await sftkArchPut(split.overflow); } catch (_) {} }
-  await chrome.storage.local.set({ sftk_history: split.keep });
+  // Under the lock Data Studio saves under ('sftk-history-save'): the read and the write used to have an archive
+  // write between them, and a deployment's final entry saved by Data Studio in that gap was written over (2026-12-20).
+  const run = async () => {
+    let list = [];
+    try { list = (await chrome.storage.local.get('sftk_history')).sftk_history || []; } catch (_) { list = []; }
+    const at = list.findIndex(h => h && h.id === entry.id);
+    if (at >= 0) list[at] = entry; else list.push(entry);   // a re-append keeps its place
+    const split = (typeof sftkHistorySplit === 'function') ? sftkHistorySplit(list, SFTK_HISTORY_CAP) : { keep: list.slice(-SFTK_HISTORY_CAP), overflow: [] };
+    if (split.overflow.length && typeof sftkArchPut === 'function') { try { await sftkArchPut(split.overflow); } catch (_) {} }
+    await chrome.storage.local.set({ sftk_history: split.keep });
+  };
+  if (typeof navigator !== 'undefined' && navigator.locks && navigator.locks.request) await navigator.locks.request('sftk-history-save', run); else await run();
 }
 
 // The list kept at hand: the newest entries, up to the cap (Data Studio's own array, or the stored list in the popup).
@@ -355,6 +468,13 @@ function sftkHistoryUndoAnnounce(entry, result, doc) {
 // callers that asked already) }. Returns { ok, text, entry, undoEntry }.
 async function sftkHistoryUndo(entryId, opts) {
   const o = opts || {};
+  // One undo of an entry at a time, across pages: the Toolkit page and Data Studio both list it, and the done mark
+  // is set only after the steps ran, so two pages could each write the earlier state back (2026-12-20).
+  if (!o._held && typeof navigator !== 'undefined' && navigator.locks && navigator.locks.request) {
+    return navigator.locks.request('sftk-undo-' + entryId, { ifAvailable: true }, lock => lock
+      ? sftkHistoryUndo(entryId, { ...o, _held: true })
+      : { ok: false, text: 'This change is being undone in another Toolkit page right now. Nothing was written from here: wait for that undo to finish, then look at History.' });
+  }
   const send = typeof o.send === 'function' ? o.send : _sftkHistSend;
   const log = typeof o.onLog === 'function' ? o.onLog : () => {};
   const all = await sftkHistoryAll();
@@ -392,6 +512,10 @@ async function sftkHistoryUndo(entryId, opts) {
       production: gate.production ? { label: gate.label } : null,
     });
     if (!sure) return { ok: false, text: 'Undo cancelled — nothing was written.', cancelled: true };
+    // the dialog may have stood open a while: another page may have undone the entry since it was read
+    const again = (await sftkHistoryAll()).find(h => h && h.id === entryId && h.kind === 'tool');
+    const st2 = again ? sftkToolUndoState(again) : null;
+    if (st2 && st2.disabled) return { ok: false, text: st2.title || 'This change was already undone. Nothing was written.' };
   }
   const j = sftkHistoryBegin({ tool: entry.tool, title: `↩ Undo — ${entry.profileName}`, orgUrl });
   for (const step of steps) {
@@ -599,11 +723,14 @@ async function sftkHistoryClearTab(tab) {
     if (n) { _history.splice(0, _history.length, ...keep); await storageSaveHistory(); }
     return n + archived;
   }
-  let list = [];
-  try { list = (await chrome.storage.local.get('sftk_history')).sftk_history || []; } catch (_) { list = []; }
-  const keep = sftkHistoryWithoutTab(list, tab);
-  if (keep.length !== list.length) await chrome.storage.local.set({ sftk_history: keep });
-  return list.length - keep.length + archived;
+  const run = async () => {   // one page at a time reads and writes the list (the lock Data Studio saves under)
+    let list = [];
+    try { list = (await chrome.storage.local.get('sftk_history')).sftk_history || []; } catch (_) { list = []; }
+    const keep = sftkHistoryWithoutTab(list, tab);
+    if (keep.length !== list.length) await chrome.storage.local.set({ sftk_history: keep });
+    return list.length - keep.length + archived;
+  };
+  return (typeof navigator !== 'undefined' && navigator.locks && navigator.locks.request) ? navigator.locks.request('sftk-history-save', run) : run();
 }
 // One entry removed (owner 2026-11-18, in the History window: "and allow deletion of individuals"). Only the record
 // goes, and with it that change's ↩ Undo — nothing in an org is touched. → true when an entry was removed.
@@ -618,12 +745,15 @@ async function sftkHistoryRemove(id) {
     _history.splice(i, 1); await storageSaveHistory();
     return true;
   }
-  let list = [];
-  try { list = (await chrome.storage.local.get('sftk_history')).sftk_history || []; } catch (_) { list = []; }
-  const keep = list.filter(h => !(h && h.id === key));
-  if (keep.length === list.length) return archived;
-  await chrome.storage.local.set({ sftk_history: keep });
-  return true;
+  const run = async () => {   // one page at a time reads and writes the list (the lock Data Studio saves under)
+    let list = [];
+    try { list = (await chrome.storage.local.get('sftk_history')).sftk_history || []; } catch (_) { list = []; }
+    const keep = list.filter(h => !(h && h.id === key));
+    if (keep.length === list.length) return archived;
+    await chrome.storage.local.set({ sftk_history: keep });
+    return true;
+  };
+  return (typeof navigator !== 'undefined' && navigator.locks && navigator.locks.request) ? navigator.locks.request('sftk-history-save', run) : run();
 }
 // ── A Toolkit entry removed on another page is removed here too (QA 1.1 #61) ─────────────────────────────────────
 // Data Studio keeps the list in memory (`_history`) and writes the whole of it on its next save. Its own storage
@@ -801,6 +931,11 @@ if (typeof globalThis !== 'undefined') {
   globalThis.sftkHistoryReport      = sftkHistoryReport;
   globalThis.sftkHistoryReportName  = sftkHistoryReportName;
   globalThis.sftkHistoryNote       = sftkHistoryNote;
+  globalThis.sftkHistoryCheckpoint = sftkHistoryCheckpoint;
+  globalThis.sftkHistoryOpenCount = sftkHistoryOpenCount;
+  globalThis.sftkHistoryInterruptedEntry = sftkHistoryInterruptedEntry;
+  globalThis.sftkHistoryCloseInterrupted = sftkHistoryCloseInterrupted;
+  globalThis.sftkHistoryInterruptedLine = sftkHistoryInterruptedLine;
   globalThis.sftkHistoryEnd        = sftkHistoryEnd;
   globalThis.sftkHistoryAppend     = sftkHistoryAppend;
   globalThis.sftkHistoryAll        = sftkHistoryAll;

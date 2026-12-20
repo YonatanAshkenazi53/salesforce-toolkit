@@ -481,7 +481,9 @@ extensions containing root files that start with `_`).
   blended: upload those files in the target by hand. With 📎 Files on an object, a scan
   also compares the files of its first 1,000 records that are in both orgs, and says so
   when there are more: a record past those can read in sync while a file of it is missing,
-  so scan a filtered part to check the rest.
+  so scan a filtered part to check the rest. Only the latest version of a file is copied: its
+  earlier versions stay in the source, and a file edited in the source after an earlier copy
+  arrives as a second file beside the old one.
 - **How many records — Field Cleaner.** 📦 Stored values copies the values of a field into
   another for up to 100,000 records in one run, 200 in each call; with more, the page says
   so and a second run takes the rest. History can take a copy back when it wrote up to
@@ -510,6 +512,12 @@ extensions containing root files that start with `_`).
   records are never created on the way: a lookup at one is matched, not copied. The Contact
   that belongs to a Person Account is left out and counted, because Salesforce creates it
   with the account.
+- **Blended names after the update from 1.0.** This version blends a person's name from a
+  larger list of names, so the same source value with the same key gives another name than
+  1.0 gave. Example: a Contact that 1.0 wrote as one name is written under another name when
+  1.1 deploys it again, while its Account, seeded by 1.0 and not deployed again, keeps the
+  old one. Nothing is lost and records are still matched by their keys. To have the names
+  agree, deploy or seed again with this version every object that holds the same people.
 
 ## 1.0.0 — 2026-11-02
 

@@ -195,6 +195,21 @@ async function sftkShowInSyncRecords(p, scan) {
 // filter; the post-move rescan re-runs the file comparison so the tab
 // tells the truth without another click.
 let _fileMoveInFlight = false;
+// How many records a run inserts, each record ONCE. The same object can stand at two places of the tree (Case under
+// Account and Case under Contact, or Account under Account), and a record ticked under both is written once: the
+// engine leaves out a record this run already wrote. Adding up the branches counted it twice everywhere on the page.
+//   rootObj, rootIds — the root object and the ids inserted at the root · childActs — [{ node, groupA, groupB, groupC }]
+//   → { perObj: { object: records }, childTotal: records that are not the root's own } PURE.
+function sftkRecUniqueInserts(rootObj, rootIds, childActs) {
+  const by = new Map();
+  const add = (o, ids) => { let s = by.get(o); if (!s) by.set(o, s = new Set()); for (const id of (ids || [])) s.add(id); };
+  add(rootObj, rootIds);
+  const rootN = by.get(rootObj).size;
+  for (const a of (childActs || [])) add(a.node.objectType || a.node.childSObject, [...(a.groupA || []), ...(a.groupB || []), ...(a.groupC || [])]);
+  const perObj = {}; let total = 0;
+  for (const [o, s] of by) { perObj[o] = s.size; total += s.size; }
+  return { perObj, childTotal: total - rootN };
+}
 async function sftkMoveSelectedFiles(p, scan, opts = {}) {
   const fd = scan?.fileDrift;
   if (!fd || !_recFileSel.size) return;
@@ -242,6 +257,10 @@ async function sftkMoveSelectedFiles(p, scan, opts = {}) {
   }
   if (btn) { btn.disabled = true; btn.textContent = '⏳ moving…'; }
   _fileMoveInFlight = true;
+  // The move is a run of the worker (2026-12-20): this port keeps it alive, lets ⏹ Stop reach it, and ends it
+  // after the file in flight when this page closes.
+  const port = typeof _openRunPort === 'function' ? _openRunPort(null) : null;
+  const stopClick = e => { e.stopPropagation(); try { port && port.postMessage({ cmd: 'cancel' }); } catch (_) { /* the move has ended */ } if (btn) { btn.disabled = true; btn.textContent = '⏹ stopping after this file…'; } };
   try {
     const [srcSess, tgtSess] = await Promise.all([getOrgSession(p.sourceOrg), getOrgSession(p.targetOrg)]);
     if (!srcSess?.sid || !tgtSess?.sid) {
@@ -249,12 +268,15 @@ async function sftkMoveSelectedFiles(p, scan, opts = {}) {
       if (btn) { btn.disabled = false; btn.textContent = `📎 Move ${nSel} selected`; }
       return;
     }
+    if (btn && port) { btn.disabled = false; btn.textContent = '⏹ Stop moving'; btn.title = 'Stops after the file being copied now. The files not copied stay listed.'; btn.addEventListener('click', stopClick, true); }
     const res = await sendBg({ type: 'SFTK_TRANSFER_FILES',
       objType: scan.objectType || p.tree?.objectType,
       srcOrgUrl: srcSess.orgUrl, srcSid: srcSess.sid,
       tgtOrgUrl: tgtSess.orgUrl, tgtSid: tgtSess.sid,
       piiActive: Object.keys(p?.piiPolicy || {}).length > 0,
       idMap, only });
+    // another run holds the worker: nothing was moved, and the line says what to do
+    if (res?.busy) { showToast(`📎 ${res.error}`, 'warning', 9000); if (btn) { btn.disabled = false; btn.textContent = `📎 Move ${nSel} selected`; } return; }
     if (res?.error) throw new Error(res.error);
     const s = res?.stats || {};
     showToast(`📎 ${s.copied || 0} file(s) moved${s.linksCreated ? ` · ${s.linksCreated} link(s)` : ''}${s.skippedExisting ? ` · ${s.skippedExisting} already existed` : ''}${s.failed ? ` · ${s.failed} FAILED` : ''}`,
@@ -270,6 +292,8 @@ async function sftkMoveSelectedFiles(p, scan, opts = {}) {
     if (btn) { btn.disabled = false; btn.textContent = `📎 Move ${nSel} selected`; }
   } finally {
     _fileMoveInFlight = false;
+    if (btn) { btn.removeEventListener('click', stopClick, true); btn.title = ''; }
+    try { port && port.disconnect(); } catch (_) { /* already closed */ }
   }
 }
 
@@ -3274,7 +3298,7 @@ async function runReconcile(profile, objType, buckets, opts) {
   const guardedWrites = sftkRecGuardedWrites({
     ins: onePass.ins[''].size,
     ovw: ovwIds.length, del: delIds.length, childDel: childDelTotal,
-    childIns: childActs.reduce((t, a) => t + a.groupA.length + a.groupB.length + a.groupC.length, 0) + bringN,   // + the outside parents brought along
+    childIns: sftkRecUniqueInserts(objType, onePass.ins[''], childActs).childTotal + bringN,   // + the outside parents brought along
     childOvw: childActs.reduce((t, a) => t + a.ovwIds.length, 0),
     relink:   childActs.reduce((t, a) => t + a.sel.relink.size, 0),
     pull: pullIds.length, updSrc: updSrcIds.length
@@ -3307,9 +3331,9 @@ async function runReconcile(profile, objType, buckets, opts) {
   ].filter(Boolean) : [];
   // 🧪 what the dialog's object ticks left out; sent = the records of that object that travelled all the same (new parents)
   // review 2026-12-12: an unticked object with no tick of its own (only new parents of ticked records) is named too
-  const probeLeftOut = [..._pSel.left, ...(_pOff ? [..._pOff].filter(o => !_pSel.left.some(l => l.obj === o)).map(o => ({ obj: o, ins: 0, upd: 0 })) : [])].map(l => ({ ...l, sent: (l.obj === objType ? onePass.ins[''].size : 0) + childActs.filter(a => (a.node.objectType || a.node.childSObject) === l.obj).reduce((t, a) => t + a.groupA.length + a.groupB.length + a.groupC.length, 0) }));
+  const probeLeftOut = [..._pSel.left, ...(_pOff ? [..._pOff].filter(o => !_pSel.left.some(l => l.obj === o)).map(o => ({ obj: o, ins: 0, upd: 0 })) : [])].map(l => ({ ...l, sent: sftkRecUniqueInserts(objType, onePass.ins[''], childActs).perObj[l.obj] || 0 }));
   const probeLeftLine = (probeLeftOut.length && typeof sftkProbeLeftOutLine === 'function') ? sftkProbeLeftOutLine(probeLeftOut) : '';
-  const probeInserts = PROBE ? (onePass.ins[''].size + childActs.reduce((t, a) => t + a.groupA.length + a.groupB.length + a.groupC.length, 0) + ovwIds.length + childActs.reduce((t, a) => t + a.ovwIds.length, 0) + bringN) : 0;   // everything the dry run sends: inserts and (2026-11-26) updates
+  const probeInserts = PROBE ? (onePass.ins[''].size + sftkRecUniqueInserts(objType, onePass.ins[''], childActs).childTotal + ovwIds.length + childActs.reduce((t, a) => t + a.ovwIds.length, 0) + bringN) : 0;   // everything the dry run sends: inserts and (2026-11-26) updates
   if (PROBE && _pOff) {
     // confirmed already: this is the same dry run, started again without the objects left unticked
   } else if (PROBE) {
@@ -4558,9 +4582,10 @@ async function runReconcile(profile, objType, buckets, opts) {
   // the log and the headline (sftkProbeReach)
   const probeExpected = {};
   if (PROBE) {
-    probeExpected[objType] = treePushIds.length;
+    // each record once (sftkRecUniqueInserts): one ticked under two branches was expected twice and checked once,
+    // and the page then said one record was "selected and not checked" (2026-12-20)
+    for (const [o, n] of Object.entries(sftkRecUniqueInserts(objType, treePushIds, childActs).perObj)) probeExpected[o] = n;
     for (const st of bring.steps) probeExpected[st.refObj] = (probeExpected[st.refObj] || 0) + st.ids.length;   // the parents brought along
-    for (const a of childActs) { const o = a.node.objectType || a.node.childSObject; probeExpected[o] = (probeExpected[o] || 0) + a.groupA.length + a.groupB.length + a.groupC.length; }
   }
   const probeReach = sftkProbeReach(probeAgg, probeExpected, probeIncomplete);
   probeTotals.unbuilt = probeReach.unbuiltTotal; probeTotals.selected = probeReach.selected;

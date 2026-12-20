@@ -1049,7 +1049,7 @@ const ApexDebugger = (() => {
         // History (sftk-history.js): a step of _startTrace's journal — its
         // undo (below _startTrace) covers the whole "Start Trace" action;
         // the DebugLevel itself is reusable config, left as configured.
-        await sftkWriteVerified({
+        const lvWr = await sftkWriteVerified({
           describe: 'DebugLevel',
           journal,
           write: () => _bg({
@@ -1061,9 +1061,14 @@ const ApexDebugger = (() => {
             const chk = await _bg({ type: 'SF_TOOLING_GET', tooling: true, _suppressError: true,
               sobject: 'DebugLevel', id });
             if (!chk || chk.error) return { ok: false, text: null };
-            return { ok: chk.ApexCode === catBody.ApexCode, text: null };
+            return { ok: Object.keys(catBody).every(k => chk[k] === catBody[k]), text: null };   // every category, not Apex Code alone
           },
         });
+        // 2026-12-20: the answer was dropped, so a refused update started the trace on the levels the org still
+        // had, under a healthy countdown. The levels were chosen on purpose: no update, no trace.
+        if (!lvWr || !lvWr.ok) {
+          throw new Error(`the debug levels you chose could not be saved in the org${lvWr && lvWr.raw && lvWr.raw.error ? ` (${lvWr.raw.error})` : ''}, so the trace was not started: it would have run on the old levels. Check in Setup, Debug Logs that your user may edit debug levels (if not, ask an administrator), then press Start Trace again`);
+        }
       }
       _debugLevels[_selProfile] = id;
       return id;
@@ -1113,6 +1118,7 @@ const ApexDebugger = (() => {
 
   async function _startTrace() {
     if (!_selUser) return;
+    const traceFor = _selUser.Name || _selUser.Username || _selUser.Id;   // read now: the pick can be gone by the end
     const startBtn = document.getElementById('adbgStartBtn');
     const stopBtn  = document.getElementById('adbgStopBtn');
     startBtn.disabled = true;
@@ -1165,6 +1171,10 @@ const ApexDebugger = (() => {
           const dn = row && row.DeveloperName;
           if (!sftkDbgIsToolkitLevel(dn)) {
             if (dn || !stored) prior = { DebugLevelId: ex.DebugLevelId, StartDate: ex.StartDate || null, ExpirationDate: ex.ExpirationDate };
+            // A flag that had already expired is not put back (2026-12-20): Stop would write an expiry in the
+            // past, the org refuses it, and every Stop after that failed the same way while the trace ran on.
+            // With no prior, Stop deletes the flag, which is what an expired flag amounts to.
+            if (prior && !sftkDbgPriorLive(prior, Date.now())) prior = null;
           }
         }
         // 2026-11-15: keep the foreign values where a closed popup cannot
@@ -1261,7 +1271,7 @@ const ApexDebugger = (() => {
       const priorLit = tfPrior ? sftkDbgSoqlDateTime(tfPrior.ExpirationDate) : '';
       await sftkHistoryEnd(journal, {
         undo: (tfPrior && priorLit) ? { steps: [{
-          describe: `Put back the trace flag that was already set for ${_selUser.Name || _selUser.Username || _selUser.Id}`,
+          describe: `Put back the trace flag that was already set for ${traceFor}`,
           // verified-by: sftkHistoryUndo runs this step through sftkWriteVerified with the re-read below
           msg: { type: 'SF_PATCH', path: `${TAPI}/sobjects/TraceFlag/${_traceFlag.Id}`,
                  body: { DebugLevelId: tfPrior.DebugLevelId, StartDate: tfPrior.StartDate, ExpirationDate: tfPrior.ExpirationDate } },
@@ -1270,7 +1280,7 @@ const ApexDebugger = (() => {
                     bad: 'accepted by Salesforce, but the org does not show the original level and expiry' } },
         }] } : tfPrior ? { none: 'the trace flag that was already set could not be read back exactly, so it cannot be put back automatically' }
         : (confirmedThisCall && _traceFlag && _traceFlag.Id) ? { steps: [{
-          describe: `Stop the trace for ${_selUser.Name || _selUser.Username || _selUser.Id}`,
+          describe: `Stop the trace for ${traceFor}`,
           // verified-by: sftkHistoryUndo runs this step through sftkWriteVerified with the re-read below
           msg: { type: 'SF_TOOLING_DELETE', sobject: 'TraceFlag', id: _traceFlag.Id },
           verify: { query: `SELECT Id FROM TraceFlag WHERE Id = '${_traceFlag.Id}'`, tooling: true, count: 0,
@@ -1553,7 +1563,7 @@ const ApexDebugger = (() => {
     if (!_logs.length) {
       listEl.innerHTML = `<div class="adbg-list-ph">
         No logs${_traceUser ? ' yet — trigger an action in Salesforce.' : '.'}<br>
-        <small>All logs in the org are shown${_selUser ? ` — the user picker only controls whose trace flag Start Trace creates (currently ${_esc(_selUser.Name)})` : '. Select a user and start a trace to capture new logs'}.</small>
+        <small>Every log your user may see is shown${_selUser ? ` — the user picker only controls whose trace flag Start Trace creates (currently ${_esc(_selUser.Name)})` : '. Select a user and start a trace to capture new logs'}. Salesforce lists another user's logs only for a user with the View All Data permission: if you trace someone else and nothing appears here, ask an administrator for that permission, or trace your own user.</small>
       </div>`;
       return;
     }
@@ -2201,7 +2211,8 @@ const ApexDebugger = (() => {
       { v: st.codeUnits,   l: 'Code units'     },
       { v: p.errors.length,l: 'Exceptions', err: p.errors.length > 0 },
     ];
-    const statGrid = `<div class="adbg-stat-grid">${statCells.map(c =>
+    const cutNote = p.cuts ? `<div class="adbg-ex-note adbg-cut-note" role="note">This log is incomplete: Salesforce left out part of it ${p.cuts} time${p.cuts === 1 ? '' : 's'} (it does that above its size limit). An exception or a limit in the missing part is not counted below, so 0 exceptions here is not proof that none was thrown. Trace again with a lower debug level (for example Apex Code at DEBUG instead of FINEST) to get the whole log.</div>` : '';
+    const statGrid = cutNote + `<div class="adbg-stat-grid">${statCells.map(c =>
       `<div class="adbg-stat${c.err ? ' adbg-stat-err' : ''}">
          <span class="adbg-stat-val">${c.v}</span>
          <span class="adbg-stat-lbl">${c.l}</span>
@@ -3002,6 +3013,12 @@ const ApexDebugger = (() => {
       L.push('## Issues Found');
       if (hasLoop) L.push(`- Recursion / loop detected in ${p.recursions.length} automation(s).`);
       if (hasErr)  L.push(`- ${p.errors.length} exception(s) thrown during this transaction.`);
+    } else if (p.cuts) {
+      // 2026-12-20: a log Salesforce cut for size said "nothing detected" although the exception and the limits are
+      // written at the END of a log, in the part that is missing.
+      L.push('## Log is incomplete: no recursion or exception in the part that was kept');
+      L.push(`- Salesforce left out part of this log ${p.cuts} time${p.cuts === 1 ? '' : 's'} (it does that above its size limit). An exception or a limit in the missing part is not shown here.`);
+      L.push('- To get the whole log: trace again with a lower debug level (for example Apex Code at DEBUG instead of FINEST).');
     } else {
       L.push('## No recursion or exceptions detected');
     }
@@ -3216,6 +3233,8 @@ const ApexDebugger = (() => {
       // derived after this point was garbage. Checked BEFORE the '|' guard:
       // the truncation markers carry no '|' at all.
       if (sftkLogNestingReset(line)) {
+        // a part Salesforce left out (not a second transaction): what is missing may hold the exception and the limits
+        if (!/\|EXECUTION_STARTED\s*$/.test(line)) result.cuts = (result.cuts || 0) + 1;
         flowStack.length = 0;
         flowBatches.length = 0;
         dmlStack.length  = 0;
@@ -3973,5 +3992,6 @@ const ApexDebugger = (() => {
     check: (ids) => { _checked.clear(); (ids || []).forEach(id => _checked.add(id)); },
     logs: () => _logs, xHits: () => _xSearchHits,
     xCache: () => ({ ids: Object.keys(_xRawCache), chars: _xRawChars, perLogMax: XRAW_PER_LOG_MAX, budget: XRAW_BUDGET }) };
-  return { init, updateSession, _test };
+  // the org switchers of popup.js ask: a trace left running in the org that is switched away from has no Stop here
+  return { init, updateSession, tracing: () => !!(_traceFlag && _traceFlag.Id), _test };
 })();

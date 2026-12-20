@@ -148,7 +148,8 @@ describe('smaller ones', () => {
     expect(RC).not.toContain('!dupFields.dupBypassObjects.length');
   });
   it('the grandchildren that ride under a new child are counted among what a stopped dry run never checked', () => {
-    expect(RC).toContain('a.groupA.length + a.groupB.length + a.groupC.length; }\n  }\n  const probeReach');
+    expect(RC).toContain('[...(a.groupA || []), ...(a.groupB || []), ...(a.groupC || [])]');   // 2026-12-20: each record once (sftkRecUniqueInserts)
+    expect(RC).toContain('sftkRecUniqueInserts(objType, treePushIds, childActs).perObj)) probeExpected[o] = n;');
   });
   it('✕ Back to the source clears picked lookups too', () => {
     const a = VE.indexOf("eid('dsVeClearAll')?.addEventListener");

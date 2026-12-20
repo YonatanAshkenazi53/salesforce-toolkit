@@ -186,7 +186,7 @@ describe('E4 storage wiring — pro mode rides the early ds_settings read', () =
   });
 
   it('storageSaveSettings persists the whole _settings blob under ds_settings', () => {
-    expect(core).toMatch(/ds_settings:\s*_settings/);
+    expect(core).toMatch(/ds_settings:\s*(\(\) => )?_settings/);   // 2026-12-20: saved through _storageSaveMerged, which keeps what another tab saved
   });
 });
 

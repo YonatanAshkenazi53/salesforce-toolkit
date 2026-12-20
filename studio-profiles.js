@@ -343,11 +343,13 @@ window.cloneProfile = function(profileId) {
 };
 
 window.deleteProfile = function(profileId) {
+  // the sequences this deployment is a step of: they cannot run without it, and nothing said so (2026-12-20)
+  const inSeq = (typeof _sequences !== 'undefined' && Array.isArray(_sequences) ? _sequences : []).filter(s => s && Array.isArray(s.steps) && s.steps.includes(profileId));
   sftkDialog({
       title: `Delete Profile`,
       sev: 'red',
       bodyHtml: `
-This will permanently delete this profile and its schedule (if any). Transfer history is kept.`,
+This will permanently delete this profile and its schedule (if any). Transfer history is kept.${inSeq.length ? `<br><br>⚠ It is a step of ${inSeq.length === 1 ? 'the sequence' : `${inSeq.length} sequences:`} ${inSeq.map(s => `<strong>${esc(s.name || 'unnamed')}</strong>`).join(', ')}. ${inSeq.length === 1 ? 'That sequence' : 'Those sequences'} will not run until the step is replaced or removed: open 🔗 Sequences, ✏ Edit, and pick another deployment for the step or remove it.` : ''}`,
       actions: [{ label: `Cancel`, kind: 'secondary', attrs: 'data-dsaction="closeModal"' }, { id: 'dsConfirmDelete', label: `Delete`, kind: 'danger' }],
     });
   eid('dsConfirmDelete')?.addEventListener('click', async () => {

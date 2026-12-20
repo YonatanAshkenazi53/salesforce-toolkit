@@ -1342,6 +1342,7 @@ async function sftkSeedConfirmAndRun(what) {
 async function sftkSeedRun(what, objs, targets) {
   if (_seedBusy) return;
   _seedBusy = true;
+  window._sftkSeedActive = true;   // closing the tab asks first (studio-core.js beforeunload)
   _seedCancelled = false;
   const srcUrl = currentSourceOrg();
   const logHost = eid('dsSeedLog');
@@ -1448,6 +1449,8 @@ async function sftkSeedRun(what, objs, targets) {
             icon === 'OK' ? '✅' : icon === 'X' ? '❌' : icon === '!' ? '⚠' : icon === 'R' ? '📖' : 'ℹ',
             `${orgLabel(t)} · ${msg}`));
         }
+        // Objects whose wipe did not reach the end: seeding them would put the new rows beside the old ones
+        const halfWiped = new Set();
         if (what.wipe) {
           for (const o of [...order].reverse()) {
             if (_seedCancelled) { line('✋', `${orgLabel(t)} · wipe ${o}: skipped — cancelled`); step++; bar('cancelled'); continue; }
@@ -1459,6 +1462,13 @@ async function sftkSeedRun(what, objs, targets) {
               line(notPresent(res.error) ? '⏭' : '❌', notPresent(res.error)
                 ? `${orgLabel(t)} · ${o}: not present in this org — nothing to wipe`
                 : `${orgLabel(t)} · wipe ${o}: ${res.error}`);
+              bar(`${orgLabel(t)} · ${o}`);
+              if (!notPresent(res.error)) halfWiped.add(o);
+              continue;
+            }
+            if (res.stopped) {
+              halfWiped.add(o);
+              line('❌', `${orgLabel(t)} · ${(res.errors || []).slice(-1)[0] || `${o}: the wipe stopped after ${res.deleted} of ${res.total} record(s).`}`);
               bar(`${orgLabel(t)} · ${o}`);
               continue;
             }
@@ -1494,6 +1504,7 @@ async function sftkSeedRun(what, objs, targets) {
           };
           for (const o of order) {
             if (_seedCancelled) { line('✋', `${orgLabel(t)} · seed ${o}: skipped — cancelled`); step++; bar('cancelled'); continue; }
+            if (halfWiped.has(o)) { line('⏭', `${orgLabel(t)} · seed ${o}: skipped, because its wipe did not finish and the old records are still there. Run Reset & Seed again for ${o}.`); step++; bar(`${orgLabel(t)} · ${o}`); continue; }
             bar(`${orgLabel(t)} · seeding ${o}`);
             // Bridges matched by Name are a guess, not an identity — say so
             // BEFORE the write (review: silent mis-linking on dup names).
@@ -1605,6 +1616,7 @@ async function sftkSeedRun(what, objs, targets) {
     showToast(`Seeder stopped: ${e?.message || e}`, 'error', 6500);
   } finally {
     _seedBusy = false;
+    window._sftkSeedActive = false;
   }
 }
 

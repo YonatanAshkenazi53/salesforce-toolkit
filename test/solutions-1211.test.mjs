@@ -21,6 +21,9 @@ const SRC = {};
 for (const f of [BG, RC, SC, DP]) SRC[f] = readFileSync(join(ROOT, f), 'utf8').split(/\r?\n/);
 
 const LIST = [
+  // ── search of untested situations 2026-12-20 ──
+  [BG, 'file(s) have earlier versions in the source', 'delete the older one in the target if it is not wanted'],
+  [RC, "if (res?.busy) { showToast(`📎 ${res.error}`", null, 'res.error is SFTK_RUN_BUSY: "Wait for it to finish, or stop it there, then start this one again"'],
   // ── hunt 2026-12-19 ──
   [RC, "dw.detail === 'unread') out.errors.push", null, 'dw.text carries it: "read the table again to confirm it"'],
   [RC, 'a search for the owners of these records failed', 'Run the update again'],

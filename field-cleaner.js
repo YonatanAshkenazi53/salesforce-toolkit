@@ -281,8 +281,10 @@ function fcPickerSummary(state) {
 // Does this error only say that the org has no such object, field or feature? Then the leg's answer is "none" — not
 // a failed read (an org without Omni-Channel has no ServiceChannel; a setting may not be queryable). Pure.
 function fcAbsentFeatureError(err) {
-  return /INVALID_TYPE|sObject type '[^']*' is not supported|is not supported|INVALID_FIELD|No such column|FUNCTIONALITY_NOT_ENABLED|not enabled|NOT_FOUND|does not exist|INSUFFICIENT_ACCESS/i.test(String(err || ''))
-    && !/INVALID_SESSION|REQUEST_LIMIT|timed? ?out|UNABLE_TO_LOCK|SERVER_UNAVAILABLE|HTTP 5\d\d/i.test(String(err || ''));
+  return /INVALID_TYPE|sObject type '[^']*' is not supported|is not supported|INVALID_FIELD|No such column|FUNCTIONALITY_NOT_ENABLED|not enabled|NOT_FOUND|does not exist/i.test(String(err || ''))
+    // INSUFFICIENT_ACCESS is NOT here (2026-12-20): it says this USER may not read the kind, not that the org has
+    // none. A user who is not an administrator got "nothing uses the field" for every kind they could not read.
+    && !/INSUFFICIENT_ACCESS|INVALID_SESSION|REQUEST_LIMIT|timed? ?out|UNABLE_TO_LOCK|SERVER_UNAVAILABLE|HTTP 5\d\d/i.test(String(err || ''));
 }
 // The steps of a path that show the field among their key fields. PURE.
 //   metadata: a PathAssistant's Metadata (Tooling) · same(fieldName) → is it the scanned field
@@ -1431,7 +1433,11 @@ const FieldCleaner = (() => {
   // A CHANGE IS BEING READ OR WRITTEN (release review 2026-12-19). Every fix reads the org, the object, the field and
   // the replacement as it goes, so none of them may change under it: the pickers are locked, and the org switchers of
   // popup.js ask isWriting() first. The plan's answers would otherwise confirm the rest in another org.
-  function _subjectBusy() { return _everyRunning || _planRun !== null || _fixSwap !== null; }
+  // …and every write this page has a journal open for (2026-12-20): Deprecate, Undo deprecation, the values copy and
+  // the access copy read the picked field and the org as they go and set none of the flags above, so picking another
+  // field in the middle stripped the access of THAT field.
+  function _subjectBusy() { return _everyRunning || _planRun !== null || _fixSwap !== null || (typeof sftkHistoryOpenCount === 'function' && sftkHistoryOpenCount() > 0); }
+  try { if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('sftk-journal', () => { try { _subjectSync(); } catch (_) { /* page not drawn yet */ } }); } catch (_) { /* no window */ }
   function _subjectSync() {
     const on = _subjectBusy();
     for (const id of ['fcObjInput', 'fcFieldInput', 'fcReplInput', 'fcReplClear']) {
@@ -2998,7 +3004,7 @@ const FieldCleaner = (() => {
     // blocker". Now a failed leg lands in `unread` — shown in the gate, and Delete stays locked until Salesforce's own
     // check-only delete accepts. An error that only says the org has no such object or feature is an empty answer.
     const unread = [];
-    const miss = (leg, e) => { if (fcAbsentFeatureError((e && e.message) || e)) return; const why = String((e && e.message) || e || 'no answer').replace(/\s+/g, ' ').slice(0, 160); if (!unread.some(u => u.leg === leg)) unread.push({ leg, why }); };
+    const miss = (leg, e) => { if (fcAbsentFeatureError((e && e.message) || e)) return; const why0 = String((e && e.message) || e || 'no answer').replace(/\s+/g, ' ').slice(0, 160); const why = /INSUFFICIENT_ACCESS/i.test(why0) ? `${why0} (your user is not allowed to read this: ask a Salesforce administrator to run the scan, or to give you View Setup and Configuration and Customize Application)` : why0; if (!unread.some(u => u.leg === leg)) unread.push({ leg, why }); };
     const sfQ = async (query, tooling) => {
       const r = await bg({ type: 'SF_QUERY_ALL', orgUrl: _orgUrl, sid: _sid, tooling: !!tooling, _suppressError: true, query });
       if (r && r.error && fcAbsentFeatureError(r.error)) return { records: [] };
@@ -5388,6 +5394,18 @@ const FieldCleaner = (() => {
             });
             sent += chunk.length;
             paint('Writing…');
+            // a page closed mid-copy still leaves an undo in History (sftkHistoryCheckpoint), while the copy is small enough to keep one
+            if (okIds.size && okIds.size <= FC_COPY_UNDO && typeof sftkHistoryCheckpoint === 'function') {
+              const done = targets.filter(t => okIds.has(t.Id));
+              const cp = [];
+              for (let k = 0; k < done.length; k += 200) {
+                const part = done.slice(k, k + 200);
+                cp.push({ describe: `Put ${to} back on ${part.length} record${part.length === 1 ? '' : 's'} (${k + 1}–${k + part.length})`,
+                  // verified-by: sftkHistoryUndo runs this step through sftkWriteVerified; a restored older value cannot be compared by SOQL, so it is accepted, not re-read
+                  msg: { type: 'SF_COLLECTIONS_UPDATE', records: part.map(t => ({ attributes: { type: obj }, Id: t.Id, [to]: t.was == null ? null : t.was })) }, verify: null });
+              }
+              await sftkHistoryCheckpoint(j, { steps: cp });
+            }
           }
           if (callErr && !okIds.size) return { error: callErr };
           return { sent, accepted: okIds.size };

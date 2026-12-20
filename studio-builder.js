@@ -1795,6 +1795,12 @@ function removeNode(pathStr) {
   const idx    = getChildIndex(pathStr);
   if (parent && Array.isArray(parent.children)) {
     parent.children.splice(idx, 1);
+    // The scans of the child objects are kept by POSITION ("0", "1.0"). With a branch gone, the ones after it move
+    // up, and a branch of the same object took the removed branch's scan: its records, under the other link field,
+    // went to the wrong parent (2026-12-20). The child scans are dropped; the Deploy page asks for a new scan.
+    if (_editingProfile.lastScan && _editingProfile.lastScan.children && Object.keys(_editingProfile.lastScan.children).length) {
+      _editingProfile.lastScan = { ..._editingProfile.lastScan, children: {} };
+    }
     refreshTree();
   }
 }

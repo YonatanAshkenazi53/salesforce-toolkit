@@ -367,9 +367,14 @@ async function sftkOrgWriteGate(orgUrl, orgs) {
           const type = rec.IsSandbox ? 'sandbox' : (rec.OrganizationType === 'Developer Edition' || rec.TrialExpirationDate) ? 'dev' : 'production';
           const storeUrl = hit ? hit[0] : sess.orgUrl;
           all = all || {};
-          all[storeUrl] = { ...(all[storeUrl] || {}), label: (all[storeUrl] && all[storeUrl].label) || sess.label || label, orgType: type, orgTypeAt: Date.now() };
-          try { await chrome.storage.local.set({ sftk_orgs: all }); } catch (_) {}
-          o = all[storeUrl];
+          // Read again right before the write and change this ONE org: the copy read above is two network calls
+          // old, and writing it back whole erased a read-only or guard mark another page had set since (2026-12-20).
+          let cur = all;
+          try { cur = (await chrome.storage.local.get('sftk_orgs')).sftk_orgs || {}; } catch (_) { cur = all; }
+          cur[storeUrl] = { ...(cur[storeUrl] || all[storeUrl] || {}), label: (cur[storeUrl] && cur[storeUrl].label) || (all[storeUrl] && all[storeUrl].label) || sess.label || label, orgType: type, orgTypeAt: Date.now() };
+          try { await chrome.storage.local.set({ sftk_orgs: cur }); } catch (_) {}
+          all[storeUrl] = cur[storeUrl];
+          o = cur[storeUrl];
         }
       }
     } catch (_) { /* fall through to the fail-closed answer below */ }

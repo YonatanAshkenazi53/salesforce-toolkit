@@ -241,6 +241,7 @@ window.sftkEstimateSyncPlanCalls = sftkEstimateSyncPlanCalls;
 
 // The counts tree from the last previewTransfer — the estimator's input.
 let _trLastCounts = null;
+let _trLastTotalTwice = false;     // true when an object stands at two places of the tree (a record both reach is written once)
 let _trLastTotalIsBound = false;   // true when a grandchild could not be scoped to its filtered parents (count is an upper bound)
 // Last-render-wins token for the async meter fetch below.
 let _trBudgetToken = 0;
@@ -969,11 +970,17 @@ async function previewTransfer() {
 
   // Total across the tree — feeds the Run button label + the big-run gate.
   // An unscoped node makes the total an UPPER BOUND, and it is shown as one.
+  // …and so does an object that stands at two places of the tree (Case under Account and under Contact): each
+  // place is counted, a record both reach is written once, so the run writes fewer than the sum (2026-12-20).
   let total = null, bound = false;
+  const placed = new Set();
+  _trLastTotalTwice = false;
   (function sum(n) {
     if (!n) return;
     if (n.count != null) total = (total ?? 0) + n.count;
     if (n.unscoped) bound = true;
+    if (placed.has(n.obj)) { bound = true; _trLastTotalTwice = true; }
+    placed.add(n.obj);
     (n.children || []).forEach(sum);
   })(counts);
   _trLastTotal = total;
@@ -2046,7 +2053,7 @@ async function runTransfer() {
         You're about to write <strong>${nTxt}</strong>
         into <strong>${esc(orgLabel(_transferTgt.orgUrl))}</strong>
         (${_transferWriteMode === 'upsert' ? `upsert on ${esc(_transferUpsertField)}` : 'insert — always creates new records'}).
-        ${breakdown ? `<div style="margin-top:6px;font-size:12px;color:var(--subtext)">By object: ${esc(breakdown)}${_trLastTotalIsBound ? ' — ≤ marks an upper bound (children counted without their parent filter)' : ''}</div>` : ''}
+        ${breakdown ? `<div style="margin-top:6px;font-size:12px;color:var(--subtext)">By object: ${esc(breakdown)}${_trLastTotalIsBound ? (_trLastTotalTwice ? ' — ≤ marks an upper bound: an object stands at two places of the tree, each place is counted, and a record both reach is written once' : ' — ≤ marks an upper bound (children counted without their parent filter)') : ''}</div>` : ''}
       </div>
       <div class="ds-modal-footer">
         <button class="ds-btn" data-dsaction="closeModal">Cancel</button>

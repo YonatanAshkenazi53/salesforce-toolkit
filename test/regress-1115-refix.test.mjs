@@ -561,12 +561,12 @@ describe('H2. a write call that went out twice is never "refused before saving a
 
   it('the reported case: 503, then the re-send answered 403 — the error is marked as sent twice', async () => {
     const e = await thrown({ bearer: [{ status: 503 }, { status: 403, body: LIMIT }] });
-    expect(e.message).toBe('HTTP 403: TotalRequests Limit exceeded.');
+    expect(e.message).toBe('HTTP 403: TotalRequests Limit exceeded. [REQUEST_LIMIT_EXCEEDED]');
     expect(e.sftkResent).toBe(true);
   });
   it('a 403 on the first and only send is a clean refusal (unmarked)', async () => {
     const e = await thrown({ bearer: [{ status: 403, body: LIMIT }] });
-    expect(e.message).toBe('HTTP 403: TotalRequests Limit exceeded.');
+    expect(e.message).toBe('HTTP 403: TotalRequests Limit exceeded. [REQUEST_LIMIT_EXCEEDED]');
     expect(e.sftkResent).toBeUndefined();
   });
   it('401, then a tab attempt that errored mid-way, then 401: SESSION_EXPIRED is marked; 401 from every tab is not', async () => {

@@ -84,15 +84,21 @@ async function sftkFlowPauseList(sess, objects, send) {
   return { flows, managed, calls };
 }
 
+// Read-modify-write of ONE object for every org: two tabs pausing in two orgs at the same moment dropped each
+// other's entry, and with it the only record of what to switch back on. One at a time, across tabs (2026-12-20).
 async function _sftkFpMemory(mutate, orgKey, strict) {
-  let all = {};
-  try { all = (await chrome.storage.local.get(SFTK_FLOWPAUSE_KEY))[SFTK_FLOWPAUSE_KEY] || {}; } catch (_) { all = {}; }
-  if (typeof mutate === 'function') {
-    all[orgKey] = mutate({ ...(all[orgKey] || {}) });
-    if (!Object.keys(all[orgKey]).length) delete all[orgKey];
-    try { await chrome.storage.local.set({ [SFTK_FLOWPAUSE_KEY]: all }); } catch (e) { if (strict) throw new Error(`this browser could not save which automation is switched off (${(e && e.message) || e}), so nothing was switched off. Free space with “Clear cached org data” in Data Studio → History, then run again`); }
-  }
-  return all[orgKey] || {};
+  const run = async () => {
+    let all = {};
+    try { all = (await chrome.storage.local.get(SFTK_FLOWPAUSE_KEY))[SFTK_FLOWPAUSE_KEY] || {}; } catch (_) { all = {}; }
+    if (typeof mutate === 'function') {
+      all[orgKey] = mutate({ ...(all[orgKey] || {}) });
+      if (!Object.keys(all[orgKey]).length) delete all[orgKey];
+      try { await chrome.storage.local.set({ [SFTK_FLOWPAUSE_KEY]: all }); } catch (e) { if (strict) throw new Error(`this browser could not save which automation is switched off (${(e && e.message) || e}), so nothing was switched off. Free space with “Clear cached org data” in Data Studio → History, then run again`); }
+    }
+    return all[orgKey] || {};
+  };
+  if (typeof mutate === 'function' && typeof navigator !== 'undefined' && navigator.locks && navigator.locks.request) return navigator.locks.request('sftk-mem-' + SFTK_FLOWPAUSE_KEY, run);
+  return run();
 }
 
 // What this PC remembers as paused by a run, still to be switched back on.

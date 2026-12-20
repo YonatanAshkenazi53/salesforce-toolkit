@@ -264,8 +264,12 @@ function sftkMassEditPlan(records, fieldDesc, rawValue, opts) {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) { out.errors.push(`${fieldDesc.name} is a date — use YYYY-MM-DD`); return out; }
       value = s;
     } else if (t === 'datetime') {
-      if (Number.isNaN(Date.parse(s))) { out.errors.push(`"${s}" is not a valid date/time (${fieldDesc.name})`); return out; }
-      value = new Date(s).toISOString();
+      // Year first, always: "03/04/2026 10:00" is 3 April to most of the world and Chrome reads it as 4 March, so
+      // every selected record was written a month off with no word (2026-12-20). A date alone is that day's midnight here.
+      if (!/^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/.test(s) || Number.isNaN(Date.parse(s.length === 10 ? `${s}T00:00` : s.replace(' ', 'T')))) {
+        out.errors.push(`"${s}" is not a date and time ${fieldDesc.name} can take. Write the year first: YYYY-MM-DD HH:MM, for example 2026-04-03 10:00 for 3 April 2026 at ten in the morning, in this computer's time zone.`); return out;
+      }
+      value = new Date(s.length === 10 ? `${s}T00:00` : s.replace(' ', 'T')).toISOString();
     } else if (t === 'reference') {
       if (!/^[a-zA-Z0-9]{15}([a-zA-Z0-9]{3})?$/.test(s)) { out.errors.push(`${fieldDesc.name} is a lookup — the value must be a 15/18-character record Id FROM THIS ORG`); return out; }
       value = s;
@@ -533,6 +537,7 @@ async function storageLoad() {
   _sequences    = d.sftk_sequences  || [];
   _workingPair  = d.ds_working_pair || { src: '', tgt: '' };
   _settings     = sftkSettingsShape(d.ds_settings);
+  _storeBaseInit();   // what the store held at load: a later save keeps what another tab saved since (sftkStoreMerge)
   // E4: professional mode rides the SAME early storage read dark mode uses
   // (this get() call) — body.ds-pro lands here, before the first view render,
   // so no rendered content ever flashes emoji at a pro-mode user. The static
@@ -620,17 +625,45 @@ async function storageLoad() {
     // only to the end of the batch in flight — nothing half-written). The page
     // that closed could not write History, so this is the one place it is said.
     const ri = d.sftk_run_interrupted;
-    setTimeout(() => showToast(
-      `${window.sftkGlyph('⏹ ', '')}A deployment stopped when its page was closed (${timeAgo(ri.at)}): ${ri.line.replace(/ — ▶ Continue from History\.$/, '')}. The records written before the stop are in the target. Open the deployment and 🔍 Scan: the Insert list is what is still to deploy.`,
-      'warning', 15000), 1200);
+    // a wipe leaves its own line (what is gone, what is left, what to do): the deployment words do not fit it
+    const wipe = /: the wipe stopped /.test(ri.line);
+    setTimeout(() => showToast(wipe
+      ? `${window.sftkGlyph('⏹ ', '')}An Org Seeder wipe stopped ${timeAgo(ri.at)}. ${ri.line}`
+      : `${window.sftkGlyph('⏹ ', '')}A deployment stopped when its page was closed (${timeAgo(ri.at)}): ${ri.line.replace(/ — ▶ Continue from History\.$/, '')}. The records written before the stop are in the target. Open the deployment and 🔍 Scan: the Insert list is what is still to deploy.`,
+      'warning', wipe ? 20000 : 15000), 1200);
     chrome.storage.local.remove(['sftk_run_interrupted', 'sftk_active_run']).catch(() => {});
   } else if (d.sftk_active_run) {
     const ar = d.sftk_active_run;
-    setTimeout(() => showToast(
-      `${window.sftkGlyph('⚠ ', '')}A previous ${ar.kind || 'run'} looks interrupted (started ${timeAgo(ar.startedAt)}). Check History and re-scan before re-running.`,
-      'warning', 8000), 1200);
-    chrome.storage.local.remove('sftk_active_run').catch(() => {});
+    // Asked of the worker first: a wipe or a sequence of ANOTHER tab that is still writing has this marker too.
+    // A second tab used to call it interrupted and remove the marker of the live run (2026-12-20).
+    setTimeout(async () => {
+      const st = await _sendBgOne({ type: 'SFTK_RUN_ACTIVE' }).catch(() => null);
+      if (st && st.active === true) return;
+      showToast(`${window.sftkGlyph('⚠ ', '')}A previous ${ar.kind || 'run'} looks interrupted (started ${timeAgo(ar.startedAt)}). Check History and re-scan before re-running.`, 'warning', 8000);
+      chrome.storage.local.remove('sftk_active_run').catch(() => {});
+    }, 1200);
   }
+
+  // A tool action whose page closed mid-write (sftk-history.js): written to History now, and said.
+  setTimeout(async () => {
+    try {
+      const cut = typeof sftkHistoryCloseInterrupted === 'function' ? await sftkHistoryCloseInterrupted() : [];
+      if (cut.length) { showToast(`${window.sftkGlyph('⏹ ', '')}${sftkHistoryInterruptedLine(cut)}`, 'warning', 20000); if (_currentView === 'history' && typeof renderHistory === 'function') renderHistory(); }
+    } catch (_) { /* looked at again on the next load */ }
+  }, 3500);
+
+  // Automation a run switched off and never switched back on (its page closed mid-run). The card that switches it
+  // back on is on the Deploy page of that org only: said here, at every Data Studio load, with where to go.
+  setTimeout(async () => {
+    try {
+      const st = await _sendBgOne({ type: 'SFTK_RUN_ACTIVE' }).catch(() => null);
+      if (st && st.active === true) return;   // a live run switches its own automation back on
+      const m = await chrome.storage.local.get(['sftk_flow_run_paused', 'sftk_vr_run_paused']);
+      const label = key => { const u = Object.keys(_orgs || {}).find(x => _orgKey(x) === key); return u ? orgLabel(u) : key; };
+      const lines = sftkPausedLeftLines(m.sftk_flow_run_paused, m.sftk_vr_run_paused, label);
+      if (lines.length) showToast(`${window.sftkGlyph('⏸ ', '')}${lines.join(' ')}`, 'warning', 30000);
+    } catch (_) { /* not readable: the Deploy page still lists them */ }
+  }, 2500);
 
   // One-time purge of storage keys orphaned by the feature trim
   // (credential vault, schedule, scan map, snapshots, manual connections).
@@ -642,16 +675,113 @@ async function storageLoad() {
 }
 
 
+// ── SHARED LISTS, SAVED FROM MORE THAN ONE TAB ──────────────────────────────
+// Deployments, sequences, connected orgs and settings were each read once at load and written back WHOLE. With two
+// Data Studio tabs open, a save in the tab that loaded first erased what the other had saved since: an org marked
+// read-only or guarded as production lost the mark (and its write protection), a deployment created in the other
+// tab was gone (search of untested situations 2026-12-20). Now a save reads what is stored first and keeps every
+// record THIS tab did not touch as the store has it; a change another tab saves is taken into memory the same way.
+//   mine   — this tab's list (array of { id } records) or object (key → value); changed IN PLACE
+//   stored — what the store holds now
+//   base   — Map(id → JSON) of what the store held when this tab last read or wrote it
+// A record is "touched here" when it differs from the base. Touched here: this tab's copy stays. Not touched: the
+// stored copy is taken (a record removed there is removed here, one added there is added here). Returns whether
+// `mine` changed. PURE.
+function sftkStoreSigs(v) {
+  const m = new Map();
+  if (Array.isArray(v)) { for (const r of v) if (r && r.id != null) m.set(String(r.id), JSON.stringify(r)); }
+  else if (v && typeof v === 'object') { for (const [k, r] of Object.entries(v)) m.set(k, JSON.stringify(r)); }
+  return m;
+}
+function sftkStoreMerge(mine, stored, base) {
+  if (!mine || typeof mine !== 'object' || !stored || typeof stored !== 'object' || !(base instanceof Map)) return false;
+  if (Array.isArray(mine) !== Array.isArray(stored)) return false;
+  const sSig = sftkStoreSigs(stored);
+  let changed = false;
+  const adopt = (cur, next) => {   // same object, new content: a view that holds the record keeps a live one
+    if (cur && next && typeof cur === 'object' && typeof next === 'object' && !Array.isArray(cur) && !Array.isArray(next)) {
+      for (const k of Object.keys(cur)) delete cur[k];
+      Object.assign(cur, next);
+      return cur;
+    }
+    return next;
+  };
+  if (Array.isArray(mine)) {
+    const byId = new Map(stored.filter(r => r && r.id != null).map(r => [String(r.id), r]));
+    for (let i = mine.length - 1; i >= 0; i--) {
+      const r = mine[i]; if (!r || r.id == null) continue;
+      const id = String(r.id), sig = JSON.stringify(r);
+      if (!base.has(id) || base.get(id) !== sig) continue;                    // added or changed here
+      if (!byId.has(id)) { mine.splice(i, 1); changed = true; }               // removed there
+      else if (sSig.get(id) !== sig) { mine[i] = adopt(r, JSON.parse(sSig.get(id))); changed = true; }
+    }
+    const have = new Set(mine.filter(r => r && r.id != null).map(r => String(r.id)));
+    for (const [id, r] of byId) if (!have.has(id) && !base.has(id)) { mine.push(JSON.parse(sSig.get(id))); changed = true; }   // added there
+    return changed;
+  }
+  for (const k of Object.keys(mine)) {
+    const sig = JSON.stringify(mine[k]);
+    if (!base.has(k) || base.get(k) !== sig) continue;
+    if (!sSig.has(k)) { delete mine[k]; changed = true; }
+    else if (sSig.get(k) !== sig) { mine[k] = adopt(mine[k], JSON.parse(sSig.get(k))); changed = true; }
+  }
+  for (const k of sSig.keys()) if (!(k in mine) && !base.has(k)) { mine[k] = JSON.parse(sSig.get(k)); changed = true; }
+  return changed;
+}
+const _storeBase = {};   // storage key → Map of what the store held at this tab's last read or write
+const _storeMine = {
+  sftk_profiles: () => _profiles, sftk_sequences: () => _sequences, sftk_orgs: () => _orgs, ds_settings: () => _settings,
+};
+function _storeBaseInit() { for (const k of Object.keys(_storeMine)) _storeBase[k] = sftkStoreSigs(_storeMine[k]()); }
+async function _storageSaveMerged(key) {
+  const run = async () => {
+    const mine = _storeMine[key]();
+    if (_storeBase[key]) {
+      let stored;
+      try { stored = (await chrome.storage.local.get(key))[key]; } catch (_) { stored = undefined; }
+      if (stored !== undefined) sftkStoreMerge(mine, stored, _storeBase[key]);
+    }
+    await chrome.storage.local.set({ [key]: mine });
+    _storeBase[key] = sftkStoreSigs(mine);
+  };
+  if (typeof navigator !== 'undefined' && navigator.locks && navigator.locks.request) await navigator.locks.request('sftk-store-' + key, run);
+  else await run();
+}
+function _storeOnChanged(changes, area) {
+  if (area !== 'local') return;
+  for (const key of Object.keys(_storeMine)) {
+    if (!changes[key] || !_storeBase[key] || changes[key].newValue === undefined) continue;
+    sftkStoreMerge(_storeMine[key](), changes[key].newValue, _storeBase[key]);
+    _storeBase[key] = sftkStoreSigs(changes[key].newValue);
+  }
+}
+if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.onChanged) { try { chrome.storage.onChanged.addListener(_storeOnChanged); } catch (_) { /* no storage events outside the extension page */ } }
+
 async function storageSaveProfiles() {
-  await chrome.storage.local.set({ sftk_profiles: _profiles });
+  await _storageSaveMerged('sftk_profiles');
 }
 
 async function storageSaveSequences() {
-  await chrome.storage.local.set({ sftk_sequences: _sequences });
+  await _storageSaveMerged('sftk_sequences');
 }
 
 async function storageSaveWorkingPair() {
   await chrome.storage.local.set({ ds_working_pair: _workingPair });
+}
+
+// One sentence per org that still has automation a run switched off: what, where, and the page that switches it
+// back on. `flowMem` / `vrMem` are the two pause memories ({ orgKey: { name: … } }). PURE.
+function sftkPausedLeftLines(flowMem, vrMem, labelOf) {
+  const keys = [...new Set([...Object.keys(flowMem || {}), ...Object.keys(vrMem || {})])];
+  const out = [];
+  for (const k of keys) {
+    const f = Object.keys((flowMem || {})[k] || {}).length, r = Object.keys((vrMem || {})[k] || {}).length;
+    if (!f && !r) continue;
+    const what = [f ? `${f} record-triggered flow${f === 1 ? '' : 's'}` : '', r ? `${r} validation rule${r === 1 ? '' : 's'}` : ''].filter(Boolean).join(' and ');
+    const org = labelOf ? labelOf(k) : k;
+    out.push(`${what} in ${org} ${f + r === 1 ? 'is' : 'are'} still OFF: a deployment switched ${f + r === 1 ? 'it' : 'them'} off and its page closed before it could switch ${f + r === 1 ? 'it' : 'them'} back on. Open a deployment into ${org} and go to its Deploy page: the card at the top switches ${f + r === 1 ? 'it' : 'them'} back on.`);
+  }
+  return out;
 }
 
 // THE RUN LEDGER, closing side (see sftkRunLedgerEntry in studio-reconcile.js). An entry still marked running while
@@ -840,11 +970,11 @@ async function _storageSaveHistoryNow() {
 }
 
 async function storageSaveSettings() {
-  await chrome.storage.local.set({ ds_settings: _settings });
+  await _storageSaveMerged('ds_settings');
 }
 
 async function storageSaveOrgs() {
-  await chrome.storage.local.set({ sftk_orgs: _orgs });
+  await _storageSaveMerged('sftk_orgs');
 }
 
 // ── Modal helpers ─────────────────────────────────────────────
@@ -870,7 +1000,7 @@ function closeModal() {
 // text is the browser's own; ours sits beside the live run view). The engine
 // stops after the batch in flight when the page goes — see background.js.
 window.addEventListener('beforeunload', e => {
-  if (window._sftkRunActive) { e.preventDefault(); e.returnValue = ''; }
+  if (window._sftkRunActive || window._sftkSeedActive) { e.preventDefault(); e.returnValue = ''; }
 });
 
 document.addEventListener('keydown', e => {

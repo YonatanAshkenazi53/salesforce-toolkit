@@ -169,7 +169,12 @@ function sftkRunProgressReduce(state, evt, now) {
       if (evt.total !== null && evt.total !== undefined) c.total = Number(evt.total) || 0;
       c.failed = Number(evt.failed) || 0;
       c.created = Math.max(0, c.done - c.failed);
-      if (c.state === 'JobComplete' || c.state === 'Aborted' || c.state === 'Failed') c.finished = true;
+      // A big write is several Bulk jobs, one after the other (evt.part of evt.parts). The first job's end closed the
+      // card: it read "complete" while the other jobs ran, and stayed so when a later one never started (2026-12-20).
+      c.part = Number(evt.part) || 0; c.parts = Number(evt.parts) || 0;
+      const lastJob = !(c.parts > 1) || c.part >= c.parts;
+      if (lastJob && (c.state === 'JobComplete' || c.state === 'Aborted' || c.state === 'Failed')) c.finished = true;
+      else if (!lastJob) c.finished = false;
       return { card: c };
     }
     case 'errs': {
@@ -272,8 +277,12 @@ function sftkRunProgressCardText(c, now) {
   const rateText = rate >= 10 ? `${Math.round(rate)}/s` : rate > 0 ? `${rate.toFixed(1)}/s` : '';
   const verb = c.mode === 'bulkRead' ? 'read' : 'written';
   if (c.mode === 'bulk' || c.mode === 'bulkRead') {
-    const job = c.mode === 'bulk' ? 'Bulk write job' : 'Bulk read job';
-    if (c.state === 'JobComplete') { out.icon = c.failed ? '⚠' : '✅'; out.stateText = `${job} complete`; }
+    const job = (c.mode === 'bulk' ? 'Bulk write job' : 'Bulk read job') + (c.parts > 1 ? ` ${c.part} of ${c.parts}` : '');
+    if (c.parts > 1 && c.part < c.parts && !c.error && !c.endedOpen) {
+      const ago = Math.round((now - c.lastAt) / 1000);
+      out.stateText = `${job}: ${c.state === 'JobComplete' ? 'complete, the next job is starting' : (c.state || 'InProgress')} · Salesforce last answered ${ago <= 1 ? 'just now' : `${ago}s ago`}`;
+    }
+    else if (c.state === 'JobComplete') { out.icon = c.failed ? '⚠' : '✅'; out.stateText = `${job} complete`; }
     else if (c.state === 'Aborted')  { out.icon = '✋'; out.stateText = `${job} aborted`; }
     else if (c.state === 'Failed')   { out.icon = '❌'; out.stateText = `${job} failed`; }
     else if (c.error)                { out.icon = '❌'; out.stateText = `${job} stopped: ${words(c.error)}`; }

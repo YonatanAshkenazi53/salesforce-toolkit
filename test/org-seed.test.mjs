@@ -215,7 +215,7 @@ describe('sftkSeedOrder — parents first, wipes reversed, cycles named', () => 
 });
 
 describe('sftkWipeObject — the delete engine', () => {
-  const { sftkWipeObject } = extractFunctions('background.js', ['sftkWipeObject']);
+  const { sftkWipeObject } = extractFunctions('background.js', ['sftkWipeObject', 'sftkWipeStopLine']);
   // The hard stub mirrors sfHardDelete's REAL return shape
   // { deleteResults, purgedOk, purgeErrors } — the first version of this
   // suite stubbed a phantom { ok, errors } matching the implementation's own
@@ -224,6 +224,7 @@ describe('sftkWipeObject — the delete engine', () => {
   const install = (over = {}) => {
     globalThis._runCancelled = false;
     globalThis.postRunProgress = over.progress || (() => {});
+    globalThis._runNoteStop = l => l; globalThis._runStopReason = () => 'cancel';   // 2026-12-20: the stop line is left for the next page when the page is gone
     globalThis.sfQueryAll = async () => ({ records: Array.from({ length: over.n ?? 5 }, (_, i) => ({ Id: `D${i}` })) });
     globalThis.sfCollectionsDelete = over.del || (async (o, s, ids) => ids.map(() => ({ success: true })));
     globalThis.sfHardDelete = over.hard || (async (o, s, ids) => ({
@@ -232,7 +233,7 @@ describe('sftkWipeObject — the delete engine', () => {
     }));
   };
   afterEach(() => {
-    for (const k of ['_runCancelled', 'postRunProgress', 'sfQueryAll', 'sfCollectionsDelete', 'sfHardDelete'])
+    for (const k of ['_runCancelled', 'postRunProgress', 'sfQueryAll', 'sfCollectionsDelete', 'sfHardDelete', '_runNoteStop', '_runStopReason'])
       delete globalThis[k];
   });
 
@@ -277,7 +278,8 @@ describe('sftkWipeObject — the delete engine', () => {
     const r = await sftkWipeObject('https://t.my.salesforce.com', 'sid', 'X__c', 'recycle');
     expect(calls).toBe(1);
     expect(r.deleted).toBe(200);
-    expect(r.errors.join('\n')).toContain('cancelled after 200 of 450');
+    expect(r.errors.join('\n')).toContain('the wipe stopped when it was cancelled after 200 of 450');
+    expect(r.stopped).toBe(true);
   });
 
   it('streams progress and error lines like any run', async () => {

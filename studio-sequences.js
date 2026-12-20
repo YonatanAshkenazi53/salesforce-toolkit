@@ -86,6 +86,7 @@ function openSequenceBuilder(seq) {
         <span class="ds-seq-step-num">${i + 1}</span>
         <select class="ds-select ds-select-sm ds-seq-builder-prof" data-seq-step="${i}">
           <option value="">— pick a profile —</option>
+          ${pid && !_profiles.some(p => p.id === pid) ? `<option value="${esc(pid)}" selected>⚠ deleted deployment: pick another, or remove this step</option>` : ''}
           ${profileSelect(pid)}
         </select>
         <button class="ds-btn ds-btn-xs" data-seq-up="${i}" ${i === 0 ? 'disabled' : ''} title="Move up">↑</button>
@@ -150,6 +151,10 @@ function openSequenceBuilder(seq) {
     eid('seqSave')?.addEventListener('click', async () => {
       syncScalars(); syncSteps();
       draft.steps = draft.steps.filter(Boolean);   // drop blank rows
+      // A step whose deployment was deleted used to show as a blank row and go with the blank rows: the sequence
+      // was saved one step short with no word and ran without that step's data (2026-12-20).
+      const lostAt = draft.steps.findIndex(id => !_profiles.some(p => p.id === id));
+      if (lostAt >= 0) return showToast(`Step ${lostAt + 1} points at a deployment that was deleted, so the sequence was not saved. Pick another deployment for that step, or remove it with ✕, then save.`, 'warning', 9000);
       if (!draft.name)            return showToast('Give the sequence a name', 'warning', 3000);
       if (!draft.steps.length)    return showToast('Add at least one profile step', 'warning', 3000);
       if (!draft.sourceOrg || !draft.targetOrg)
@@ -223,7 +228,7 @@ function _seqConfirmRun(seq, profiles, tgtSess) {
     return sftkConfirmDestructive({
       title: `▶ Run “${seq.name}” — ${profiles.length} step(s) into ${tgtLabel}`,
       items: profiles.map(p => ({ label: p.name, sub: `${p.tree?.objectType || '?'}${(p.tree?.children || []).length ? ` +${(p.tree.children || []).length} child object(s)` : ''} · ${p.upsert?.field ? `upsert on ${p.upsert.field}` : 'insert'}` })),
-      revOverride: { html: `⚠ A sequence takes <strong>no per-record selection</strong>: every record each deployment matches is written into <strong>${esc(tgtLabel)}</strong>, step after step. Records a step already wrote stay written if a later step fails. ↩ Roll back in History removes what this run inserted.${fbNote}`, needsCheckbox: true },
+      revOverride: { html: `⚠ A sequence takes <strong>no per-record selection</strong>: every record each deployment matches is written into <strong>${esc(tgtLabel)}</strong>, step after step. If a step fails entirely, the steps after it are not run: they may point at records that step did not write. Records a step already wrote stay written. ↩ Roll back in History removes what this run inserted.${fbNote}`, needsCheckbox: true },
       icon: '▶',
       confirmLabel: '▶ Run sequence',
       production: gate.production ? { label: gate.label || tgtLabel } : null,
