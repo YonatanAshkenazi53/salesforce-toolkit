@@ -67,7 +67,7 @@ describe('wiring (2026-11-08: one scan, one list — "i dont think we need 3 tab
     expect(FC).not.toContain('sftk_fc_scope');
     expect(FC).toContain("const _scope = 'both';");
     expect(FC).toContain('const scope = _scope, L = fcScopeLegs(scope, _selObj.api);');
-    expect(FC).toContain('_lastScan = { deps: [...deps, ...flexiHits, ...rtHits, ...supHits], fieldId, scope, unread: scanUnread };');
+    expect(FC).toContain('_lastScan = { deps: [...deps, ...flexiHits, ...rtHits, ...supHits, ...rptKeep.rows], fieldId, scope, unread: scanUnread };');
     for (const leg of ['listViews', 'compactLayouts', 'quickActions', 'matchingRules', 'workflowFieldUpdates', 'workflow', 'approvals', 'sharingRules', 'duplicateRules', 'customMetadata', 'leadMapping', 'objectRules', 'paths']) expect(FC).toContain(`if (L.${leg}) try {`);
     expect(FC).toContain('if (L.lwc || L.lwcText) try {');   // 2026-11-18: one query serves the 🔒 import pass and the 👀 text pass
   });

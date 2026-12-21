@@ -209,7 +209,7 @@ describe('review 2026-12-14: what the page says after the pairing is what the sc
   });
   it('the toast of the pairing is chosen after the re-read: not read again, still under Insert, or done', () => {
     const at = DP.indexOf('async function _depDupFix(b)'), fn = DP.slice(at, DP.indexOf('\n}', at));
-    const i = fn.lastIndexOf('await _depRescan(p);');
+    const i = fn.lastIndexOf('await _depRescan(p, at && at.pathKey');
     expect(fn.indexOf('const readAt = (scanNow() || {}).runAt')).toBeLessThan(i);
     const tail = fn.slice(i);
     expect(tail).toContain("after.runAt !== readAt && (after.status || 'success') === 'success'");
@@ -261,7 +261,9 @@ describe('the wiring', () => {
     expect(fn).toContain('await window.sftkLearnPairs?.(full.id, full.targetOrg, plan.learn);');
     expect(fn).toContain('plan.learn.filter(([sId, t]) => now[sId] === t)');
     expect(fn).toContain('await window.sftkForgetPairs?.(full.id, full.targetOrg, back.forget);');
-    expect(fn).toContain('await _depRescan(p);');
+    // only the paired object and the ones under it are read again; the root still reads the whole deployment (2026-12-21)
+    expect(fn).toContain("await _depRescan(p, at && at.pathKey !== '' ? { from: [at.pathKey] } : undefined);");
+    expect(fn).toContain("await _depRescan(p, atU && atU.pathKey !== '' ? { from: [atU.pathKey] } : undefined);");
     expect(fn).toContain('window._sftkRunActive');
   });
   it('the bypass is the tick of the Automation panel: nothing is sent to Salesforce by the button', () => {

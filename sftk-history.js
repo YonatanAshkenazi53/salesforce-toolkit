@@ -839,6 +839,14 @@ function sftkHistoryBackupNewest(entries, ids, room) {
 // QA 1.1 #38: the archive write was best-effort and its failure was swallowed, so the overflow — restored entries,
 // and entries that were already here — was dropped while the count said it went to the archive.
 async function sftkHistoryRestoreBackup(entries, nowIso) {
+  // On the Toolkit page the read, the merge and the write are one step under the lock every other History write
+  // takes: a tool that logged a change between the read and the write used to lose its entry. Data Studio keeps its
+  // list in memory and its own save takes the lock, so it is not taken twice there.
+  const L = _sftkHistLocks();
+  if (_sftkHistStudio() || !L) return _sftkHistoryRestoreBackupNow(entries, nowIso);
+  return L.request('sftk-history-save', () => _sftkHistoryRestoreBackupNow(entries, nowIso));
+}
+async function _sftkHistoryRestoreBackupNow(entries, nowIso) {
   const studio = _sftkHistStudio();
   let list = [];
   if (studio) list = _history;

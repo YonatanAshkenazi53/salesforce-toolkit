@@ -172,6 +172,17 @@ function sftkFlowKeepRefusal(pv, pvO) {
   return `taking the field out leaves ${names} with nothing in it, and Salesforce refuses a version like that. Use Delete versions · flow off, pick a replacement field for Replace, or change the flow in Flow Builder and scan again`;
 }
 
+// PURE. Can "Replace" work on this flow, known from the real swap run on a copy (sw = what sftkFlowReplaceField
+// answered)? '' = it can, or nothing is known. Otherwise the reason, as the row says it (owner 2026-12-21: fixed
+// before the release, like Remove the day before).
+function sftkFlowSwapRefusal(sw, to) {
+  if (!sw || (sw.changed || []).length) return '';
+  const left = (sw.skipped || []).length;
+  return `nothing in the active version can be pointed at ${to} automatically`
+    + (left ? `: the field is mentioned in ${left} place${left === 1 ? '' : 's'} where its object could not be worked out` : '')
+    + '. Use one of the other buttons on this flow, or change it in Flow Builder';
+}
+
 function sftkFlowRefPreview(before, after, isRef) {
   const removedRaw = [], emptiedRaw = [], rewrittenRaw = [];
   const J = x => JSON.stringify(x);

@@ -31,7 +31,7 @@ describe('Remove on a flow, known before the click', () => {
   });
   it('the scan asks for each of the org own active flows and the card drops the button', () => {
     const pre = FC.slice(FC.indexOf('async function _preflight()'), FC.indexOf('function _wireAsk()'));
-    expect(pre).toContain('if (!c.active || c.pkg || c.pb) continue;');
+    expect(pre).toContain('if (!c.active || c.pkg || c.pb) return;');   // one card at a time since 2026-12-21 (_preflightFlow)
     expect(pre).toContain('sftkFlowKeepRefusal(pv, pvO)');
     expect(pre).toContain('scan.pre[c.primaryId] = why; _paintPre(c.primaryId);');
     expect(FC).toContain("return move + (_preWhy(id) ? '' : keep) + off;");

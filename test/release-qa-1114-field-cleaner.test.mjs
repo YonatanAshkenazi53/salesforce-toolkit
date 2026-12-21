@@ -364,7 +364,7 @@ describe('a fixed row offers ↩ Undo; a row that was only settled does not', ()
     expect(u).toContain("if (!list.length) { if (typeof window.sftkToolHistoryOpen === 'function') window.sftkToolHistoryOpen('fields'); return; }");
     expect(u).toContain('const r = await sftkHistoryUndo(list[0].id, {});');          // its own confirmation, every step re-read
     expect(u).toContain('if (list.length > 1) { undoAllForField(list, subj); return; }');
-    expect(u).toContain("if (scan && !scan.disabled && subj === _fcSubject()) scan.click();");
+    expect(u).toContain("await _undoRefresh([String(list[0].row || componentId)], subj, list);");   // only that row is read again (2026-12-21)
     expect(SRC).toContain("if (typeof sftkHistoryRowFor === 'function') sftkHistoryRowFor('Field Cleaner', () => _fixingRow);");
   });
 });

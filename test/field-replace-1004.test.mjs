@@ -547,7 +547,7 @@ describe('a flow that runs on the field — the decision is made on its card', (
     expect(btns).toContain('data-swap="0" data-way="off"');
     expect(btns).toContain('🗑 Delete versions · flow off</button>');
     expect(btns).toContain("return move + (_preWhy(id) ? '' : keep) + off;");   // ✂ is left out where the scan found it cannot work (2026-12-20)
-    expect(btns).toContain("const move = _replOn() ? `<button class=\"btn btn-primary btn-sm fc-fix-btn\" ${attrs} data-swap=\"1\"");
+    expect(btns).toContain("const move = (_replOn() && !_swapWhy(id)) ? `<button class=\"btn btn-primary btn-sm fc-fix-btn\" ${attrs} data-swap=\"1\"");
   });
   it('the button pressed is the way: nothing is asked again in the dialog', () => {
     expect(FC).toContain("_fixWay = (way === 'keep' || way === 'off' || way === 'delete' || way === 'edit' || way === 'code') ? way : '';");   // +delete 2026-11-07, +edit and +code 2026-11-08

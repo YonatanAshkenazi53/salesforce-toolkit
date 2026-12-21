@@ -1927,7 +1927,10 @@ async function onWfDeleteClick() {
   }
   showScanProgress(false);
   await sftkHistoryEnd(journal, { undo: { none: 'a deleted workflow rule is re-created from its backup zip, in Restore mode' } });
-  await loadWorkflowRules(orgUrl, sid);
+  // every delete was read back: the rules that went leave the list as it stands. The whole list (one call for each
+  // rule, up to 150) is read again only when a delete was accepted and could not be confirmed (2026-12-21).
+  if (!unconfirmed.length && Array.isArray(_wfRules)) { const goneIds = new Set(gone.map(r => r.id)); _wfRules = _wfRules.filter(r => !goneIds.has(r.id)); }
+  else await loadWorkflowRules(orgUrl, sid);
   renderFlowList(); updateActionBar(); updateSelectionSummary();
   if (kept.length) _wfToast(false, `⚠ ${kept.length} workflow rule${kept.length === 1 ? ' was' : 's were'} NOT deleted — ${kept.slice(0, 4).join(' · ')}`);
   if (unconfirmed.length) _wfToast(false, sftkWfUnconfirmedText(unconfirmed.length));

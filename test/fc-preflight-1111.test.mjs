@@ -11,7 +11,7 @@ await import('../sftk-mdapi.js');
 describe('the pre-check', () => {
   it('runs with the list, once per scan, through sftkMdEditField with no replacement', () => {
     expect(FC).toContain('    _autoAsk();\n    _preflight();\n');
-    expect(FC).toContain('if (scan.pre) { Object.keys(scan.pre).forEach(_paintPre); _refreshFixEvery(); return; }');
+    expect(FC).toContain('if (scan.pre) { Object.keys(scan.pre).forEach(_paintPre); _refreshFixEvery(); _preflightSwap(); return; }');
     expect(FC).toContain('const ed = sftkMdEditField(type, rd.rec.innerXml, obj, field, null);');
     expect(FC).toContain('if (_lastScan !== scan) return;');
   });

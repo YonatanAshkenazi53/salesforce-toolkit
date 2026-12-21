@@ -459,6 +459,25 @@ function fcUndoRowParts(title, subject) {
 // Automation and code (a flow, Apex, a rule) are never picked for deletion: the owner picks that on the row. PURE.
 // A done label ("✅ Deleted — the Apex class is gone — verified by re-reading the org") in its parts: the verb, what
 // happened, and whether it was re-read from the org. A label with no short verb in front is all detail under "Done". PURE.
+// PURE. fcUndoFlowApi: the flow's API name (as its undo step's own re-read spells it, escaped for a query) — a flow
+// whose every version was deleted comes back under a NEW definition, so its old definition id finds nothing.
+// PURE. After an undo of a flow fix: which versions of the flow (newest first: [{ Id, VersionNumber, Status }]) can
+// hold the field again — the ones the list showed before (old: Set of 15-char ids), the active one and the newest
+// (the restored version is a new one). At most six definitions are read.
+function fcUndoFlowApi(entry) {
+  for (const st of ((entry && entry.toolUndo && entry.toolUndo.steps) || [])) {
+    const m = /Definition\.DeveloperName = '((?:[^'\\]|\\.)+)'/.exec(String((st && st.verify && st.verify.query) || ''));
+    if (m) return m[1];
+  }
+  return '';
+}
+function fcUndoFlowCandidates(vers, old) {
+  const list = Array.isArray(vers) ? vers.filter(v => v && v.Id) : [];
+  const was = old && typeof old.has === 'function' ? old : new Set();
+  const out = [];
+  list.forEach((v, i) => { if (i === 0 || v.Status === 'Active' || was.has(String(v.Id).substring(0, 15))) out.push(v); });
+  return out.slice(0, 6);
+}
 function fcDoneParts(label) {
   const t = String(label || '').replace(/^[\s✅↩✓]+/u, '').trim();
   const parts = t.split(/\s+—\s+/).filter(Boolean);
@@ -2123,7 +2142,7 @@ const FieldCleaner = (() => {
         // create a new active version with the new field").
         const keep = `<button class="btn btn-secondary btn-sm fc-fix-btn" ${attrs} data-swap="0" data-way="keep" title="Saves a new active version without the field, then deletes the versions that mention it. The flow keeps running.">✂ Remove · flow keeps running</button>`;
         const off = `<button class="btn btn-secondary btn-sm fc-fix-btn" ${attrs} data-swap="0" data-way="off" title="Switches the flow off and deletes every version that mentions the field, the active one too. The flow stops running.">🗑 Delete versions · flow off</button>`;
-        const move = _replOn() ? `<button class="btn btn-primary btn-sm fc-fix-btn" ${attrs} data-swap="1" title="Saves a new active version that uses ${esc(_replField.api)} instead of the field. The flow keeps running.">⇄ Replace</button>` : '';
+        const move = (_replOn() && !_swapWhy(id)) ? `<button class="btn btn-primary btn-sm fc-fix-btn" ${attrs} data-swap="1" title="Saves a new active version that uses ${esc(_replField.api)} instead of the field. The flow keeps running.">⇄ Replace</button>` : '';
         return move + (_preWhy(id) ? '' : keep) + off;   // the scan found ✂ cannot work here: the note under the card says why
       }
     }
@@ -2144,7 +2163,8 @@ const FieldCleaner = (() => {
     const codeWays = (knownKind && typeof sftkMdCodeWays === 'function') ? sftkMdCodeWays(type) : null;
     const codeEdits = codeWays && _replOn() ? `<button class="btn btn-primary btn-sm fc-fix-btn fc-edit-btn" ${attrs} data-swap="1" data-way="code" title="Rename ${esc(_selField.api)} to ${esc(_replField.api)} in every file of this ${esc(spec ? spec.what : 'component')} — whole word, the diff shown first; a restore point is kept">⇄ Replace</button>` : '';
     const edits = ways
-      ? (_replOn() && ways.replace ? `<button class="btn btn-primary btn-sm fc-fix-btn fc-edit-btn" ${attrs} data-swap="1" data-way="edit" title="Point this at ${esc(_replField.api)} instead of the field — only the field’s own places in the XML change; a restore point is kept">⇄ Replace</button>` : '')
+      ? (_replOn() && ways.replace && _swapWhy(id) ? `<button class="btn btn-secondary btn-sm fc-pre-no" disabled title="${esc(_swapWhy(id))}">⇄ Replace</button>` : '')
+        + (_replOn() && ways.replace && !_swapWhy(id) ? `<button class="btn btn-primary btn-sm fc-fix-btn fc-edit-btn" ${attrs} data-swap="1" data-way="edit" title="Point this at ${esc(_replField.api)} instead of the field — only the field’s own places in the XML change; a restore point is kept">⇄ Replace</button>` : '')
         + (ways.remove && _preWhy(id) ? `<button class="btn btn-secondary btn-sm fc-pre-no" disabled title="${esc(_preWhy(id))}">✂ Remove</button>` : '')
         + (ways.remove && !_preWhy(id) ? `<button class="btn btn-secondary btn-sm fc-fix-btn fc-edit-btn" ${attrs} data-swap="0" data-way="edit" title="Take the field out of this — only the field’s own places in the XML change (refused, with the reason, when what is left would not work); a restore point is kept">✂ Remove</button>` : '')
       : '';
@@ -2503,6 +2523,7 @@ const FieldCleaner = (() => {
     if (bar) bar.outerHTML = _replBarHtml();
     if (eid('fcFlsPanel')) renderFlsPanel();
     renderCopyValues();
+    _preflightSwap();
   }
   function _replBarHtml() {
     return _replOn()
@@ -2830,8 +2851,13 @@ const FieldCleaner = (() => {
       }
 
       if (gen !== _orgGen) return;
-      _rptScan = null; _orgSweep = null; _rtScanned = null; _everyNote = '';
-      _lastScan = { deps: [...deps, ...flexiHits, ...rtHits, ...supHits], fieldId, scope, unread: scanUnread };
+      // The reports 📊 Scan the reports found are asked again, one call each, on a rescan of the same field: Salesforce's
+      // index lists few reports, so after ↩ Undo of a report the page said "No dependencies found" until every report
+      // was scanned again (seen live 2026-12-19; the org itself was right).
+      const rptKeep = typeof _rptRecheck !== 'function' ? { scan: null, rows: [] } : await _rptRecheck(_rptScan, _selObj.api, _selField.api, [...deps, ...flexiHits, ...rtHits, ...supHits]);
+      if (gen !== _orgGen) return;
+      _rptScan = rptKeep.scan; _orgSweep = null; _rtScanned = null; _everyNote = '';
+      _lastScan = { deps: [...deps, ...flexiHits, ...rtHits, ...supHits, ...rptKeep.rows], fieldId, scope, unread: scanUnread };
       await renderResults(_lastScan.deps, fieldId);
     } catch (e) {
       if (gen !== _orgGen) return;   // the old org's scan failing on the switch says nothing about the new org
@@ -4298,6 +4324,12 @@ const FieldCleaner = (() => {
     const fixed = new Set([...document.querySelectorAll('#fcResults .fc-item-fixed')].map(e => e.id.replace(/^fcItem_/, '')));
     // a fixed flow card stands for every version of that flow the index listed
     for (const c of _flowCards) if (fixed.has(c.primaryId)) c.versions.forEach(v => fixed.add(v.id));
+    // put aside, not forgotten: an ↩ Undo of one of them lists it again without a scan of the org (_undoRefresh)
+    scan.gone = scan.gone || new Map();
+    for (const d of scan.deps) {
+      const id = String(d.MetadataComponentId);
+      if (fixed.has(id)) scan.gone.set(id, { dep: d, defId: (_flowVerInfo[id.substring(0, 15)] || {}).defId || '' });
+    }
     scan.deps = scan.deps.filter(d => !fixed.has(String(d.MetadataComponentId)));
     const open = [...document.querySelectorAll('#fcResults .fc-xml-panel')].filter(p => p.querySelector('.fc-xml-editor'));
     const focus = document.activeElement;
@@ -5155,6 +5187,32 @@ const FieldCleaner = (() => {
     eid('fcRptCount')?.addEventListener('click', _rptCount);
   }
 
+  // A finished report scan, taken over a rescan of the same field: its finds are read again (a report fixed since
+  // drops out, one put back by ↩ Undo returns). → { scan, rows }. Above FC_RPT_KEEP finds nothing is carried.
+  const FC_RPT_KEEP = 300;
+  async function _rptRecheck(prev, obj, field, deps) {
+    if (!prev || (prev.status !== 'done' && prev.status !== 'stopped')) return { scan: null, rows: [] };
+    const cand = [...(prev.found || []), ...(prev.possible || [])];
+    if (cand.length > FC_RPT_KEEP) return { scan: null, rows: [] };
+    const found = [], possible = [];
+    let failed = prev.failed || 0, next = 0;
+    const worker = async () => {
+      for (;;) {
+        const i = next++;
+        if (i >= cand.length) return;
+        const r = cand[i];
+        const d = await bg({ type: 'SF_REST_GET', orgUrl: _orgUrl, sid: _sid, _suppressError: true, _silentError: true,
+          path: `services/data/v62.0/analytics/reports/${r.Id}/describe` });
+        if (!d || d.error || !d.reportMetadata) { failed++; continue; }   // deleted since, or not readable: not listed
+        const kind = sftkRptScanClass(sftkRptFieldHits(d.reportMetadata, obj, field));
+        if (kind === 'definite') found.push(r); else if (kind === 'possible') possible.push(r);
+      }
+    };
+    await Promise.all(Array.from({ length: FC_RPT_CONCURRENCY }, worker));
+    const rows = sftkRptJoinRows(found, deps, field);
+    return { scan: { ...prev, found, possible, failed, added: rows.length, stop: false }, rows };
+  }
+
   // Step 1: the list (one paginated query) — it is also the exact cost of step 2.
   async function _rptCount() {
     _rptScan = { status: 'counting' };
@@ -5200,10 +5258,7 @@ const FieldCleaner = (() => {
 
     // The reports found join the list as ordinary Report rows (the fix button
     // works on them like on any other), unless the index had listed them.
-    const have = new Set(((_lastScan && _lastScan.deps) || []).filter(d => d.MetadataComponentType === 'Report').map(d => String(d.MetadataComponentId).substring(0, 15)));
-    const rows = s.found.filter(r => !have.has(String(r.Id).substring(0, 15))).map(r => ({
-      MetadataComponentId: r.Id, MetadataComponentName: r.Name || r.Id, MetadataComponentType: 'Report',
-      RefMetadataComponentId: null, RefMetadataComponentName: field, _supplemental: true }));
+    const rows = sftkRptJoinRows(s.found, (_lastScan && _lastScan.deps) || [], field);
     s.added = rows.length;
     if (rows.length && _lastScan) {
       _lastScan.deps = [..._lastScan.deps, ...rows];
@@ -6225,6 +6280,70 @@ const FieldCleaner = (() => {
   // the list is read again from the org. A row whose change is not found (made before entries carried their row,
   // or already undone) opens History on this tool, where every change is listed.
   const _UNDO_WAIT = 'A run is on. Wait for it to finish, or press Stop after this one — then undo.';
+  // After an ↩ Undo only what it put back is read again (owner 2026-12-21: "i only restored one deleted flow… why
+  // should we rescan the whole org… imagen a big enterprise org. every scan can take a lot of time"). The undo itself
+  // re-read each component and confirmed its earlier state, which is the state this scan listed it in: the row is
+  // listed as open again from what the scan already holds. A flow comes back as a NEW version, so its versions are
+  // read (one query, then the definition of the few versions that can hold the field). Nothing else is asked of the
+  // org but the check-only delete the list always ends with. Where a row is not known to this scan, or a read
+  // fails, the whole scan runs as before.
+  async function _undoRefresh(rowIds, subj, entries) {
+    if (subj !== _fcSubject()) return;
+    const btn = eid('fcScanBtn');
+    const full = () => { if (btn && !btn.disabled && subj === _fcSubject()) btn.click(); };
+    const scan = _lastScan, ids = (rowIds || []).map(x => String(x || ''));
+    if (!scan || !ids.length || ids.some(x => !x) || !_selObj || !_selField) return full();
+    const gone = scan.gone || new Map(), want = [...new Set(ids)];
+    const flows = [], back = [], reopened = new Set();
+    const apiOf = id => fcUndoFlowApi((entries || []).find(e => e && String(e.row || '') === id));
+    for (const id of want) {
+      const card = _flowCards.find(c => c.primaryId === id || c.versions.some(v => v.id === id));
+      const g = gone.get(id);
+      if (card) flows.push({ name: card.name, oldIds: card.versions.map(v => v.id), api: apiOf(id), defId: (_flowVerInfo[String(card.primaryId).substring(0, 15)] || {}).defId || '', like: scan.deps.find(d => String(d.MetadataComponentId) === card.primaryId) });
+      else if (g && g.dep.MetadataComponentType === 'Flow') {
+        const same = [...gone.entries()].filter(([, v]) => v.dep.MetadataComponentType === 'Flow' && v.defId && v.defId === g.defId);
+        flows.push({ name: g.dep.MetadataComponentName, oldIds: same.map(([k]) => k), api: apiOf(id), defId: g.defId, like: g.dep });
+      } else if (scan.deps.some(d => String(d.MetadataComponentId) === id)) reopened.add(id);
+      else if (g) { back.push(g.dep); reopened.add(id); }
+      else return full();                                    // a row this scan never listed
+    }
+    const tester = _fieldStringTester();
+    const fresh = [], dropIds = new Set();
+    for (const f of flows) {
+      if ((!f.defId && !f.api) || !f.like) return full();
+      const q = await bg({ type: 'SF_QUERY', orgUrl: _orgUrl, sid: _sid, tooling: true, _suppressError: true,
+        query: `SELECT Id, VersionNumber, Status FROM Flow WHERE ${f.api ? `Definition.DeveloperName = '${f.api}' AND Definition.NamespacePrefix = null` : `DefinitionId = '${f.defId}'`} ORDER BY VersionNumber DESC` });
+      if (_lastScan !== scan) return;
+      const vers = (q && !q.error && q.records) || [];
+      if (!vers.length) return full();                       // not found by its name or its definition: read the list again
+      const old = new Set(f.oldIds.map(x => String(x).substring(0, 15)));
+      const cand = fcUndoFlowCandidates(vers, old);
+      for (const v of cand) {
+        const rd = await bg({ type: 'SF_TOOLING_GET', orgUrl: _orgUrl, sid: _sid, sobject: 'Flow', id: v.Id, _suppressError: true });
+        if (_lastScan !== scan) return;
+        if (!rd || rd.error || !rd.Metadata) return full();
+        if (sftkFlowRefScan(rd.Metadata, tester).length) fresh.push({ ...f.like, MetadataComponentId: v.Id, MetadataComponentName: f.name });
+      }
+      f.oldIds.forEach(x => { dropIds.add(String(x)); reopened.add(String(x)); gone.delete(String(x)); if (scan.pre) delete scan.pre[String(x)]; if (scan.preSrc) delete scan.preSrc[String(x)]; });
+    }
+    for (const id of want) gone.delete(id);
+    scan.deps = [...scan.deps.filter(d => !dropIds.has(String(d.MetadataComponentId))), ...back, ...fresh];
+    if (scan.preSwap) scan.preSwap = null;                   // worked out again for the rows as they are now
+    // the rows that stay done keep their line and their ↩ Undo: the same nodes go back in after the redraw
+    const keep = [...document.querySelectorAll('#fcResults .fc-item-fixed')].filter(n => !reopened.has(n.id.replace(/^fcItem_/, '')));
+    await renderResults(scan.deps, scan.fieldId);
+    if (_lastScan !== scan) return;
+    for (const n of keep) { const at = eid(n.id); if (at && at !== n) at.replaceWith(n); }
+    document.querySelectorAll('#fcResults .fc-fix-allbox').forEach(box => {
+      const open = _openPairs(box.closest('.fc-group'));
+      if (open < 2) box.remove(); else { box.dataset.n = String(open); box.innerHTML = _fixAllHtml(box.dataset.type, open, box.dataset.label); }
+    });
+    _refreshFixEvery();
+    checkEnableDelete();
+    const freshIds = new Set(fresh.map(d => String(d.MetadataComponentId)));
+    for (const c of _flowCards.filter(c => freshIds.has(c.primaryId))) await _preflightFlow(scan, c, _selObj.api, _selField.api);
+    if (_lastScan === scan && scan.preDone) _preflightSwap();
+  }
   async function undoRow(componentId, btn) {
     if (_walkRunning) { appendInlineError(componentId, _UNDO_WAIT); return; }
     const subj = _fcSubject();
@@ -6239,9 +6358,8 @@ const FieldCleaner = (() => {
     const item = eid(`fcItem_${componentId}`);
     if (!r.ok) { appendInlineError(componentId, `The undo did not finish — ${r.text || 'no answer'}`); return; }
     if (item) { const ok = item.querySelector('.fc-item-ok'); if (ok) { const l = `↩ Undone — ${r.text || 'put back, verified by re-reading the org'}`; ok.dataset.label = l; ok.innerHTML = _okHtml(l, true); item.classList.add('fc-item-undone'); } item.querySelector('.fc-item-undo')?.remove(); }
-    // what the page lists is from before the undo: scan again, so nothing shown is assumed
-    const scan = eid('fcScanBtn');
-    if (scan && !scan.disabled && subj === _fcSubject()) scan.click();
+    // only this row is read again (2026-12-21): the undo re-read the component itself
+    await _undoRefresh([String(list[0].row || componentId)], subj, list);
   }
   async function _fixOneRun(type, componentId, componentName, fieldId) {
     const cfg = TYPE_CFG[type] || TYPE_CFG_DEFAULT;
@@ -6527,7 +6645,7 @@ const FieldCleaner = (() => {
     if (changed && _lastScan) _lastScan.cleared = true;   // the next ask gives Salesforce time to catch up
     item.innerHTML = `
       <span class="fc-item-name">${esc(name)}</span>
-      <span class="fc-item-ok" data-label="${esc(label)}">${_okHtml(label)}${extraLinksHtml}</span>${changed ? '<button type="button" class="btn btn-secondary btn-sm fc-item-undo" title="Takes this change back — it asks first, each step is re-read from the org, and the list is scanned again">↩ Undo</button>' : ''}${detailHtml}`;
+      <span class="fc-item-ok" data-label="${esc(label)}">${_okHtml(label)}${extraLinksHtml}</span>${changed ? '<button type="button" class="btn btn-secondary btn-sm fc-item-undo" title="Takes this change back — it asks first, each step is re-read from the org, and only this row is read again">↩ Undo</button>' : ''}${detailHtml}`;
     item.querySelector('.fc-item-undo')?.addEventListener('click', ev => undoRow(componentId, ev.currentTarget));
     // Close any open XML inspector for this item
     const xmlPanel = eid(`fcXml_${componentId}`);
@@ -9773,6 +9891,43 @@ const FieldCleaner = (() => {
   // written). Where it refuses, the button is off from the start and the row says why, with the ways that do work.
   // Once per scan, one row after the other; a row that cannot be read stays as it was (the click still explains).
   function _preWhy(id) { return (_lastScan && _lastScan.pre && _lastScan.pre[id]) || ''; }
+  // ⇄ Replace, known before the click too (owner 2026-12-21). It depends on the replacement field, so it is worked
+  // out when one is picked, from the definitions the ✂ check already read (scan.preSrc): no second read of the org.
+  function _swapWhy(id) {
+    const p = _lastScan && _lastScan.preSwap;
+    return (p && _replField && p.to === _replField.api && p.map[id]) || '';
+  }
+  function _paintPreSwap(id) {
+    const item = eid(`fcItem_${id}`);
+    const why = _swapWhy(id);
+    if (!item || !why || item.classList.contains('fc-item-fixed')) return;
+    const pair = item.querySelector('.fc-fix-pair, .fc-del-pair');
+    if (pair && !pair.querySelector('.fc-fix-btn[disabled]')) pair.innerHTML = _fixBtnsHtml(pair.dataset.type, pair.dataset.id, pair.dataset.name);
+    if (!item.querySelector('.fc-item-preswap')) {
+      const n = document.createElement('div');
+      n.className = 'fc-item-pre fc-item-preswap';
+      n.textContent = `⇄ Replace is not possible here: ${why}.`;
+      item.appendChild(n);
+    }
+  }
+  async function _preflightSwap() {
+    const scan = _lastScan;
+    document.querySelectorAll('.fc-item-preswap').forEach(n => n.remove());   // the note of another replacement field
+    if (!scan || !scan.preDone || !scan.preSrc || !_replOn() || !_selObj || !_selField) return;
+    const to = _replField.api, obj = _selObj.api, field = _selField.api;
+    if (scan.preSwap && scan.preSwap.to === to && scan.preSwap.done) { Object.keys(scan.preSwap.map).forEach(_paintPreSwap); _refreshFixEvery(); return; }
+    const ps = scan.preSwap = { to, map: {}, done: false };
+    for (const [id, src] of Object.entries(scan.preSrc)) {
+      if (_lastScan !== scan || scan.preSwap !== ps) return;          // another scan, or another replacement field
+      try {
+        let why = '';
+        if (src.flow) why = sftkFlowSwapRefusal(await _flowSwap(JSON.parse(JSON.stringify(src.flow))), to);
+        else if ((sftkMdEditWays(src.type) || {}).replace) { const ed = sftkMdEditField(src.type, src.xml, obj, field, to); why = (ed && ed.refused) || ''; }
+        if (why && _lastScan === scan && scan.preSwap === ps) { ps.map[id] = why; _paintPreSwap(id); _refreshFixEvery(); }
+      } catch (_) { /* the row keeps its button: the click still reads and explains */ }
+    }
+    ps.done = true;
+  }
   function _paintPre(id) {
     const item = eid(`fcItem_${id}`);
     const why = _preWhy(id);
@@ -9796,8 +9951,8 @@ const FieldCleaner = (() => {
   async function _preflight() {
     const scan = _lastScan;
     if (!scan || !_selObj || !_selField) return;
-    if (scan.pre) { Object.keys(scan.pre).forEach(_paintPre); _refreshFixEvery(); return; }   // a redraw of the same scan
-    scan.pre = {};
+    if (scan.pre) { Object.keys(scan.pre).forEach(_paintPre); _refreshFixEvery(); _preflightSwap(); return; }   // a redraw of the same scan
+    scan.pre = {}; scan.preSrc = {}; scan.preDone = false;
     _refreshFixEvery();
     const obj = _selObj.api, field = _selField.api;
     const rows = scan.deps.filter(d => { const w = typeof sftkMdEditWays === 'function' ? sftkMdEditWays(d.MetadataComponentType) : null; return !!(w && w.remove); });
@@ -9810,6 +9965,7 @@ const FieldCleaner = (() => {
         const fullName = await _deleteFullName(type, id, spec);
         const rd = await _mdReadOne(type, fullName, spec.mdType);
         if (!rd || rd.error || !rd.rec) continue;
+        scan.preSrc[id] = { type, xml: rd.rec.innerXml };
         const ed = sftkMdEditField(type, rd.rec.innerXml, obj, field, null);
         if (ed && ed.refused && _lastScan === scan) { scan.pre[id] = ed.refused; _paintPre(id); _refreshFixEvery(); }
       } catch (_) { /* the row stays as it was — the click still reads and explains */ }
@@ -9819,11 +9975,20 @@ const FieldCleaner = (() => {
     // version of each of the org's own flows, run through the real remover on a copy; nothing is written.
     for (const c of _flowCards.slice()) {
       if (_lastScan !== scan) return;
-      if (!c.active || c.pkg || c.pb) continue;
+      await _preflightFlow(scan, c, obj, field);
+    }
+    if (_lastScan !== scan) return;
+    scan.preDone = true;
+    _preflightSwap();
+  }
+  async function _preflightFlow(scan, c, obj, field) {
+    {
+      if (!c.active || c.pkg || c.pb) return;
       try {
         const rd = await bg({ type: 'SF_TOOLING_GET', orgUrl: _orgUrl, sid: _sid, sobject: 'Flow', id: c.active.id, _suppressError: true });
-        if (!rd || rd.error || !rd.Metadata || _lastScan !== scan) continue;
+        if (!rd || rd.error || !rd.Metadata || _lastScan !== scan) return;
         const before = rd.Metadata, after = JSON.parse(JSON.stringify(before)), afterO = JSON.parse(JSON.stringify(before)), outcomes = [];
+        scan.preSrc[c.primaryId] = { flow: before };
         removeFieldRefs(after, obj, field);
         const pv = sftkFlowRefPreview(before, after, _fieldStringTester());
         removeFieldRefs(afterO, obj, field, { dropOutcomes: true, out: outcomes });
@@ -11763,7 +11928,7 @@ const FieldCleaner = (() => {
     if (!list.length && !doneHtml && !_undoOneErr) { host.innerHTML = ''; return; }
     host.innerHTML = `<div class="fc-undoall">${list.length ? `<span class="fc-undoall-txt">↩ <b>${list.length}</b> change${list.length === 1 ? '' : 's'} made here for <code>${esc(subj)}</code> can be undone.</span>
       <button type="button" class="btn btn-secondary btn-sm" id="fcUndoAllBtn" title="${list.length === 1 ? 'Takes this change back — one confirmation; it is re-read from the org' : 'Takes every one of them back, newest first — one confirmation; each step is re-read from the org'}">${list.length === 1 ? '↩ Undo' : `↩ Undo all ${list.length}`}</button>` : ''}
-      ${list.length ? `<ol class="fc-undoall-each">${fcUndoLines(list).map(l => `<li class="fc-undoall-li"><span class="fc-undoall-what">${esc(l.title)}</span>${l.when ? `<span class="fc-undoall-when">${esc(l.when)}</span>` : ''}<button type="button" class="btn btn-secondary btn-sm fc-undoall-one" data-undo-id="${esc(l.id)}" title="Takes only this change back — it asks first, each step is re-read from the org, and the list is scanned again">↩ Undo</button></li>`).join('')}</ol>` : ''}
+      ${list.length ? `<ol class="fc-undoall-each">${fcUndoLines(list).map(l => `<li class="fc-undoall-li"><span class="fc-undoall-what">${esc(l.title)}</span>${l.when ? `<span class="fc-undoall-when">${esc(l.when)}</span>` : ''}<button type="button" class="btn btn-secondary btn-sm fc-undoall-one" data-undo-id="${esc(l.id)}" title="Takes only this change back — it asks first, each step is re-read from the org, and only this row is read again">↩ Undo</button></li>`).join('')}</ol>` : ''}
       ${_undoOneErr ? `<div class="fc-undoall-err">${esc(_undoOneErr.text)}</div>` : ''}${doneHtml || ''}</div>`;
     eid('fcUndoAllBtn')?.addEventListener('click', () => undoAllForField(list, subj));
     // one change of the list, on its own: the rows fixed before a re-scan have no row left to carry their ↩ Undo
@@ -11772,6 +11937,7 @@ const FieldCleaner = (() => {
       if (_walkRunning) { _undoOneErr = { subj, id: b.dataset.undoId, text: _UNDO_WAIT }; renderUndoAll(); return; }
       _undoOneErr = null;
       host.querySelectorAll('.fc-undoall-one').forEach(x => { x.disabled = true; });
+      const undone = list.find(e => e.id === b.dataset.undoId);
       const r = await sftkHistoryUndo(b.dataset.undoId, {});
       host.querySelectorAll('.fc-undoall-one').forEach(x => { x.disabled = false; });
       if (!r || r.cancelled) return;
@@ -11781,7 +11947,8 @@ const FieldCleaner = (() => {
         _undoOneErr = { subj, id: b.dataset.undoId, text: fcUndoErrText(r) };
         await renderUndoAll();
         if (!r.written) return;   // nothing changed in the org: the list stands
-      } else await renderUndoAll();
+      } else { await renderUndoAll(); await _undoRefresh([String((undone && undone.row) || '')], subj, [undone]); return; }
+      // written but not confirmed: what the org holds is not known, so the whole list is read again
       const scan = eid('fcScanBtn');
       if (scan && !scan.disabled && subj === _fcSubject()) scan.click();
     }));
@@ -11873,8 +12040,10 @@ const FieldCleaner = (() => {
     const log = host.querySelector('.fc-undoall-log');
     if (log) { log.open = !!(res.failed.length || res.stopped); log.querySelector('summary').textContent = 'What was undone'; }
     const logHtml = log ? log.outerHTML : '';
-    await renderUndoAll(`<div class="fc-undoall-done ${res.failed.length || res.stopped ? 'fc-undoall-warn' : ''}">${esc(_undoAllSummary(res))} The list below is read again from the org.</div>${logHtml}`);
-    // what the page lists is from before the undo: scan again, so nothing shown is assumed
+    await renderUndoAll(`<div class="fc-undoall-done ${res.failed.length || res.stopped ? 'fc-undoall-warn' : ''}">${esc(_undoAllSummary(res))} ${!res.failed.length && !res.stopped ? 'Only the rows that came back are read again.' : 'The list below is read again from the org.'}</div>${logHtml}`);
+    // every change went back and was confirmed: only those rows are read again. One that failed or a stop leaves the
+    // org in a state the page cannot know, so then the whole list is read again.
+    if (!res.failed.length && !res.stopped && res.ok === list.length) { await _undoRefresh(list.map(e => String(e.row || '')), subj, list); return; }
     const scan = eid('fcScanBtn');
     if (scan && !scan.disabled && subj === _fcSubject()) scan.click();
   }

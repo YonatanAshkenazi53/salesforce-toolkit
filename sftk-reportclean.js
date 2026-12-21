@@ -183,7 +183,16 @@ function sftkRptScanClass(hits) {
   return null;
 }
 
+// PURE. The reports a scan found, as rows of the list, without the ones the list already holds.
+function sftkRptJoinRows(found, deps, field) {
+  const have = new Set((deps || []).filter(d => d && d.MetadataComponentType === 'Report').map(d => String(d.MetadataComponentId).substring(0, 15)));
+  return (found || []).filter(r => r && !have.has(String(r.Id).substring(0, 15))).map(r => ({
+    MetadataComponentId: r.Id, MetadataComponentName: r.Name || r.Id, MetadataComponentType: 'Report',
+    RefMetadataComponentId: null, RefMetadataComponentName: field, _supplemental: true }));
+}
+
 if (typeof globalThis !== 'undefined') {
+  globalThis.sftkRptJoinRows   = sftkRptJoinRows;
   globalThis.sftkRptScanClass  = sftkRptScanClass;
   globalThis.sftkRptTokenMatch = sftkRptTokenMatch;
   globalThis.sftkRptFieldHits  = sftkRptFieldHits;

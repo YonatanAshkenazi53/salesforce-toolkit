@@ -507,7 +507,10 @@ async function _depDupFix(b) {
     if (pairBtn) { pairBtn.disabled = false; pairBtn.textContent = pairBtn.dataset.dupfixLabel || 'Pair with the record Salesforce names'; }
     if (or) or.textContent = 'the pairing was taken back; both orgs are read again';
     b.remove(); if (pairBtn) _depDupFixKeep(pairBtn);
-    await _depRescan(p);
+    // only the object of the pairing and the objects under it are read again; a pairing in the root moves every
+    // child, so then the whole deployment is (2026-12-21: a deployment of many objects was read whole for one pair)
+    const atU = sftkRunNodeOf(full.tree, obj);
+    await _depRescan(p, atU && atU.pathKey !== '' ? { from: [atU.pathKey] } : undefined);
     showToast(`The pairing was taken back and both orgs were read again: ${srcIds.length === 1 ? 'the record is' : 'the records are'} listed as before the pairing${back.relearn.length ? ' (an answer this deployment remembered before it is remembered again)' : ', under Insert'}.`, 'success', 9000);
     return;
   }
@@ -537,7 +540,7 @@ async function _depDupFix(b) {
   _depDupFixKeep(b);
   const scanNow = () => { const fp = _profiles.find(x => x.id === full.id) || full; return at ? (at.pathKey === '' ? fp.lastScan : (fp.lastScan && fp.lastScan.children && fp.lastScan.children[at.pathKey])) : null; };
   const readAt = (scanNow() || {}).runAt || '';
-  await _depRescan(p);
+  await _depRescan(p, at && at.pathKey !== '' ? { from: [at.pathKey] } : undefined);
   // look, never assume: a re-read that did not happen, or a scan that still lists the record under Insert, is said
   const after = scanNow(), reread = !!after && !!after.runAt && after.runAt !== readAt && (after.status || 'success') === 'success';
   const still = sftkDupPairLeft(after, kept.map(x => x[0]));

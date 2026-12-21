@@ -44,8 +44,8 @@ describe('the sweep is asked for, never automatic', () => {
     expect(FC).toContain("eid('fcRptGo')?.addEventListener('click', _rptRun);");
     expect(FC).toContain("eid('fcRptCancel')?.addEventListener('click', () => { _rptScan = null; renderReportScan(); });");
   });
-  it('a new scan, or another field, forgets the sweep', () => {
-    expect(FC).toContain('_rptScan = null; _orgSweep = null; _rtScanned = null; _everyNote = \'\';\n      _lastScan = { deps: [...deps, ...flexiHits, ...rtHits, ...supHits], fieldId, scope, unread: scanUnread };');   // the scan remembers its scope (2026-11-05)
+  it('another field forgets the sweep; a rescan of the same field reads its finds again (2026-12-21)', () => {
+    expect(FC).toContain('_rptScan = rptKeep.scan; _orgSweep = null; _rtScanned = null; _everyNote = \'\';\n      _lastScan = { deps: [...deps, ...flexiHits, ...rtHits, ...supHits, ...rptKeep.rows], fieldId, scope, unread: scanUnread };');   // the scan remembers its scope (2026-11-05)
     expect(FC).toContain('_rptScan = null; _lastScan = null; _orgSweep = null;');   // + the whole-org sweep (2026-11-08)
   });
 });
@@ -68,7 +68,7 @@ describe('the sweep says exactly what it covered', () => {
     expect(view).toContain('Reports only other people can open were not read.');
   });
   it('a report that uses the field joins the list as an ordinary Report row, with the same fix', () => {
-    expect(run).toContain("MetadataComponentId: r.Id, MetadataComponentName: r.Name || r.Id, MetadataComponentType: 'Report',");
+    expect(run).toContain("const rows = sftkRptJoinRows(s.found, (_lastScan && _lastScan.deps) || [], field);");
     expect(run).toContain('await _redrawJoined(_lastScan);');
     // rows fixed earlier in the session do not come back as open work
     expect(run).toContain("_lastScan.deps = [..._lastScan.deps, ...rows];");
