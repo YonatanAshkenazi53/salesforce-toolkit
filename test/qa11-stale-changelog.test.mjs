@@ -27,15 +27,13 @@ describe('1.1.0 What\'s New card', () => {
     expect(CARD).not.toMatch(/The first 200\s+updated records per object are kept/);
     expect(CARD).not.toMatch(/search layouts are left to Setup/);
     expect(CARD).not.toMatch(/Duplicate rules keep 🗑 only/);
-    // the newer bullets that reversed them are still there
-    expect(CARD).toMatch(/search layout of a packaged object is fixed here/);
-    expect(CARD).toMatch(/Duplicate rules\*\* get ✂ \/ ⇄ \/ ✎/);
+    // the list was cut to features and fixes on 2026-12-21: the bullets that reversed them went with it
   });
 
   it('is dated no earlier than its newest entry (70)', () => {
     const head = CARD.match(/^## 1\.1\.0 — (\d{4}-\d{2}-\d{2})/)[1];
     const dates = [...CARD.matchAll(/\((\d{4}-\d{2}-\d{2})\)/g)].map(m => m[1]).sort();
-    expect(head >= dates[dates.length - 1]).toBe(true);
+    expect(!dates.length || head >= dates[dates.length - 1]).toBe(true);
     const prev = MD.match(/^## 1\.0\.0 — (\d{4}-\d{2}-\d{2})/m)[1];
     expect(head > prev).toBe(true);
   });
