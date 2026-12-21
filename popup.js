@@ -1883,9 +1883,11 @@ function sftkBackupReadFailure(fe) {
   return `${why}Reload the org's tab and press ⬇ Backup again.`;
 }
 // PURE. The last line of the delete progress panel and the colour of its bar.
-function sftkDeleteEndLine(deleted, failed) {
-  const d = Number(deleted) || 0, f = Number(failed) || 0;
-  if (!f) return { text: '✅ All done! Kitty needs a nap.', color: '#2ecc71' };
+function sftkDeleteEndLine(deleted, failed, other) {
+  const d = Number(deleted) || 0, f = Number(failed) || 0, o = Number(other) || 0;
+  if (!f && !o) return { text: '✅ All done! Kitty needs a nap.', color: '#2ecc71' };
+  // `other` = a problem that is not a version left in the org (flow interviews that could not be deleted)
+  if (!f) return { text: `Finished: ${d} deleted. One more thing needs a look: it is in the next window.`, color: '#f39c12' };
   return { text: `Finished: ${d} deleted, ${f} not deleted. The reasons are in the next window.`, color: '#f39c12' };
 }
 async function onWfDeleteClick() {
@@ -3810,7 +3812,7 @@ async function performDeletion(toDelete, toDeactivate) {
   if (robot) robot.classList.add('robot-victory');
 
   const statusEl = document.getElementById('progressStatus');
-  const endLine = sftkDeleteEndLine(deleted, errors.length);
+  const endLine = sftkDeleteEndLine(deleted, errors.filter(e => e && e.flow).length, errors.filter(e => !e || !e.flow).length);
   if (statusEl) statusEl.textContent = endLine.text;
 
   updateProgressBar(deleted, total, '');

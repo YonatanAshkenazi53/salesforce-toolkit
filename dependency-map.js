@@ -2641,6 +2641,7 @@ const DependencyMap = (() => {
     if (_fbBusy) return;
     _fbBusy = true;
     const report = [];
+    const okNamesAll = new Set(), badNamesAll = new Set();   // across the ticked orgs (review 2026-12-21)
     for (const { org, plan } of perOrg) {
       // The one write discipline (sftk-write.js): every switch is a write +
       // a re-read, the re-read done ONCE for the whole batch (one
@@ -2682,7 +2683,9 @@ const DependencyMap = (() => {
         },
       });
       const done = plan.jobs.filter((j, k) => batch.results[k] && batch.results[k].ok);
-      _fbTicks.names = sftkFlowBulkTicks(_fbTicks.names, _fbTicks.names, done.map(j => j.apiName));   // a switched flow is done: its tick goes, the rest stay for the next step
+      // a switched flow is done and its tick goes, the rest stay for the next step. The ticks are one list for every
+      // ticked org, so a flow one org switched and another refused keeps its tick: it is still to do there.
+      plan.jobs.forEach((j, k) => ((batch.results[k] && batch.results[k].ok) ? okNamesAll : badNamesAll).add(j.apiName));
       const failed = batch.results.filter(r => !r.ok).map(r => r.text);
       // Remember / forget only what THIS org confirmed — a failed flip must
       // not overwrite the memory of what was truly active.
@@ -2722,6 +2725,7 @@ const DependencyMap = (() => {
         report.push(`${done.length ? `✅ ${org.label}: ${done.length} switched ${mode === 'deactivate' ? 'OFF' : 'ON'} — verified by re-reading the org (${escHtml(done.map(j => j.label).join(', '))})` : ''}${failed.length ? `${done.length ? '<br>' : ''}❌ ${org.label}: ${escHtml(failed.join(' · '))}` : ''}`);
       }
     }
+    _fbTicks.names = sftkFlowBulkTicks(_fbTicks.names, _fbTicks.names, [...okNamesAll].filter(n => !badNamesAll.has(n)));
     _fbBusy = false;
     out.innerHTML = `
       <div class="dep-blast-sec"${report.some(r => r.includes('❌')) ? ' style="border-left:3px solid var(--warn,#d97706);padding-left:8px"' : ''}>

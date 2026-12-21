@@ -2398,6 +2398,8 @@ const LightningPages = (() => {
     return need.length ? `Tick at least one: ${need.join(', ')}.` : '';
   }
   async function openDetail(page, errorMsg = null, note = null) {
+    // taken here, not where it is applied: an open that ends early used to leave it for a later open of the page (review 2026-12-21)
+    const formKeep0 = _lpFormKeep; _lpFormKeep = null;
     const content = document.getElementById('lpContent');
     if (!content) return;
 
@@ -2510,7 +2512,9 @@ const LightningPages = (() => {
     page = { ...page, PublishStatus: status };
     if (status) syncPageStatus(page.Id, status);
 
+    _lpFormKeep = formKeep0;   // renderDetail applies it at its end; cleared after, whichever way it returned
     renderDetail(page, metaRes, assignments, body, recordTypes, { sobject, devName, unknown, isRecordPage });
+    _lpFormKeep = null;
 
     // Enable Clone button — data is now fully loaded
     const cloneBtn = document.getElementById('lpCloneBtn');
@@ -3086,7 +3090,8 @@ const LightningPages = (() => {
         ? { steps: undoSteps.filter(Boolean), note: 'App and profile assignments are not part of this undo — remove them with ✕ on the page.' }
         : { none: done.length ? 'an app or profile assignment is taken back on the page itself: open it here and press ✕ on the assignment (an automatic undo would have to write the app’s whole definition back and could overwrite changes made since)' : 'nothing was confirmed changed, so there is nothing to undo' } });
     }
-    _lpFormKeep = lpFormSnap(document.getElementById('lpDetailBody'), page.Id);
+    // only after a partly failed add: when every one was written the form opens clean, or the same add stays armed (review 2026-12-21)
+    _lpFormKeep = failed.length ? lpFormSnap(document.getElementById('lpDetailBody'), page.Id) : null;
     await openDetail(page,
       failed.length ? `${failed.length} of ${todo.length} could not be assigned:\n• ${failed.join('\n• ')}` : null,
       done.length ? `✅ ${done.length} assignment${done.length === 1 ? '' : 's'} written and verified by re-reading the org.` : null);

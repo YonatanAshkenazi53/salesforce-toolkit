@@ -73,7 +73,13 @@ describe('69: the delete progress panel does not end green when deletes were ref
   it('failures: the numbers, amber, and where the reasons are', () => {
     expect(end(0, 3)).toEqual({ text: 'Finished: 0 deleted, 3 not deleted. The reasons are in the next window.', color: '#f39c12' });
   });
-  it('performDeletion uses it', () => { expect(read('popup.js')).toContain('const endLine = sftkDeleteEndLine(deleted, errors.length);'); });
+  it('only flow interviews failed: no version is called not deleted', () => {
+    const r = end(3, 0, 1);
+    expect(r.text).toBe('Finished: 3 deleted. One more thing needs a look: it is in the next window.');
+    expect(r.text).not.toContain('not deleted');
+    expect(r.color).toBe('#f39c12');
+  });
+  it('performDeletion uses it', () => { expect(read('popup.js')).toContain('const endLine = sftkDeleteEndLine(deleted, errors.filter(e => e && e.flow).length, errors.filter(e => !e || !e.flow).length);'); });
 });
 
 describe('82: a flow backup that read nothing says why and what to do', () => {
@@ -106,7 +112,7 @@ describe('103: a flow opened on the list stays open across repaints', () => {
 describe('104 + 107 + 129: Lightning Pages', () => {
   const src = read('lightning-pages.js');
   it('104: doAdd and doRemove keep the ticks of the form and renderDetail puts them back for the same page', () => {
-    expect(src).toContain('_lpFormKeep = lpFormSnap(document.getElementById(\'lpDetailBody\'), page.Id);');
+    expect(src).toContain('_lpFormKeep = failed.length ? lpFormSnap(document.getElementById(\'lpDetailBody\'), page.Id) : null;');
     expect(src).toContain('const formKeep = lpFormSnap(bodyEl, page.Id);');
     expect(src).toContain('_lpFormKeep = formKeep;');
     expect(src).toContain('if (keep && keep.pageId === page.Id) lpFormApply(bodyEl, keep);');

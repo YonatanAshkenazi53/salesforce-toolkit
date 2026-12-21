@@ -538,6 +538,9 @@ async function storageLoad() {
   _workingPair  = d.ds_working_pair || { src: '', tgt: '' };
   _settings     = sftkSettingsShape(d.ds_settings);
   _storeBaseInit();   // what the store held at load: a later save keeps what another tab saved since (sftkStoreMerge)
+  // settings: the base is what was STORED, not the shaped copy. A default the shape added is not in the store, and
+  // the merge read that as removed in another tab and deleted it at the first save (review 2026-12-21)
+  _storeBase.ds_settings = sftkStoreSigs(d.ds_settings && typeof d.ds_settings === 'object' ? d.ds_settings : {});
   // E4: professional mode rides the SAME early storage read dark mode uses
   // (this get() call) — body.ds-pro lands here, before the first view render,
   // so no rendered content ever flashes emoji at a pro-mode user. The static
@@ -660,7 +663,13 @@ async function storageLoad() {
       if (st && st.active === true) return;   // a live run switches its own automation back on
       const m = await chrome.storage.local.get(['sftk_flow_run_paused', 'sftk_vr_run_paused']);
       const label = key => { const u = Object.keys(_orgs || {}).find(x => _orgKey(x) === key); return u ? orgLabel(u) : key; };
-      const lines = sftkPausedLeftLines(m.sftk_flow_run_paused, m.sftk_vr_run_paused, label);
+      // a run that is switching off or back on right now holds the pause lock of its org (studio-deploy.js) while the
+      // worker does not count it as running yet, or any more: that org is not left off (review 2026-12-21)
+      let held = [];
+      try { held = ((await navigator.locks.query()).held || []).map(l => l.name); } catch (_) { held = []; }
+      const live = k => held.includes('sftk-autopause-' + k);
+      const notLive = mem => Object.fromEntries(Object.entries(mem || {}).filter(([k]) => !live(k)));
+      const lines = sftkPausedLeftLines(notLive(m.sftk_flow_run_paused), notLive(m.sftk_vr_run_paused), label);
       if (lines.length) showToast(`${window.sftkGlyph('⏸ ', '')}${lines.join(' ')}`, 'warning', 30000);
     } catch (_) { /* not readable: the Deploy page still lists them */ }
   }, 2500);

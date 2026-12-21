@@ -49,7 +49,7 @@ describe('the dry run dialog (94, 121) and the stopped dry run (31)', () => {
     expect(sftkProbeDupLine({ objects: [] })).toBe('');
     expect(sftkProbeDupLine({ objects: ['Account', 'Contact'], kept: ['Lead'] })).toBe('Duplicate rules are bypassed on Account, Contact, as in the real run: a record a duplicate rule would only warn about is let through, and one it blocks is still refused. Still checked: Lead.');
     expect(sftkProbeDupLine({ objects: null })).toContain('on every object it writes');
-    expect(RC).toContain("trigger${_dp ? ' and flow' : ', flow and duplicate rule'} of");
+    expect(RC).toContain("trigger${_dpOn ? ' and flow' : ', flow and duplicate rule'} of");
   });
   it('the scope choice no longer says every rule runs', () => {
     expect(RC).not.toContain('Every flow, trigger and rule of the target runs for each record');

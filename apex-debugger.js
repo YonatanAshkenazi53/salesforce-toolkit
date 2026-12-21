@@ -1049,6 +1049,7 @@ const ApexDebugger = (() => {
         // History (sftk-history.js): a step of _startTrace's journal — its
         // undo (below _startTrace) covers the whole "Start Trace" action;
         // the DebugLevel itself is reusable config, left as configured.
+        let lvNotRead = false;   // the update was accepted and only the re-read failed: said as that, not as a refusal
         const lvWr = await sftkWriteVerified({
           describe: 'DebugLevel',
           journal,
@@ -1060,12 +1061,15 @@ const ApexDebugger = (() => {
           verify: async () => {
             const chk = await _bg({ type: 'SF_TOOLING_GET', tooling: true, _suppressError: true,
               sobject: 'DebugLevel', id });
-            if (!chk || chk.error) return { ok: false, text: null };
+            if (!chk || chk.error) { lvNotRead = true; return { ok: false, text: null }; }
             return { ok: Object.keys(catBody).every(k => chk[k] === catBody[k]), text: null };   // every category, not Apex Code alone
           },
         });
         // 2026-12-20: the answer was dropped, so a refused update started the trace on the levels the org still
         // had, under a healthy countdown. The levels were chosen on purpose: no update, no trace.
+        if (lvWr && lvWr.accepted && lvNotRead) {
+          throw new Error('Salesforce accepted the debug levels you chose, but the org could not be read again to confirm them, so the trace was not started. Press Start Trace again. If it happens twice, open Setup, Debug Levels and check the level there.');
+        }
         if (!lvWr || !lvWr.ok) {
           throw new Error(`the debug levels you chose could not be saved in the org${lvWr && lvWr.raw && lvWr.raw.error ? ` (${lvWr.raw.error})` : ''}, so the trace was not started: it would have run on the old levels. Check in Setup, Debug Logs that your user may edit debug levels (if not, ask an administrator), then press Start Trace again`);
         }

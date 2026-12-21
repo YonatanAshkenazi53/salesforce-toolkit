@@ -159,13 +159,15 @@ function sftkFlowReachable(metadata) {
 function sftkFlowKeepRefusal(pv, pvO) {
   if (!pv || pv.swap) return '';
   const emptied = pv.emptied || [];
+  // the outcome as a whole can go: the dialog offers that way, whatever the plain way can or cannot take out
+  // (review 2026-12-21: this was looked at only after the "nothing to take out" refusal, which hid a way that works)
+  if (pvO && !pvO.empty && !(pvO.emptied || []).length) return '';
   if (!(pv.removed || []).length) {
     const rem = pv.remaining || [];
     const where = [...new Set(rem.map(e => `${e.kind || 'element'} "${e.label || e.name || '?'}"`))];
     return `the flow rests on the field in ${where.length ? `${where.slice(0, 3).join(', ')}${where.length > 3 ? ` and ${where.length - 3} more` : ''}` : 'its active version'}, and that cannot be taken out automatically (an outcome that tests the field alone, a filter, or a formula). Use Delete versions · flow off, pick a replacement field for Replace, or change the flow in Flow Builder and scan again`;
   }
   if (!emptied.length) return '';
-  if (pvO && !pvO.empty && !(pvO.emptied || []).length) return '';   // the outcome as a whole can go: the dialog offers that way
   const names = emptied.slice(0, 3).map(e => `${e.kind} "${e.label || e.name || '?'}"`).join(', ');
   return `taking the field out leaves ${names} with nothing in it, and Salesforce refuses a version like that. Use Delete versions · flow off, pick a replacement field for Replace, or change the flow in Flow Builder and scan again`;
 }

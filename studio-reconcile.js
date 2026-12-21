@@ -2938,7 +2938,9 @@ async function runReconcile(profile, objType, buckets, opts) {
   const _vp = opts && opts.rulePause && (opts.rulePause.rules || []).length ? opts.rulePause : null;
   // 🔁 duplicate rules bypassed per object (the ⏸ panel, 2026-11-08): opts.dupePause =
   // { objects, rules, kept } — listed in the same confirmation; the engine gets the objects.
+  // _dpOn: the bypass covers at least one object (a choice that keeps every rule bypasses nothing — review 2026-12-21)
   const _dp = opts && opts.dupePause && ((opts.dupePause.rules || []).length || (opts.dupePause.kept || []).length || opts.dupePause.objects === null) ? opts.dupePause : null;
+  const _dpOn = !!_dp && (_dp.objects === null || !Array.isArray(_dp.objects) || _dp.objects.length > 0);
   // …and the same choice for this page's own updates in the target (overwrite, relink) — see sftkRecDupFields.
   const _dupFields = sftkRecDupFields(profile, _dp);
   // 🧪 DRY RUN (1.1): the same run, but every insert goes to the engine in
@@ -3365,7 +3367,7 @@ async function runReconcile(profile, objType, buckets, opts) {
     const bodyHtml = `
       <div class="ds-rec-plan">
         <div class="ds-rec-plan-hdr">What is checked</div>
-        <div class="ds-dryrun-lead">The real records, against every validation rule, trigger${_dp ? ' and flow' : ', flow and duplicate rule'} of <strong>${esc(orgLabel(profile.targetOrg))}</strong>${probePauseN ? ', except the ones you ticked in the Automation panel (listed below)' : ''}.${_dp ? ` ${sftkProbeDupLine(_dp)}` : ''}</div>
+        <div class="ds-dryrun-lead">The real records, against every validation rule, trigger${_dpOn ? ' and flow' : ', flow and duplicate rule'} of <strong>${esc(orgLabel(profile.targetOrg))}</strong>${probePauseN ? ', except the ones you ticked in the Automation panel (listed below)' : ''}.${_dpOn ? ` ${sftkProbeDupLine(_dp)}` : ''}</div>
         ${(insLines.length || updLines.length) ? insLines.map(l => `<div class="ds-rec-plan-line">Insert ${esc(l)}</div>`).join('') + updLines.map(l => `<div class="ds-rec-plan-line">Update ${esc(l)}</div>`).join('') : '<div class="ds-rec-plan-line">nothing — no insert or update is selected</div>'}
       </div>
       ${plainBlock}
@@ -4716,7 +4718,7 @@ async function runReconcile(profile, objType, buckets, opts) {
     // the result as one table, the step-by-step log folded under it (owner 2026-11-23). The headline counts the
     // same records as the table: a stopped run named fewer "selected" than its own objects added up to
     const ptab = sftkProbeTable(probeAgg, probeExpected, probeUpd);
-    const pv = sftkProbeVerdict(pt, { incomplete: probeIncomplete, net: netStop, selected: Math.max(ptab.total.inRun, treePushIds.length + groupATotal + childActs.reduce((t, a) => t + a.groupB.length, 0) + bringN) });
+    const pv = sftkProbeVerdict(pt, { incomplete: probeIncomplete, net: netStop, selected: Math.max(ptab.total.inRun, new Set(treePushIds).size + sftkRecUniqueInserts(objType, treePushIds, childActs).childTotal + bringN) });   // each record once, as the table counts it (review 2026-12-21)
     const verdict = pv.verdict;
     closeRunView();
     log(runStatus === 'success' ? '✅' : runStatus === 'partial' ? '⚠' : '❌', `🧪 ${pv.head}: ${verdict}. Nothing was written${stoppedWhy ? ' — stopped before every object was checked' : ''}.${pv.why}`, runStatus === 'success' ? '' : 'ds-prog-err');

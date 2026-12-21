@@ -23,6 +23,9 @@ describe('Remove on a flow, known before the click', () => {
   it('it can work, or nothing is known: no refusal', () => {
     expect(refusal({ removed: [{}], emptied: [] }, null)).toBe('');
     expect(refusal({ removed: [{}], emptied: [{ kind: 'Decision', label: 'X' }] }, { empty: false, emptied: [] })).toBe('');   // the outcomes way stands
+    // review 2026-12-21: the plain way takes nothing out, the outcome as a whole can go — the button stays
+    expect(refusal({ removed: [], emptied: [], remaining: [{ kind: 'Decision', label: 'X' }] }, { empty: false, emptied: [] })).toBe('');
+    expect(refusal({ removed: [], emptied: [], remaining: [{ kind: 'Decision', label: 'X' }] }, { empty: true, emptied: [] })).not.toBe('');
     expect(refusal(null, null)).toBe('');
     expect(refusal({ swap: true, removed: [], emptied: [] }, null)).toBe('');
   });
