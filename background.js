@@ -1070,7 +1070,7 @@ function sftkPiiPatternListV2() {
     { id: 'date-shift', label: 'Date moved 1–180 days', sample: '1984-03-21 → 1984-07-02',
       caveat: 'For birthdays and other personal dates: the age bracket survives, the exact day does not. Deterministic per value.' },
     { id: 'scrub', label: 'Free text: replace what looks like PII', sample: 'call 052-8461930 → call 053-2917403',
-      caveat: 'E-mails, phones, cards, IBANs, SSNs and Israeli IDs found inside the text are each replaced by a blended value of the same kind; the rest of the text stays. A name or an address written in prose is NOT found — use Null for text that may hold those.' },
+      caveat: 'E-mails, phones, cards, IBANs, SSNs and Israeli IDs found inside the text are each replaced by a blended value of the same kind; the rest of the text stays. What the same record holds in its other blended fields is replaced too, with the value that field was given: a note that says "Call Dana" beside a first name blended to Frank reads "Call Frank". Another person\'s name, or an address written in prose, is NOT found — use Null for text that may hold those.' },
   ];
 }
 
@@ -1209,6 +1209,43 @@ async function sftkPiiScrubText(text, salt, fieldDesc) {
   const max = (fieldDesc && typeof fieldDesc.length === 'number' && fieldDesc.length > 0) ? fieldDesc.length : null;
   if (max !== null && out.length > max) out = out.slice(0, max);
   return { text: out, replaced };
+}
+
+// THE RECORD'S OWN VALUES INSIDE ITS FREE TEXT (owner 2026-12-21: "We must ensure both pii and dry run are accurate";
+// read back live the same day: a note said "Call Dana at ..." beside a first name blended to another one, and
+// "Tax ID 98-7654321" beside a Tax ID field that was blended - the scrub knows e-mails, phones, cards, IBANs, SSNs and
+// Israeli IDs by their shape, and a name or a number of another shape has none). A free-text field with the scrub
+// treatment now also loses what the SAME record holds in its other blended fields: each place the text repeats such
+// a source value takes the value that field was given, so the note and the field agree.
+//   pairs = [{ src, to }] - a blended field's source value and what was written for it ('' when it was emptied)
+// A value of letters only is replaced as a whole word, capital letters ignored, from 3 letters up ("Dana", never the
+// "dana" inside "Danann"). A value with digits is found with or without its spaces, dashes and dots ("4242 4242 4242
+// 4242" for 4242424242424242), from 5 letters-and-digits up. An e-mail is found as written, capitals ignored.
+// sftkPiiOwnMark puts a mark where each one stood (so the scrub that follows cannot blend the new value again) and
+// sftkPiiOwnFill writes the values in. PURE.
+function sftkPiiOwnMark(text, pairs) {
+  let s = String(text == null ? '' : text);
+  const fills = [];
+  const esc = x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const list = (pairs || [])
+    .map(p => ({ src: String(p && p.src != null ? p.src : '').trim(), to: String(p && p.to != null ? p.to : '') }))
+    .filter(p => p.src && p.src !== p.to)
+    .sort((a, b) => b.src.length - a.src.length);   // the longer value first: a full name before the first name inside it
+  for (const p of list) {
+    const alnum = p.src.replace(/[^\p{L}\p{N}]/gu, '');
+    let re = null;
+    if (p.src.indexOf('@') > 0) re = new RegExp(esc(p.src), 'giu');
+    else if (!/\p{N}/u.test(p.src)) { if (alnum.length >= 3) re = new RegExp('(?<![\\p{L}\\p{N}])' + esc(p.src).replace(/\s+/g, '\\s+') + '(?![\\p{L}\\p{N}])', 'giu'); }
+    else if (alnum.length >= 5) re = new RegExp('(?<![\\p{L}\\p{N}])' + [...alnum].map(esc).join('[\\s.\\-()/]{0,2}') + '(?![\\p{L}\\p{N}])', 'giu');
+    if (!re) continue;
+    s = s.replace(re, () => { fills.push(p.to); return '\uE000' + (fills.length - 1) + '\uE001'; });
+  }
+  return { text: s, fills };
+}
+function sftkPiiOwnFill(text, fills, max) {
+  let out = String(text == null ? '' : text).replace(/\uE000(\d+)\uE001/g, (m, i) => ((fills || [])[Number(i)] == null ? '' : String(fills[Number(i)])));
+  if (typeof max === 'number' && max > 0 && out.length > max) out = out.slice(0, max);
+  return out;
 }
 
 // The describe a covered field is blended against, fitted to the TARGET field
@@ -1645,6 +1682,35 @@ async function sftkPiiMaskRows(recs, objectApi, rules, salt, cache, reg, plain) 
       else if (v === null || v === undefined || v === '') bf.blank++;
       else bf.unchanged++;
       row[fn] = res;
+    }
+    // the record's own blended values inside its scrubbed free text (see sftkPiiOwnMark)
+    if (r && typeof sftkPiiOwnMark === 'function') {
+      for (const fn of fields) {
+        const rl = rules[fn].rule, v = r[fn];
+        if (!rl || rl.strategy !== 'pattern' || rl.pattern !== 'scrub' || typeof v !== 'string' || !v) continue;
+        const pairs = [];
+        for (const o of fields) {
+          if (o === fn) continue;
+          const orl = rules[o].rule, sv = r[o], was = row[o];
+          if (!was || was.action === 'kept' || sv === null || sv === undefined || sv === '') continue;
+          if (orl && orl.strategy === 'pattern' && orl.pattern === 'scrub') continue;
+          if (typeof sv !== 'string' && typeof sv !== 'number') continue;
+          if (typeof sv === 'string' && /^\d{4}-\d{2}-\d{2}/.test(sv)) continue;   // a date is written many ways: not searched
+          pairs.push({ src: sv, to: was.value === null || was.value === undefined ? '' : was.value });
+        }
+        if (!pairs.length) continue;
+        const marked = sftkPiiOwnMark(v, pairs);
+        if (!marked.fills.length) continue;
+        const again = await sftkPiiMaskValue(marked.text, rules[fn].desc, salt, rl, null);
+        const d = rules[fn].desc, max = (d && typeof d.length === 'number' && d.length > 0) ? d.length : null;
+        const before = row[fn];
+        row[fn] = { value: sftkPiiOwnFill(again.value, marked.fills, max), action: 'hashed', replaced: (again.replaced || 0) + marked.fills.length };
+        if (before && before.action !== 'hashed') {   // it read "unchanged": now it is blended
+          counts.hashed++;
+          const bf = byField[fn];
+          if (bf) { bf.blended++; if (bf.unchanged > 0) bf.unchanged--; }
+        }
+      }
     }
     rows.push(row);
   }
