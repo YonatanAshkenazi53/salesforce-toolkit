@@ -313,7 +313,7 @@ describe('wiring', () => {
     expect(flow).toMatch(/sftkHistoryBegin\(\{ tool: 'Merge'/);
     expect(flow).toMatch(/undo: \{ none: 'a merge cannot be undone/);
     expect(flow).toMatch(/sftkForgetPairs/);
-    expect(flow).toMatch(/await _depRescan\(p, sftkDeployChangeFrom\(p\.tree, opts\.obj\)\)/);   // its own object and what hangs under it (2026-12-22)
+    expect(flow).toMatch(/if \(opts\.rescan !== false\) await _depRescan\(p\);/);   // the whole deployment: a merge moves the lookups of other objects too (review 2026-12-22)
     expect(flow).not.toMatch(/sendBg\s*\(/);   // the page hands the transport over; it never calls the background itself
   });
   it('the background runs Apex through executeAnonymous and treats it as a write at the read-only gate', () => {

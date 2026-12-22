@@ -45,7 +45,7 @@ describe('the sweep is asked for, never automatic', () => {
     expect(FC).toContain("eid('fcRptCancel')?.addEventListener('click', () => { _rptScan = null; renderReportScan(); });");
   });
   it('another field forgets the sweep; a rescan of the same field reads its finds again (2026-12-21)', () => {
-    expect(FC).toContain('_rptScan = rptKeep.scan; _orgSweep = null; _rtScanned = null; _everyNote = \'\';\n      _lastScan = { deps: [...deps, ...flexiHits, ...rtHits, ...supHits, ...rptKeep.rows], fieldId, scope, unread: scanUnread };');   // the scan remembers its scope (2026-11-05)
+    expect(FC).toContain('_rptScan = rptKeep.scan; _orgSweep = null; _rtScanned = null; _everyNote = \'\';\n      _lastScan = { deps: [...deps, ...flexiHits, ...rtHits, ...supHits, ...rptKeep.rows], fieldId, scope, unread: scanUnread, subj: _fcSubject() };');   // the scan remembers its scope (2026-11-05)
     expect(FC).toContain('_rptScan = null; _lastScan = null; _orgSweep = null;');   // + the whole-org sweep (2026-11-08)
   });
 });

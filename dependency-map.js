@@ -690,6 +690,10 @@ function depBatchApply(chunk, items) {
 // PURE. The honest verdict for a whole run. `complete` is decided by ITEM
 // coverage, never by "every chunk was dispatched" — a run whose batches all
 // went out but three of which came back as batchError has NOT covered the org.
+// PURE. Does the list hold a version the map never read?
+function depMapHasUnread(flows, scanned) {
+  return (Array.isArray(flows) ? flows : []).some(f => f && f.Id && !scanned.has(f.Id));
+}
 function depScanOutcome(total, covered, stopped) {
   const t = Math.max(0, Math.floor(Number(total) || 0));
   const c = Math.min(t, Math.max(0, Math.floor(Number(covered) || 0)));
@@ -1266,8 +1270,11 @@ const DependencyMap = (() => {
   }
 
   async function buildDependencyMap(flows, orgUrl, sid, progressCallback) {
-    if (metadataFetched) return dependencyMap;
+    // A complete map is opened again when the list holds a version it never read (a Draft a restore just created):
+    // the map stayed "complete" without it, so the delete check and the tree backup missed its subflows (review 2026-12-22)
+    if (metadataFetched && !depMapHasUnread(flows, _scannedIds)) return dependencyMap;
     if (fetchInProgress) return dependencyMap;
+    metadataFetched = false;
     fetchInProgress = true;
     // Claim this run. If reset() is called again (e.g. loadFlows re-runs on an
     // org switch), _runToken changes and this scan stops — so a stale scan
@@ -2287,6 +2294,13 @@ const DependencyMap = (() => {
   }
   let _fbOrgsAll = [];
 
+  // ↩ Undo of a switch, pressed in History: the open table is read again (it kept showing the switched state, and
+  // its OFF button counts only the rows it shows as ON — review 2026-12-22)
+  if (typeof document !== 'undefined' && document.addEventListener) document.addEventListener('sftk:history-undone', ev => {
+    if (!ev || !ev.detail || ev.detail.tool !== 'Flow switches' || !_fbState) return;
+    const mount = document.querySelector('#depFbBody') && document.querySelector('#depFbBody').closest('#depToolPanel, #flowToolHost');
+    if (mount) loadFlowBulk(mount);
+  });
   async function loadFlowBulk(mount) {
     const picked = _fbOrgsAll.filter(Boolean);
     const body = mount.querySelector('#depFbBody');
@@ -2642,6 +2656,7 @@ const DependencyMap = (() => {
     _fbBusy = true;
     const report = [];
     const okNamesAll = new Set(), badNamesAll = new Set();   // across the ticked orgs (review 2026-12-21)
+    let notOk = 0;    // switches that did not end confirmed, refused ones included: a call that timed out may still have landed
     let unsure = 0;   // switches Salesforce accepted that the re-read did not confirm: only then is the table not to be relied on
     for (const { org, plan } of perOrg) {
       // The one write discipline (sftk-write.js): every switch is a write +
@@ -2687,6 +2702,7 @@ const DependencyMap = (() => {
       });
       const done = plan.jobs.filter((j, k) => batch.results[k] && batch.results[k].ok);
       unsure += batch.results.filter(r => r && r.accepted && !r.ok).length;
+      notOk += batch.results.filter(r => !r || !r.ok).length;
       // the table takes the state the re-read confirmed, for the switched flows only (2026-12-22)
       if (_fbState && done.length) {
         _fbState.rowsByOrg[org.key] = sftkFlowBulkApplyDone(_fbState.rowsByOrg[org.key], done, wantOn, activeIdBy);
@@ -2752,7 +2768,7 @@ const DependencyMap = (() => {
       <div class="dep-blast-sec"${report.some(r => r.includes('❌')) ? ' style="border-left:3px solid var(--warn,#d97706);padding-left:8px"' : ''}>
         ${report.join('<br>')}<br>
         <span style="opacity:.75">Recorded in History (top bar), where ↩ Undo switches them back. ${unsure ? `${unsure} switch${unsure === 1 ? ' was' : 'es were'} accepted and not confirmed, so the table may not show what the org holds —` : 'The table above shows the new state of the switched flows.'}</span>
-        ${unsure ? '<button class="btn-small" id="depFbReload">↻ Reload the fresh state</button>' : ''}
+        ${(unsure || notOk) ? '<button class="btn-small" id="depFbReload">↻ Reload the fresh state</button>' : ''}
       </div>`;
     out.querySelector('#depFbReload')?.addEventListener('click', () => {
       // the panel lives in #depToolPanel (Dependencies view) or #flowToolHost (the Switches view, 2026-10-17)

@@ -19,12 +19,15 @@ describe('Deploy page: a merge or a remembered decision reads back its own objec
     expect(sftkDeployChangeFrom(tree, '')).toBeUndefined();
     expect(sftkDeployChangeFrom(tree, 'Lead')).toBeUndefined();
   });
-  it('no merge or decision path is left with a whole-deployment read', () => {
+  // review 2026-12-22: a merge deletes records and moves the lookups of other objects, and its History entry made the
+  // page read everything again anyway, after the part: a merge reads the whole deployment, once
+  it('a remembered decision or a pairing reads its object; a merge reads the whole deployment', () => {
     const D = src('studio-deploy.js');
-    expect(D).toContain('if (opts.rescan !== false) await _depRescan(p, sftkDeployChangeFrom(p.tree, opts.obj));');
-    expect(D.match(/await _depRescan\(p, sftkDeployChangeFrom\(p\.tree, isRoot \? '' : cur\.obj\)\);/g)).toHaveLength(2);
-    expect(D).toContain('await _depRescan(p, sftkDeployChangeFrom(p.tree, opt(hit.b).obj)); }');
-    expect(D).not.toMatch(/^\s*await _depRescan\(p\);\s*$/m);
+    expect(D).toContain('if (opts.rescan !== false) await _depRescan(p);');
+    expect(D.match(/await _depRescan\(p, sftkDeployChangeFrom\(p\.tree, isRoot \? '' : cur\.obj\)\);/g)).toHaveLength(1);
+    expect(D).toContain("'success', 6000); await _depRescan(p); }");
+    expect(D.match(/await _depRescan\(p, sftkDeployChangeFrom\(full\.tree, obj\)\);/g)).toHaveLength(2);   // pair and take-back: every place of the object
+    expect(D).not.toContain("atU.pathKey !== '' ? { from: [atU.pathKey] }");
   });
 });
 
@@ -91,7 +94,7 @@ describe('Flow switches: the table takes the confirmed state', () => {
   });
   it('Reload is offered only when a switch was accepted and not confirmed', () => {
     const D = src('dependency-map.js');
-    expect(D).toContain("${unsure ? '<button class=\"btn-small\" id=\"depFbReload\">↻ Reload the fresh state</button>' : ''}");
+    expect(D).toContain("${(unsure || notOk) ? '<button class=\"btn-small\" id=\"depFbReload\">↻ Reload the fresh state</button>' : ''}");
     expect(D).not.toContain('This table is now stale');
     expect(D).toContain('renderFlowBulkMatrix(fbBody);');
   });
@@ -146,7 +149,7 @@ describe('Lightning Pages: an assignment change keeps the rows of every other ob
   });
   it('no write path throws the whole scan away when it knows its object', () => {
     const L = src('lightning-pages.js');
-    expect(L.match(/_wswInvalidate\(ctx && ctx\.sobject, /g)).toHaveLength(3);
+    expect(L.match(/_wswInvalidate\(ctx && ctx\.sobject, /g)).toHaveLength(6);   // before each write and again after it
     const fn = L.slice(L.indexOf('function _wswInvalidate('), L.indexOf('function _wswInvalidate(') + 700);
     expect(fn).toContain('if (!have || !sobject) { _wswKeep = null; _wswDirty = new Set(); return; }');
     expect(L).toContain('if (_wswGen === genAtStart) { _wswScan = out; _wswKeep = null; _wswDirty = new Set(); }');

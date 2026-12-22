@@ -67,7 +67,7 @@ describe('the merge reports how it went; both sides run one after the other with
     expect(flow).toContain('if (!choice) return null;');
     expect(flow).toContain('if (!ok) return null;');
     expect(flow).not.toMatch(/return showToast\(/);
-    expect(flow).toContain('if (opts.rescan !== false) await _depRescan(p, sftkDeployChangeFrom(p.tree, opts.obj));');
+    expect(flow).toContain('if (opts.rescan !== false) await _depRescan(p);');
     expect(flow).toContain('return !!(res && res.ok);');
   });
   it('"both": the source copies first, a cancelled first merge stops, then the target copies, then one re-read', () => {
@@ -75,8 +75,8 @@ describe('the merge reports how it went; both sides run one after the other with
     expect(wire).toContain("const a = await _depMergeCopies(p, 'src', name, srcIds, { rescan: false });");
     expect(wire).toContain('if (a === null) return;');
     expect(wire).toContain("await _depMergeCopies(p, 'tgt', name, tgtIds, { rescan: false });");
-    expect(wire.indexOf("'tgt', name, tgtIds")).toBeLessThan(wire.indexOf("await _depRescan(p, sftkDeployChangeFrom(p.tree, isRoot ? '' : cur.obj));"));
-    expect(wire.match(/await _depRescan\(p, sftkDeployChangeFrom\(p\.tree, isRoot \? '' : cur\.obj\)\);/g).length).toBe(1);
+    expect(wire.indexOf("'tgt', name, tgtIds")).toBeLessThan(wire.indexOf('await _depRescan(p);', wire.indexOf("'tgt', name, tgtIds")));
+    expect(wire.slice(wire.indexOf("'tgt', name, tgtIds")).split('}));')[0]).toContain('await _depRescan(p);');   // the merge of both sides reads the whole deployment, once
   });
 });
 

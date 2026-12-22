@@ -1115,7 +1115,7 @@ async function fetchAllMetadataSilently(loadOrgUrl, loadSid) {
 // The one place a scan is started. Cancellable, resumable, and it never claims
 // completion it didn't reach — metadataScanState ends 'done' only if the pool
 // actually drained.
-async function runDependencyScan(loadOrgUrl, loadSid) {
+async function runDependencyScan(loadOrgUrl, loadSid, again) {
   loadOrgUrl = loadOrgUrl || orgUrl;
   loadSid    = loadSid    || sid;
   if (DependencyMap.getScanStatus().running) return;
@@ -1147,6 +1147,8 @@ async function runDependencyScan(loadOrgUrl, loadSid) {
   // loadFlows, so allFlows and every count below now describe a DIFFERENT org.
   // Whichever load owns the new org owns the UI too.
   if (st.running || orgUrl !== loadOrgUrl) return;
+  // a version that joined the list while this scan ran (a restore): read it too, once
+  if (st.complete && !again && DependencyMap.pendingCount(allFlows) > 0) return runDependencyScan(loadOrgUrl, loadSid, true);
 
   showScanProgress(false);
   metadataScanState = st.complete ? 'done' : 'partial';

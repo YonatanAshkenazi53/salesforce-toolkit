@@ -3115,6 +3115,7 @@ const LightningPages = (() => {
         }
       }
     } finally {
+      _wswInvalidate(ctx && ctx.sobject, [page && page.Id]);    // again once the write is over: a scan begun while it ran read the old assignment (review 2026-12-22)
       await sftkHistoryEnd(j, { undo: undoSteps.filter(Boolean).length
         ? { steps: undoSteps.filter(Boolean), note: 'App and profile assignments are not part of this undo — remove them with ✕ on the page.' }
         : { none: done.length ? 'an app or profile assignment is taken back on the page itself: open it here and press ✕ on the assignment (an automatic undo would have to write the app’s whole definition back and could overwrite changes made since)' : 'nothing was confirmed changed, so there is nothing to undo' } });
@@ -3208,6 +3209,7 @@ const LightningPages = (() => {
         }
       }
     } finally {
+      _wswInvalidate(ctx && ctx.sobject, [page && page.Id]);    // again once the write is over (see doAdd)
       await sftkHistoryEnd(j, { undo: undoSteps.filter(Boolean).length
         ? { steps: undoSteps.filter(Boolean), note: 'App and profile assignments are not part of this undo — add them again from the page.' }
         : { none: done.length ? 'an app or profile assignment is put back on the page itself: open it here and add it again (an automatic undo would have to write the app’s whole definition back and could overwrite changes made since)' : 'nothing was confirmed changed, so there is nothing to undo' } });
@@ -3478,6 +3480,7 @@ const LightningPages = (() => {
         }
       }
     } finally {
+      _wswInvalidate(ctx && ctx.sobject, [page && page.Id, newPage && newPage.Id]);    // again once the move is over (see doAdd)
       await sftkHistoryEnd(j2, { undo: undoSteps.filter(Boolean).length
         ? { steps: undoSteps.filter(Boolean), note: 'App and profile assignments are not part of this undo — assign them to the original again from its page.' }
         : { none: done.length ? 'app and profile assignments are handed back on the original page itself: open it here and assign them again' : 'nothing was confirmed changed, so there is nothing to undo' } });

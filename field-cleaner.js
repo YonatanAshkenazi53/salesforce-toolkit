@@ -471,6 +471,14 @@ function fcUndoFlowApi(entry) {
   }
   return '';
 }
+// PURE. Was this History entry a 🗑 Delete of the component (not a ✂ Remove or ⇄ Replace inside it)?
+function fcUndoWasDelete(entry) {
+  return /^\s*\ud83d\uddd1/.test(String((entry && entry.title) || ''));
+}
+// PURE. Is the scan on the page the scan of this subject (Object.Field)? A scan with no subject is an older one: yes.
+function fcUndoScanIsOf(scan, subj) {
+  return !!scan && (!scan.subj || scan.subj === subj);
+}
 function fcUndoFlowCandidates(vers, old) {
   const list = Array.isArray(vers) ? vers.filter(v => v && v.Id) : [];
   const was = old && typeof old.has === 'function' ? old : new Set();
@@ -2025,6 +2033,9 @@ const FieldCleaner = (() => {
   function selectField(field) {
     if (_subjectBusy()) return;   // see selectObject
     _selField = field;
+    // what the last scan held is of the field picked before: an ↩ Undo pressed now drew that field's list, and its
+    // Delete, under this field's name, and a report scan of that field read as this one's (review 2026-12-22)
+    _rptScan = null; _lastScan = null; _orgSweep = null; _rtScanned = null; _everyNote = ''; _flowCards = [];
     // the lists under the results are about the picked field (owner 2026-11-16): they follow the pick
     try { if (typeof renderSnapshotLog === 'function') renderSnapshotLog(); } catch (_) { /* a view */ }
 
@@ -2857,7 +2868,7 @@ const FieldCleaner = (() => {
       const rptKeep = typeof _rptRecheck !== 'function' ? { scan: null, rows: [] } : await _rptRecheck(_rptScan, _selObj.api, _selField.api, [...deps, ...flexiHits, ...rtHits, ...supHits]);
       if (gen !== _orgGen) return;
       _rptScan = rptKeep.scan; _orgSweep = null; _rtScanned = null; _everyNote = '';
-      _lastScan = { deps: [...deps, ...flexiHits, ...rtHits, ...supHits, ...rptKeep.rows], fieldId, scope, unread: scanUnread };
+      _lastScan = { deps: [...deps, ...flexiHits, ...rtHits, ...supHits, ...rptKeep.rows], fieldId, scope, unread: scanUnread, subj: _fcSubject() };
       await renderResults(_lastScan.deps, fieldId);
     } catch (e) {
       if (gen !== _orgGen) return;   // the old org's scan failing on the switch says nothing about the new org
@@ -6293,6 +6304,7 @@ const FieldCleaner = (() => {
     const full = () => { if (btn && !btn.disabled && subj === _fcSubject()) btn.click(); };
     const scan = _lastScan, ids = (rowIds || []).map(x => String(x || ''));
     if (!scan || !ids.length || ids.some(x => !x) || !_selObj || !_selField) return full();
+    if (!fcUndoScanIsOf(scan, subj)) return full();          // the scan on the page is of another field
     const gone = scan.gone || new Map(), want = [...new Set(ids)];
     const flows = [], back = [], reopened = new Set();
     const apiOf = id => fcUndoFlowApi((entries || []).find(e => e && String(e.row || '') === id));
@@ -6303,7 +6315,8 @@ const FieldCleaner = (() => {
       else if (g && g.dep.MetadataComponentType === 'Flow') {
         const same = [...gone.entries()].filter(([, v]) => v.dep.MetadataComponentType === 'Flow' && v.defId && v.defId === g.defId);
         flows.push({ name: g.dep.MetadataComponentName, oldIds: same.map(([k]) => k), api: apiOf(id), defId: g.defId, like: g.dep });
-      } else if (scan.deps.some(d => String(d.MetadataComponentId) === id)) reopened.add(id);
+      } else if ((entries || []).some(e => e && String(e.row || '') === id && fcUndoWasDelete(e))) return full();   // deployed again = a new id: the list is read
+      else if (scan.deps.some(d => String(d.MetadataComponentId) === id)) reopened.add(id);
       else if (g) { back.push(g.dep); reopened.add(id); }
       else return full();                                    // a row this scan never listed
     }
@@ -6331,6 +6344,7 @@ const FieldCleaner = (() => {
     if (scan.preSwap) scan.preSwap = null;                   // worked out again for the rows as they are now
     // the rows that stay done keep their line and their ↩ Undo: the same nodes go back in after the redraw
     const keep = [...document.querySelectorAll('#fcResults .fc-item-fixed')].filter(n => !reopened.has(n.id.replace(/^fcItem_/, '')));
+    scan.ask = null; scan.askSeq = (scan.askSeq || 0) + 1;   // Salesforce is asked again: its last answer was about the list before the undo
     await renderResults(scan.deps, scan.fieldId);
     if (_lastScan !== scan) return;
     for (const n of keep) { const at = eid(n.id); if (at && at !== n) at.replaceWith(n); }
@@ -6342,7 +6356,7 @@ const FieldCleaner = (() => {
     checkEnableDelete();
     const freshIds = new Set(fresh.map(d => String(d.MetadataComponentId)));
     for (const c of _flowCards.filter(c => freshIds.has(c.primaryId))) await _preflightFlow(scan, c, _selObj.api, _selField.api);
-    if (_lastScan === scan && scan.preDone) _preflightSwap();
+    if (_lastScan === scan && scan.preDone) { scan.preSwap = null; _preflightSwap(); }   // a run begun by the redraw did not hold the new version
   }
   async function undoRow(componentId, btn) {
     if (_walkRunning) { appendInlineError(componentId, _UNDO_WAIT); return; }
@@ -10004,7 +10018,7 @@ const FieldCleaner = (() => {
   async function askSalesforce(opts) {
     const box0 = eid('fcAskBox');
     if (!box0 || !_selObj || !_selField || _askBusy) return;
-    const obj = _selObj.api, field = _selField.api, scan = _lastScan;
+    const obj = _selObj.api, field = _selField.api, scan = _lastScan, seq = (scan && scan.askSeq) || 0;
     _askBusy = true;
     box0.hidden = false; box0.className = 'fc-ask-box fc-ask-asking';
     box0.innerHTML = `<div class="fc-ask-head">⏳ Asking Salesforce whether it would accept the delete… <span class="fc-ask-at">a check only · nothing is deleted</span>${_ASK_AGAIN.replace('id="fcAskBtn"', 'id="fcAskBtn" disabled')}</div>`;
@@ -10036,6 +10050,7 @@ const FieldCleaner = (() => {
       }
     } catch (_) { /* the box keeps Salesforce's own lines */ }
     if (!_selField || _selField.api !== field || _lastScan !== scan) return;
+    if (scan && ((scan.askSeq || 0) !== seq)) { _autoAsk(); return; }   // an ↩ Undo changed the list while Salesforce answered: asked again
     if (scan) scan.ask = ask;
     // whatever Salesforce names and the list lacks becomes a row of the list
     let joined = 0;

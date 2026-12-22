@@ -509,8 +509,7 @@ async function _depDupFix(b) {
     b.remove(); if (pairBtn) _depDupFixKeep(pairBtn);
     // only the object of the pairing and the objects under it are read again; a pairing in the root moves every
     // child, so then the whole deployment is (2026-12-21: a deployment of many objects was read whole for one pair)
-    const atU = sftkRunNodeOf(full.tree, obj);
-    await _depRescan(p, atU && atU.pathKey !== '' ? { from: [atU.pathKey] } : undefined);
+    await _depRescan(p, sftkDeployChangeFrom(full.tree, obj));   // every place of the object in the tree, not the first
     showToast(`The pairing was taken back and both orgs were read again: ${srcIds.length === 1 ? 'the record is' : 'the records are'} listed as before the pairing${back.relearn.length ? ' (an answer this deployment remembered before it is remembered again)' : ', under Insert'}.`, 'success', 9000);
     return;
   }
@@ -540,7 +539,7 @@ async function _depDupFix(b) {
   _depDupFixKeep(b);
   const scanNow = () => { const fp = _profiles.find(x => x.id === full.id) || full; return at ? (at.pathKey === '' ? fp.lastScan : (fp.lastScan && fp.lastScan.children && fp.lastScan.children[at.pathKey])) : null; };
   const readAt = (scanNow() || {}).runAt || '';
-  await _depRescan(p, at && at.pathKey !== '' ? { from: [at.pathKey] } : undefined);
+  await _depRescan(p, sftkDeployChangeFrom(full.tree, obj));   // every place of the object in the tree, not the first
   // look, never assume: a re-read that did not happen, or a scan that still lists the record under Insert, is said
   const after = scanNow(), reread = !!after && !!after.runAt && after.runAt !== readAt && (after.status || 'success') === 'success';
   const still = sftkDupPairLeft(after, kept.map(x => x[0]));
@@ -2352,7 +2351,7 @@ function _depDupBoardWire(p, board) {
       if (r === null) { showToast(`Merge all stopped at ${i} of ${plan.length}${done ? ` — ${done} merged` : ''}.`, 'info', 6000); break; }
       if (r) done++; else failed++;
     }
-    if (done || failed) { showToast(`Merge all: ${done} merged${failed ? `, ${failed} failed (they stay listed: merge those one by one to see why)` : ''} — reading both orgs again…`, failed ? 'warning' : 'success', 6000); await _depRescan(p, sftkDeployChangeFrom(p.tree, opt(hit.b).obj)); }
+    if (done || failed) { showToast(`Merge all: ${done} merged${failed ? `, ${failed} failed (they stay listed: merge those one by one to see why)` : ''} — reading both orgs again…`, failed ? 'warning' : 'success', 6000); await _depRescan(p); }
   }));
 }
 
@@ -2820,7 +2819,9 @@ async function _depMergeCopies(p, side, name, ids, opts = {}) {
   }
   for (const id of gone) _depAmbPick.delete(id);
   showToast(res.text, res.ok ? 'success' : 'error', res.ok ? 7000 : 12000);
-  if (opts.rescan !== false) await _depRescan(p, sftkDeployChangeFrom(p.tree, opts.obj));
+  // a merge is read whole: it deletes records and moves the lookups of OTHER objects to the kept one (a Case of a
+  // sibling object pointing at the merged Contact), so the lists beside this one changed too (review 2026-12-22)
+  if (opts.rescan !== false) await _depRescan(p);
   return !!(res && res.ok);
 }
 
@@ -3313,7 +3314,7 @@ function _depPaintList(p, scan, cur, s, tabDef, opts) {
     const a = await _depMergeCopies(p, 'src', name, srcIds, { rescan: false });
     if (a === null) return;
     await _depMergeCopies(p, 'tgt', name, tgtIds, { rescan: false });
-    await _depRescan(p, sftkDeployChangeFrom(p.tree, isRoot ? '' : cur.obj));
+    await _depRescan(p);
   }));
   host.querySelectorAll('[data-dep-amb-one]').forEach(b => b.addEventListener('click', async () => {
     const name = b.dataset.depAmbOne;

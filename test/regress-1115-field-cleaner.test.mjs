@@ -235,7 +235,7 @@ describe('5. runScan across an org switch', () => {
     const eid = () => el;
     const sftkCat = () => '', _scanProgHtml = () => '', _scanProgPaint = () => {}, _scanProgFound = () => {}, _scanMsg = () => {};
     const setInterval = () => 0, clearInterval = () => {};
-    const fcScopeLegs = () => ({}), fcLooksCapped = () => false, fcSoqlLit = s => "'" + s + "'";
+    const _fcSubject = () => 'Account.X__c', fcScopeLegs = () => ({}), fcLooksCapped = () => false, fcSoqlLit = s => "'" + s + "'";
     const sftkFriendlyError = m => ({ message: String(m), hint: '' }), sftkOrgKey = x => x;
     const chrome = { storage: { local: { get: async () => ({}) } } };
     const showScanError = m => painted.push(m);
