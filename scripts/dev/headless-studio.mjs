@@ -60,8 +60,11 @@ try {
 } catch (_) { /* best effort */ }
 log('profile:', PROFILE, process.env.SFTK_KEEP ? '(kept)' : '(deleted on exit)');
 
+// SFTK_HEADED=1: a VISIBLE Chrome window at the top left of the screen, for a recording taken from the screen itself
+// (owner 2026-12-22: "like you record it with windows recorder or something. not fake frames").
+const HEADED = process.env.SFTK_HEADED === '1';
 const chrome = spawn(CHROME, [
-  '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--hide-scrollbars',
+  ...(HEADED ? ['--window-position=0,0', '--disable-infobars', '--disable-session-crashed-bubble', '--hide-crash-restore-bubble'] : ['--headless=new', '--disable-gpu', '--hide-scrollbars']), '--no-first-run', '--no-default-browser-check',
   '--remote-debugging-pipe', '--enable-unsafe-extension-debugging',
   `--user-data-dir=${PROFILE}`, `--window-size=${process.env.SFTK_WINDOW || '1500,1100'}`, 'about:blank'
 ], { stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'] });
