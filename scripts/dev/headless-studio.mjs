@@ -64,7 +64,7 @@ log('profile:', PROFILE, process.env.SFTK_KEEP ? '(kept)' : '(deleted on exit)')
 // (owner 2026-12-22: "like you record it with windows recorder or something. not fake frames").
 const HEADED = process.env.SFTK_HEADED === '1';
 const chrome = spawn(CHROME, [
-  ...(HEADED ? ['--window-position=0,0', '--disable-infobars', '--disable-session-crashed-bubble', '--hide-crash-restore-bubble'] : ['--headless=new', '--disable-gpu', '--hide-scrollbars']), '--no-first-run', '--no-default-browser-check',
+  ...(HEADED ? ['--window-position=0,0', '--disable-infobars', '--disable-session-crashed-bubble', '--hide-crash-restore-bubble', '--allow-browser-signin=false', `--force-device-scale-factor=${process.env.SFTK_SCALE || '1.5'}` /* 1600x900 of page = 2400x1350 real pixels whatever Windows' own scaling is set to */, ...String(process.env.SFTK_CHROME_FLAGS || '').split(' ').filter(Boolean)] : ['--headless=new', '--disable-gpu', '--hide-scrollbars']), '--no-first-run', '--no-default-browser-check',
   '--remote-debugging-pipe', '--enable-unsafe-extension-debugging',
   `--user-data-dir=${PROFILE}`, `--window-size=${process.env.SFTK_WINDOW || '1500,1100'}`, 'about:blank'
 ], { stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'] });
@@ -105,6 +105,8 @@ const h = {
     log('extension loaded:', this.extId, 'from', EXT);
     const t = await send('Target.createTarget', { url: 'about:blank' });
     this.targetId = t.targetId;
+    // a visible window starts with an empty tab of its own: closed, so the tab strip shows only what the script opened
+    if (HEADED) { try { const all = (await send('Target.getTargets')).targetInfos || []; for (const x of all) if (x.type === 'page' && x.targetId !== this.targetId && /^about:blank$|^chrome:\/\/newtab/.test(x.url)) await send('Target.closeTarget', { targetId: x.targetId }); } catch (_) {} }
     const a = await send('Target.attachToTarget', { targetId: this.targetId, flatten: true });
     this.session = a.sessionId;
     await send('Page.enable', {}, this.session);

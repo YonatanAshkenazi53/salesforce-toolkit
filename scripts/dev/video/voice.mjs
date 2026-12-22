@@ -35,7 +35,7 @@ import { pathToFileURL } from 'node:url';
 const _eng = (process.env.VOICE_ENGINE || 'edge').toLowerCase();
 export const ENGINE = _eng === 'sapi' ? 'sapi' : _eng === 'piper' ? 'piper' : _eng === 'azure' ? 'azure' : 'edge';
 export const PIPER_MODEL = process.env.PIPER_MODEL || 'C:/Users/yonas/AppData/Local/piper-voices/en_US-ryan-high.onnx';
-export const VOICE = process.env.VOICE_NAME || (ENGINE === 'edge' || ENGINE === 'azure' ? 'en-US-AndrewNeural' : ENGINE === 'piper' ? basename(PIPER_MODEL).replace(/\.onnx$/i, '') : 'Microsoft David Desktop');
+export const VOICE = process.env.VOICE_NAME || (ENGINE === 'edge' ? 'en-US-BrianMultilingualNeural' /* owner 2026-12-22, picked from five samples */ : ENGINE === 'azure' ? 'en-US-AndrewNeural' : ENGINE === 'piper' ? basename(PIPER_MODEL).replace(/\.onnx$/i, '') : 'Microsoft David Desktop');
 export const RATE = ENGINE === 'edge' || ENGINE === 'azure'
   ? (process.env.RATE && /^[+-]\d+%$/.test(process.env.RATE) ? process.env.RATE : '+0%')
   : ENGINE === 'piper'

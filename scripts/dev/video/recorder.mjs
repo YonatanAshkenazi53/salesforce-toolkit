@@ -13,6 +13,7 @@
 // touches the DISPLAY only, in this throwaway headless profile.
 import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { spawn, execFileSync } from 'node:child_process';
 import { speakOne, voiceSeconds } from './voice.mjs';
 
 export function makeRecorder(h, dir, opts = {}) {
@@ -20,6 +21,66 @@ export function makeRecorder(h, dir, opts = {}) {
   const voiceDir = dir;   // the voice files live beside the sections (compose.mjs looks there too)
   const now = () => Date.now() - state.t0;
   const J = JSON.stringify;
+  // ── SCREEN mode (owner 2026-12-22: "like you record it with windows recorder or something. not fake frames") ──
+  // REC_SCREEN=1 with SFTK_HEADED=1: the picture is the SCREEN itself — the visible Chrome window with its real tab
+  // strip, address bar and mouse pointer — grabbed by ffmpeg (ddagrab) into <section>/screen.mkv. No screencast
+  // frames, no viewport override; the real pointer glides to whatever is clicked. compose-screen.mjs makes the video.
+  const SCREEN = opts.screen !== undefined ? !!opts.screen : process.env.REC_SCREEN === '1';
+  const scr = { ff: null, geo: null, ps: null, at: null, startedAt: 0, stoppedAt: 0 };
+  // the window on the screen, in Chrome's own units (x dpr = real pixels, what the DPI-aware pointer helper takes)
+  const geometry = async () => {
+    const w = (await h.cdp('Browser.getWindowForTarget', { targetId: h.targetId }, null)).bounds;
+    const v = JSON.parse(await h.eval('JSON.stringify({ iw: innerWidth, ih: innerHeight, dpr: devicePixelRatio })'));
+    const b = Math.max(0, (w.width - v.iw) / 2);                    // the invisible resize border, left / right / bottom
+    scr.geo = { left: w.left, top: w.top, width: w.width, height: w.height, dpr: v.dpr, b, cx: w.left + b, cy: w.top + w.height - v.ih - b };
+    return scr.geo;
+  };
+  const cursorTo = async (x, y, ms = 380) => {
+    if (!SCREEN) return;
+    if (!scr.ps) {
+      scr.ps = spawn('powershell', ['-NoProfile', '-Command', "Add-Type -Namespace W -Name U -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool SetCursorPos(int x, int y); [DllImport(\"user32.dll\")] public static extern bool SetProcessDPIAware();'; [W.U]::SetProcessDPIAware() | Out-Null; while (($l = [Console]::In.ReadLine()) -ne $null) { $p = $l.Split(' '); [W.U]::SetCursorPos([int]$p[0], [int]$p[1]) | Out-Null }"], { stdio: ['pipe', 'ignore', 'ignore'] });
+      process.on('exit', () => { try { scr.ps.kill(); } catch (_) {} });
+      await h.sleep(1500);
+    }
+    const from = scr.at || { x: x + 270, y: y + 180 }, n = Math.max(1, Math.round(ms / 16));
+    for (let i = 1; i <= n; i++) {
+      const k = i / n, e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;   // ease in and out
+      try { scr.ps.stdin.write(`${Math.round(from.x + (x - from.x) * e)} ${Math.round(from.y + (y - from.y) * e)}\n`); } catch (_) {}
+      await h.sleep(16);
+    }
+    scr.at = { x, y };
+  };
+  const screenStart = async () => {
+    const g = await geometry();
+    const even = n => Math.floor(n / 2) * 2, inset = Math.ceil(g.b * g.dpr);
+    const X = Math.max(0, Math.round(g.left * g.dpr) + inset), Y = Math.max(0, Math.round(g.top * g.dpr));
+    const W = even(Math.round(g.width * g.dpr) - 2 * inset), H = even(Math.round(g.height * g.dpr) - inset);
+    const file = join(state.dir, 'screen.mkv');
+    h.log('screen:', J(g), `grab ${W}x${H} at ${X},${Y}`);
+    scr.ff = spawn('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', '-stats_period', '0.1', '-progress', 'pipe:1', '-f', 'lavfi', '-i', `ddagrab=framerate=30:draw_mouse=1:offset_x=${X}:offset_y=${Y}:video_size=${W}x${H}`,
+      '-vf', 'hwdownload,format=bgra,format=yuv420p', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '14', '-g', '30', file], { stdio: ['pipe', 'pipe', 'pipe'] });
+    let err = ''; scr.ff.stderr.on('data', d => { err += d; });
+    scr.exited = new Promise(r => scr.ff.on('exit', code => { if (code) h.log('ffmpeg (screen) exit', code, err.slice(-300)); r(code); }));
+    await new Promise((res, rej) => {
+      const to = setTimeout(() => rej(new Error('the screen recorder did not start: ' + err.slice(-300))), 20000);
+      scr.ff.stdout.on('data', d => { if (/frame=\s*[1-9]/.test(String(d))) { clearTimeout(to); res(); } });
+      scr.ff.on('exit', () => { clearTimeout(to); rej(new Error('the screen recorder stopped at once: ' + err.slice(-300))); });
+    });
+    scr.startedAt = Date.now();
+    scr.meta = { file: 'screen.mkv', w: W, h: H, fps: 30 };
+  };
+  const screenStop = async () => {
+    if (!scr.ff) return null;
+    scr.stoppedAt = Date.now();
+    try { scr.ff.stdin.write('q'); scr.ff.stdin.end(); } catch (_) {}
+    await Promise.race([scr.exited, h.sleep(20000)]);
+    scr.ff = null;
+    // where the manifest's zero is in the file: the last picture is the moment of the stop, so the file began
+    // its own length before that (the encoder's start-up is not in it)
+    let dur = 0;
+    try { dur = Number(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', join(state.dir, 'screen.mkv')], { encoding: 'utf8' }).trim()) || 0; } catch (_) {}
+    return { ...scr.meta, duration: dur, lead: dur ? Math.round(state.t0 - (scr.stoppedAt - dur * 1000)) : 0 };
+  };
 
   h.onEvent(m => {
     if (m.method !== 'Page.screencastFrame') return;
@@ -48,7 +109,8 @@ export function makeRecorder(h, dir, opts = {}) {
       try { rmSync(state.dir, { recursive: true, force: true }); } catch (_) {}
       mkdirSync(state.framesDir, { recursive: true });
       state.frames = []; state.cues = []; state.chapters = []; state.fast = []; state.pages = []; state.pointer = []; state.lastPtr = null; state.n = 0;
-      if (!state.sized) {
+      if (SCREEN) { await h.cdp('Page.bringToFront').catch(() => {}); await h.sleep(400); await screenStart(); }
+      else if (!state.sized) {
         // 1600×727 CSS px drawn at 1.2× = 1920×872 real pixels: the composer's page area under
         // its browser frame (88 px), with no resampling
         const vp = opts.viewport || { width: 1600, height: 727, scale: 1.2 };
@@ -61,7 +123,8 @@ export function makeRecorder(h, dir, opts = {}) {
     async resume() {
       // a screencast only delivers frames of the tab in front; an org login opens its own tab, so come back first
       try { await h.cdp('Page.bringToFront'); } catch (_) {}
-      try { await h.cdp('Page.startScreencast', { format: 'jpeg', quality: 88, everyNthFrame: 2 }); } catch (_) {}
+      if (!SCREEN) { try { await h.cdp('Page.startScreencast', { format: 'jpeg', quality: 88, everyNthFrame: 2 }); } catch (_) {} }
+      else { try { await geometry(); await h.eval(rec.quietTips()); } catch (_) {} }
       await rec.mask();
       await rec.page();
     },
@@ -77,7 +140,9 @@ export function makeRecorder(h, dir, opts = {}) {
     async end(extra) {
       state.on = false;
       try { await h.cdp('Page.stopScreencast'); } catch (_) {}
-      const manifest = { length: now(), frames: state.frames, cues: state.cues, chapters: state.chapters, fast: state.fast, pages: state.pages, pointer: state.pointer, ...(extra || {}) };
+      const length = now();
+      const screen = SCREEN ? await screenStop() : null;
+      const manifest = { length, ...(screen ? { screen } : {}), frames: state.frames, cues: state.cues, chapters: state.chapters, fast: state.fast, pages: state.pages, pointer: state.pointer, ...(extra || {}) };
       writeFileSync(join(state.dir, 'manifest.json'), J(manifest));
       h.log(`recording: ${state.frames.length} frames, ${(manifest.length / 1000).toFixed(0)} s, ${state.cues.length} captions → ${state.dir}`);
       return manifest;
@@ -119,7 +184,11 @@ export function makeRecorder(h, dir, opts = {}) {
         setTimeout(() => { d.style.opacity = '0'; }, ${Math.max(200, ms - 250)});
         setTimeout(() => d.remove(), ${ms + 100});
         return { x: r.left + r.width / 2, y: r.top + r.height / 2, vw: window.innerWidth }; })()`);
-      if (ok) { state.lastPtr = { x: ok.x, y: ok.y, vw: ok.vw }; state.pointer.push({ t: now(), ...state.lastPtr }); await h.sleep(ms); }
+      if (ok) {
+        state.lastPtr = { x: ok.x, y: ok.y, vw: ok.vw }; state.pointer.push({ t: now(), ...state.lastPtr });
+        if (SCREEN && scr.geo) await cursorTo(Math.round((scr.geo.cx + ok.x) * scr.geo.dpr), Math.round((scr.geo.cy + ok.y) * scr.geo.dpr));   // real pixels: the helper is DPI-aware
+        await h.sleep(ms);
+      }
       return !!ok;
     },
     async click(sel, after = 700) {
@@ -144,6 +213,12 @@ export function makeRecorder(h, dir, opts = {}) {
     // A picture of ANOTHER tab (a log opened in a new tab), put into the recording as
     // one frame: the screencast only ever shows the tab in front.
     async frameFrom(sessionId, holdMs = 0) {
+      // on a recorded screen the other tab is simply shown, for as long as the picture is held
+      if (SCREEN) {
+        try { await rec.maskIn(sessionId); await h.cdp('Page.bringToFront', {}, sessionId); await h.sleep(Math.max(1500, holdMs)); } catch (e) { h.log('frameFrom:', (e && e.message) || e); }
+        try { await h.cdp('Page.bringToFront'); await h.sleep(500); } catch (_) {}
+        return;
+      }
       try {
         await rec.maskIn(sessionId); await h.sleep(300);
         const r = await h.cdp('Page.captureScreenshot', { format: 'jpeg', quality: 88 }, sessionId);
@@ -186,6 +261,17 @@ export function makeRecorder(h, dir, opts = {}) {
       await h.eval(`(() => { const el = ${sel ? `document.querySelector(${J(sel)})` : 'document.scrollingElement'}; if (el) el.scrollBy({ top: ${px}, behavior: 'auto' }); return !!el; })()`);
       await h.sleep(900);
     },
+
+    // A pointer that rests on a control makes the browser's own tooltip appear over the page; on a recorded
+    // screen that covers what is being shown. The title is taken off while the pointer is on the element and
+    // put back when it leaves — nothing else about the page changes.
+    quietTips() {
+      return `(() => { if (window.__sftkQuietTips) return true; window.__sftkQuietTips = true;
+        document.addEventListener('mouseover', e => { for (let el = e.target; el && el.getAttribute; el = el.parentElement) { const t = el.getAttribute('title'); if (t) { el.setAttribute('data-sftk-tip', t); el.removeAttribute('title'); } } }, true);
+        document.addEventListener('mouseout', e => { for (let el = e.target; el && el.getAttribute; el = el.parentElement) { const t = el.getAttribute('data-sftk-tip'); if (t !== null && !el.getAttribute('title')) { el.setAttribute('title', t); el.removeAttribute('data-sftk-tip'); } } }, true);
+        return true; })()`;
+    },
+    cursorTo, screen: SCREEN,
 
     // ── privacy: e-mail addresses and given names never reach a frame ──
     // the mask again, now: a field that was typed into shows its real value until
