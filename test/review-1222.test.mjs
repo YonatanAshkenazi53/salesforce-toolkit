@@ -89,3 +89,18 @@ describe('Lightning Pages: the kept scan is marked again once a write is over', 
     }
   });
 });
+
+// Live 2026-12-22: after a scan, a click on the object box (it shows "Account (Account)") opened "No objects found".
+describe('Field Cleaner: a picker box that shows its pick opens the whole list', () => {
+  it('the text of a pick is not a search', () => {
+    const holds = extractFunction('field-cleaner.js', 'fcDdHoldsPick');
+    expect(holds('Account (Account)', { api: 'Account', label: 'Account' })).toBe(true);
+    expect(holds('Acc', { api: 'Account', label: 'Account' })).toBe(false);
+    expect(holds('Account (Account)', null)).toBe(false);
+    expect(holds('', { api: 'Account', label: 'Account' })).toBe(false);
+  });
+  it('both boxes ask before they filter, and select the text so typing replaces it', () => {
+    expect(FC).toContain("const held = fcDdHoldsPick(input.value, _selObj);\n        renderObjDrop(held ? '' : input.value);\n        if (held) input.select();");
+    expect(FC).toContain("const held = fcDdHoldsPick(newInput.value, _selField);   // see the object box\n        renderFieldDrop(held ? '' : newInput.value);\n        if (held) newInput.select();");
+  });
+});

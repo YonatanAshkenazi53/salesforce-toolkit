@@ -471,6 +471,10 @@ function fcUndoFlowApi(entry) {
   }
   return '';
 }
+// PURE. Does a picker box still show the pick itself, "Label (Api)", and not a search the user typed?
+function fcDdHoldsPick(value, pick) {
+  return !!pick && !!pick.api && String(value || '') === `${pick.label} (${pick.api})`;
+}
 // PURE. Was this History entry a 🗑 Delete of the component (not a ✂ Remove or ⇄ Replace inside it)?
 function fcUndoWasDelete(entry) {
   return /^\s*\ud83d\uddd1/.test(String((entry && entry.title) || ''));
@@ -1684,7 +1688,11 @@ const FieldCleaner = (() => {
         renderObjDrop(input.value);
         if (_objTopping) topUpObjects();
       } else {
-        renderObjDrop(input.value);
+        // the box still shows the picked object, "Account (Account)": that text is no search, and the list read
+        // "No objects found" until it was cleared by hand (live 2026-12-22). The whole list, the text selected.
+        const held = fcDdHoldsPick(input.value, _selObj);
+        renderObjDrop(held ? '' : input.value);
+        if (held) input.select();
         drop.style.display = '';
       }
     });
@@ -1948,7 +1956,9 @@ const FieldCleaner = (() => {
     if (newInput) {
       newInput.addEventListener('input', () => renderFieldDrop(newInput.value));
       newInput.addEventListener('focus', () => {
-        renderFieldDrop(newInput.value);
+        const held = fcDdHoldsPick(newInput.value, _selField);   // see the object box
+        renderFieldDrop(held ? '' : newInput.value);
+        if (held) newInput.select();
         const d = eid('fcFieldDrop');
         if (d) d.style.display = '';
       });
