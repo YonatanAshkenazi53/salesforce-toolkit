@@ -13,7 +13,7 @@ lives in `CHANGELOG_HISTORY.md` (repo only, never shipped — the packer only sh
 `CHANGELOG.md` itself; no leading underscore, Chrome refuses to load unpacked
 extensions containing root files that start with `_`).
 
-## 1.1.0 — 2026-12-21
+## 1.1.0 — 2026-12-22
 
 ### Data Deployment
 - **Dry run.** Next to Deploy: a real write that Salesforce rolls back, so every validation rule, trigger, flow and duplicate rule runs on your own records and nothing is kept. It checks inserts and updates, the first 5,000 of an object or every selected record, and you can untick the objects to leave out.
