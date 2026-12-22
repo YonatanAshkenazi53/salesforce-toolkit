@@ -229,8 +229,8 @@ describe('the panel keeps the project laws', () => {
     expect(DEP).toMatch(/for \(const j of done\) delete m\[j\.apiName\]/);
   });
 
-  it('admits the result list is stale after flipping', () => {
-    expect(DEP).toContain('This table is now stale');
+  it('the table takes the confirmed state; a reload is offered only for a switch that was not confirmed (2026-12-22)', () => {
+    expect(DEP).toContain('accepted and not confirmed, so the table may not show what the org holds');
     expect(DEP).toContain('id="depFbReload"');   // …and offers the reload right there (2026-09-14)
   });
 

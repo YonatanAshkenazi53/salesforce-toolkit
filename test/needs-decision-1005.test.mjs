@@ -112,7 +112,7 @@ describe('one name at a time', () => {
     const all = wire.slice(i);
     expect(all).toContain('const lost = pend.length ? await ambSave(pend) : 0;');
     expect(all).toContain('if (lost) { ambNotKept(lost); repaint(); return; }');
-    expect(all).toContain('await _depRescan(p);');
+    expect(all).toContain("await _depRescan(p, sftkDeployChangeFrom(p.tree, isRoot ? '' : cur.obj));");
   });
 });
 

@@ -183,7 +183,7 @@ describe('what is on screen is what the org answers', () => {
   it('the list and the audit read app-level assignments from the apps, not from a field that does not exist', () => {
     expect(LP).not.toContain('meta.Metadata?.pageAssignments');        // the audit
     expect(LP).not.toContain('metaRes.Metadata?.pageAssignments');     // the detail
-    expect(LP).toContain("const targets = allPages.filter(p => p.Type === 'RecordPage').sort((a, b) =>");
+    expect(LP).toContain("const allTargets = allPages.filter(p => p.Type === 'RecordPage').sort((a, b) =>");
     expect(LP).toContain('This audit covers record pages.');
   });
   it('Salesforce\'s refusal is shown in its own words — not with the data-deployment hint', () => {

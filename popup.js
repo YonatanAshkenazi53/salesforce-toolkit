@@ -3457,7 +3457,7 @@ async function onRestoreClick() {
     document.getElementById('modalCancel').addEventListener('click', () => {
       closeModal();
       switchMode('delete');
-      loadFlows();
+      refreshRestoredFlows(successes);
     });
   } else {
     const errHtml  = errors.map(e => `<li style="word-break:break-word">${escHtml(e)}</li>`).join('');
@@ -3473,8 +3473,50 @@ async function onRestoreClick() {
       `,
       actions: [{ id: 'modalCancel', label: `Close`, kind: 'secondary' }],
     });
-    document.getElementById('modalCancel').addEventListener('click', () => { closeModal(); if (successes.length > 0) loadFlows(); });
+    document.getElementById('modalCancel').addEventListener('click', () => { closeModal(); if (successes.length > 0) refreshRestoredFlows(successes); });
   }
+}
+
+// After a restore only the restored flows are read again (owner 2026-12-21/22: "why should we rescan the whole org" /
+// "Apply all of them"). It used to call loadFlows(): every version of every flow, every workflow rule with one call
+// each, the package flows, and a reset of the dependency map. Now: one query for the versions of the restored flows,
+// merged into the list; the dependency map is kept and reads only the new Draft. Workflow rules are read again only
+// when a rule was restored. A read that fails falls back to the whole load.
+const SFTK_FLOW_LIST_FIELDS = 'Id,MasterLabel,Definition.DeveloperName,DefinitionId,VersionNumber,Status,ProcessType,Description,ApiVersion,CreatedDate,CreatedBy.Name,LastModifiedBy.Name';
+// PURE. The API names of the restored flows, as a query can take them; null when one cannot be put in a query.
+function sftkRestoredFlowNames(done) {
+  const names = [...new Set((done || []).filter(f => f && !f._wf).map(f => String(f.ApiName || f.FullName || '').replace(/-\d+$/, '')))];
+  return names.every(n => /^[A-Za-z0-9_]+$/.test(n)) ? names : null;
+}
+// PURE. The list with the versions of those flows replaced by what the org holds now, in the list's own order.
+function sftkFlowsMergeFresh(list, fresh, names) {
+  const want = new Set(names || []);
+  const rows = (fresh || []).map(f => ({ ...f, ApiName: (f.Definition && f.Definition.DeveloperName) || String(f.MasterLabel || '').replace(/[^a-zA-Z0-9_]/g, '_') }));
+  const freshIds = new Set(rows.map(f => f.Id));
+  return [...(list || []).filter(f => f && !want.has(f.ApiName) && !freshIds.has(f.Id)), ...rows]
+    .sort((a, b) => String(a.MasterLabel || '').localeCompare(String(b.MasterLabel || '')) || (Number(a.VersionNumber) || 0) - (Number(b.VersionNumber) || 0));
+}
+async function refreshRestoredFlows(done) {
+  const url = orgUrl, s = sid;
+  const flows = (done || []).filter(f => f && !f._wf), wfs = (done || []).filter(f => f && f._wf);
+  if (flows.length) {
+    const names = sftkRestoredFlowNames(done);
+    if (!names || !names.length || !Array.isArray(allFlows) || !allFlows.length) return loadFlows();
+    const fresh = [];
+    for (let i = 0; i < names.length; i += 100) {
+      const q = await sendBg({ type: 'SF_QUERY_ALL', orgUrl: url, sid: s, tooling: true, _suppressError: true,
+        query: `SELECT ${SFTK_FLOW_LIST_FIELDS}${flowStampsAvailable ? ',LastModifiedDate' : ''} FROM Flow WHERE Definition.DeveloperName IN (${names.slice(i, i + 100).map(n => `'${n}'`).join(',')}) ORDER BY MasterLabel ASC,VersionNumber ASC` });
+      if (url !== orgUrl) return;
+      if (!q || q.error || !Array.isArray(q.records)) return loadFlows();
+      fresh.push(...q.records);
+    }
+    allFlows = sftkFlowsMergeFresh(allFlows, fresh, names);
+    orgFlowCount = allFlows.length;
+    patchFlowTypesFromDefinitions(url);   // the kinds the definitions already gave, for the new rows
+    groupFlows(); renderFlowList(); updateActionBar(); updateSelectionSummary();
+    fetchAllMetadataSilently(url, s);   // the map is kept: only the versions it has not read are read (the new Draft)
+  }
+  if (wfs.length) { await loadWorkflowRules(url, s); if (url === orgUrl) { renderFlowList(); updateActionBar(); } }
 }
 
 // ============================================================

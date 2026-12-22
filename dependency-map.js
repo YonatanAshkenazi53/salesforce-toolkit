@@ -2642,6 +2642,7 @@ const DependencyMap = (() => {
     _fbBusy = true;
     const report = [];
     const okNamesAll = new Set(), badNamesAll = new Set();   // across the ticked orgs (review 2026-12-21)
+    let unsure = 0;   // switches Salesforce accepted that the re-read did not confirm: only then is the table not to be relied on
     for (const { org, plan } of perOrg) {
       // The one write discipline (sftk-write.js): every switch is a write +
       // a re-read, the re-read done ONCE for the whole batch (one
@@ -2650,6 +2651,7 @@ const DependencyMap = (() => {
       // never remembered (live 2026-09-22 — the PATCH's answer used to be
       // reported as the switch).
       const wantOn = mode !== 'deactivate';
+      const activeIdBy = new Map();   // defId -> ActiveVersionId, from the batch's own re-read
       let i = 0;
       // History (sftk-history.js): one entry per org, undoable — a switch-off
       // is undone by re-activating the version that was running (the plan
@@ -2675,6 +2677,7 @@ const DependencyMap = (() => {
             query: `SELECT DurableId, ActiveVersionId, IsActive FROM FlowDefinitionView WHERE DurableId IN (${names.map(n => `'${String(n).replace(/'/g, "\\'")}'`).join(',')})` });
           if (!q || q.error) throw new Error((q && q.error) || 'no answer');
           const nowActive = new Map((q.records || []).map(r => [r.DurableId, !!r.ActiveVersionId]));
+          for (const r of (q.records || [])) activeIdBy.set(r.DurableId, r.ActiveVersionId || null);
           return plan.jobs.map(j => {
             const isOn = nowActive.get(j.defId);
             return { ok: isOn === wantOn, text: isOn === wantOn ? `${j.label}: switched ${wantOn ? 'ON' : 'OFF'} — verified by re-reading the org`
@@ -2683,6 +2686,16 @@ const DependencyMap = (() => {
         },
       });
       const done = plan.jobs.filter((j, k) => batch.results[k] && batch.results[k].ok);
+      unsure += batch.results.filter(r => r && r.accepted && !r.ok).length;
+      // the table takes the state the re-read confirmed, for the switched flows only (2026-12-22)
+      if (_fbState && done.length) {
+        _fbState.rowsByOrg[org.key] = sftkFlowBulkApplyDone(_fbState.rowsByOrg[org.key], done, wantOn, activeIdBy);
+        const now = new Map(_fbState.rowsByOrg[org.key].map(r => [r.apiName, r]));
+        for (const m of _fbState.matrix) {
+          const r = now.get(m.apiName), c = m.cells && m.cells[org.key];
+          if (r && c && c.present) { c.isActive = r.isActive; c.activeVersion = r.activeVersion; c.activeId = r.activeId; }
+        }
+      }
       // a switched flow is done and its tick goes, the rest stay for the next step. The ticks are one list for every
       // ticked org, so a flow one org switched and another refused keeps its tick: it is still to do there.
       plan.jobs.forEach((j, k) => ((batch.results[k] && batch.results[k].ok) ? okNamesAll : badNamesAll).add(j.apiName));
@@ -2727,11 +2740,19 @@ const DependencyMap = (() => {
     }
     _fbTicks.names = sftkFlowBulkTicks(_fbTicks.names, _fbTicks.names, [...okNamesAll].filter(n => !badNamesAll.has(n)));
     _fbBusy = false;
+    // The table is drawn again from the state the re-read confirmed: no read of the whole org. Reload is offered only
+    // when a switch was accepted and not confirmed, because then the org may hold something the table does not show.
+    const fbBody = out.closest('#depFbBody');
+    if (_fbState && fbBody) {
+      try { _fbState.remembered = await _fbRememberedAll(); } catch (_) { /* the remembered versions stay as they were read */ }
+      renderFlowBulkMatrix(fbBody);
+      out = fbBody.querySelector('#depFbOut') || out;
+    }
     out.innerHTML = `
       <div class="dep-blast-sec"${report.some(r => r.includes('❌')) ? ' style="border-left:3px solid var(--warn,#d97706);padding-left:8px"' : ''}>
         ${report.join('<br>')}<br>
-        <span style="opacity:.75">Recorded in History (top bar), where ↩ Undo switches them back. This table is now stale —</span>
-        <button class="btn-small" id="depFbReload">↻ Reload the fresh state</button>
+        <span style="opacity:.75">Recorded in History (top bar), where ↩ Undo switches them back. ${unsure ? `${unsure} switch${unsure === 1 ? ' was' : 'es were'} accepted and not confirmed, so the table may not show what the org holds —` : 'The table above shows the new state of the switched flows.'}</span>
+        ${unsure ? '<button class="btn-small" id="depFbReload">↻ Reload the fresh state</button>' : ''}
       </div>`;
     out.querySelector('#depFbReload')?.addEventListener('click', () => {
       // the panel lives in #depToolPanel (Dependencies view) or #flowToolHost (the Switches view, 2026-10-17)

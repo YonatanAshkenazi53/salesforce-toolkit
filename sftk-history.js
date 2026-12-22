@@ -454,6 +454,11 @@ function sftkHistoryUndoAnnounce(entry, result, doc) {
   const d = doc || (typeof document !== 'undefined' ? document : null);
   if (!d || typeof d.dispatchEvent !== 'function' || !entry) return null;
   const detail = { tool: String(entry.tool || ''), tab: sftkHistoryToolTab(entry), orgUrl: String(entry.targetOrg || ''), ok: !!(result && result.ok), entryId: entry.id };
+  // 2026-12-22: an undo that only deleted rows, and whose every step was confirmed, names them, so the tool can take
+  // exactly those off its list without reading the whole org again.
+  const uSteps = (entry.toolUndo && Array.isArray(entry.toolUndo.steps)) ? entry.toolUndo.steps : [];
+  const uDel = uSteps.filter(s => s && s.msg && s.msg.type === 'SF_REST_DELETE' && s.msg.id).map(s => ({ sobject: String(s.msg.sobject || ''), id: String(s.msg.id) }));
+  if (detail.ok && uDel.length && uDel.length === uSteps.length) detail.deleted = uDel;
   try {
     const ev = typeof CustomEvent === 'function' ? new CustomEvent('sftk:history-undone', { detail }) : Object.assign(new Event('sftk:history-undone'), { detail });
     d.dispatchEvent(ev);

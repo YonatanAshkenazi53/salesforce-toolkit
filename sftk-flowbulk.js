@@ -252,6 +252,20 @@ function sftkFlowBulkPlan(rows, pickedApiNames, mode, remembered) {
 //   orgs:       [{ key, label }]
 //   rowsByOrg:  { orgKey: sftkFlowBulkRows(...) }
 //   apiVerByOrg:{ orgKey: { apiName: '58.0' } }  (governing version's API)
+// PURE. One org's rows after a switch its re-read confirmed: the switched flows carry their new state, every other
+// row is the same object as before. done: [{ apiName, defId, version }] (version: the one switched on; 0 for off);
+// activeIdBy: Map(defId -> ActiveVersionId) from that re-read. Owner 2026-12-21/22: the table was called stale after
+// every switch and its Reload read every flow and every version of the org again.
+function sftkFlowBulkApplyDone(rows, done, wantOn, activeIdBy) {
+  const by = new Map((done || []).filter(j => j && j.apiName).map(j => [j.apiName, j]));
+  const ids = activeIdBy && typeof activeIdBy.get === 'function' ? activeIdBy : new Map();
+  return (rows || []).map(r => {
+    const j = r && by.get(r.apiName);
+    if (!j) return r;
+    return { ...r, isActive: !!wantOn, activeVersion: wantOn ? (Number(j.version) || r.activeVersion || null) : null, activeId: wantOn ? (ids.get(j.defId) || null) : null };
+  });
+}
+if (typeof globalThis !== 'undefined') globalThis.sftkFlowBulkApplyDone = sftkFlowBulkApplyDone;
 function sftkFlowBulkMatrix(orgs, rowsByOrg, apiVerByOrg) {
   const byName = new Map();
   for (const o of (orgs || [])) {

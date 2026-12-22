@@ -23,6 +23,22 @@ const LightningPages = (() => {
   //                missingProfiles: [names not found in this org],
   //                totalActive: n|null, capped: bool, cap: n, error: string|null }
   let _wswScan   = null;
+  // After an assignment change only the pages of THAT object are out of date (an org default, an app default and an
+  // app + record type + profile slot are all per object). The rest of the last scan is kept here and the next scan
+  // reads only the object's pages (owner 2026-12-21/22: "why should we rescan the whole org" — one assignment used to
+  // cost a read of every record page and every object of the org on the next "Who sees what?").
+  let _wswKeep   = null;         // the rows of the last scan, while some of them are out of date
+  let _wswDirty  = new Set();    // lower-cased object names and page ids to read again
+  let _wswGen    = 0;            // moves on every change, so a scan that was running does not store what it read before it
+  function _wswInvalidate(sobject, pageIds) {
+    _wswGen++;
+    const have = _wswScan || _wswKeep;
+    _wswScan = null;
+    if (!have || !sobject) { _wswKeep = null; _wswDirty = new Set(); return; }   // nothing to keep, or the object is not known: everything is read again
+    _wswKeep = have;
+    _wswDirty.add(String(sobject).toLowerCase());
+    for (const id of (pageIds || [])) if (id) _wswDirty.add(String(id));
+  }
   let _lpAudience = null;
   // E-quota: what the LAST completed assignment scan cost, in API calls —
   // computed by lpAssignmentsScanPlan from MEASURED inputs (real page count,
@@ -135,7 +151,7 @@ const LightningPages = (() => {
     allApps                   = [];
     recordTypeCache           = {};
     _appStateReset();
-    _wswScan                  = null;
+    _wswScan                  = null; _wswKeep = null; _wswDirty = new Set(); _wswGen++;
     _wswScanCost              = null;
     _lpAudience               = null;
     // init() can be re-entered for a DIFFERENT org. A 01I… id means a different
@@ -227,7 +243,7 @@ const LightningPages = (() => {
       // off on refresh too, matching init(). See the flag declaration comment.
       _actionOverrideSupported  = false;
       _appStateReset();
-      _wswScan                  = null;
+      _wswScan                  = null; _wswKeep = null; _wswDirty = new Set(); _wswGen++;
       _wswScanCost              = null;
       _lpAudience               = null;
       _odResetState('idle');   // cancels an org-default run still in flight
@@ -982,7 +998,11 @@ const LightningPages = (() => {
     const hadCache = !!_wswScan;
     const WSW_MORE_IF = 'page metadata names more objects';
     let preHtml = '', preCalls = 0;
-    if (!hadCache && allPages.length) {
+    if (!hadCache && _wswKeep && _wswDirty.size && allPages.length) {
+      // an assignment changed since the last scan: only that object's pages are read, the rest is kept
+      preHtml = `<div id="lpWswBudget" style="font-size:11px;color:var(--subtext);margin:0 0 8px">` +
+                `${esc('Reading again only the pages of the object whose assignments changed — the rest is kept from the last scan.')}</div>`;
+    } else if (!hadCache && allPages.length) {
       preCalls = assignmentsScanPlan().calls;
       const line = lpApiBudgetText(preCalls, undefined, { moreIf: WSW_MORE_IF });
       preHtml = `<div id="lpWswBudget" style="font-size:11px;color:var(--subtext);margin:0 0 8px">` +
@@ -1418,13 +1438,23 @@ const LightningPages = (() => {
     // RECORD pages only. A Home / App / Flow page is activated another way that
     // this tool does not read — listing it here as "inactive, 0 users" (as the
     // scan did) was a claim nothing supported. The view says how many were left out.
-    const targets = allPages.filter(p => p.Type === 'RecordPage').sort((a, b) =>
+    const allTargets = allPages.filter(p => p.Type === 'RecordPage').sort((a, b) =>
       (a.MasterLabel || '').localeCompare(b.MasterLabel || '')
     );
+    // Only what an assignment change made out of date, when the rest of the last scan is still held
+    const genAtStart = _wswGen, keepAtStart = _wswKeep;
+    const reread = (keepAtStart && _wswDirty.size)
+      ? lpWswRereadIds(allTargets, keepAtStart, _wswDirty, id => _lpEntityName(id) || id) : null;
+    const targets = reread ? allTargets.filter(p => reread.has(p.Id)) : allTargets;
+    // the rows of this run joined with the kept ones, in the list's order; stored only if nothing changed meanwhile
+    const store = freshRows => {
+      const out = reread ? lpWswMerge(allTargets, keepAtStart, freshRows) : freshRows;
+      if (_wswGen === genAtStart) { _wswScan = out; _wswKeep = null; _wswDirty = new Set(); }
+      return out;
+    };
     if (!targets.length) {
       _wswScanCost = profilesWereLoaded ? 0 : 1;   // nothing to scan ≠ nothing was paid
-      _wswScan = [];
-      return _wswScan;
+      return store([]);
     }
 
     // Progress is per ITEM. The describe count is not knowable until every
@@ -1622,8 +1652,7 @@ const LightningPages = (() => {
       orgDefaults: r.orgDefaults, orgDefaultDebug: r.orgDefaultDebug,
       ...(r.scanError ? { scanError: r.scanError } : {})
     }));
-    _wswScan = pageDataArr;
-    return pageDataArr;
+    return store(pageDataArr);
   }
 
   // Object bucket for a scanned page. Record pages group by their object so the
@@ -2998,7 +3027,7 @@ const LightningPages = (() => {
   // Nothing else is written: an app or profile assignment does NOT also make
   // the page the org default (it used to, silently — live 2026-10-04).
   async function doAdd(page, metaRes, currentAssignments, mode, want, ctx) {
-    _wswScan = null;    // "Who sees what?" must be recomputed after any write
+    _wswInvalidate(ctx && ctx.sobject, [page && page.Id]);    // "Who sees what?": the pages of this object are read again after any write
     const devName = ctx.devName, sobject = ctx.sobject;
     const btnId = mode === 'orgdefault' ? 'lpAddBtnOrgDef' : mode === 'appdefault' ? 'lpAddBtnAppDef' : 'lpAddBtnARTP';
     const errId = mode === 'orgdefault' ? 'lpAddErrOrgDef' : mode === 'appdefault' ? 'lpAddErrAppDef' : 'lpAddErrARTP';
@@ -3149,7 +3178,7 @@ const LightningPages = (() => {
   }
 
   async function doRemove(page, list, ctx) {
-    _wswScan = null;
+    _wswInvalidate(ctx && ctx.sobject, [page && page.Id]);
     const bodyEl = document.getElementById('lpDetailBody');
     const formKeep = lpFormSnap(bodyEl, page.Id);
     const say = msg => { const b = document.getElementById('lpDetailBody'); if (b) b.innerHTML = sftkCat(msg); };
@@ -3423,7 +3452,7 @@ const LightningPages = (() => {
 
     // ── 2. Move the assignments (confirmed in the dialog) ─────
     if (!moveAssignments || !assignments.length) { await openDetail(newPage, null, `✅ “${newLabel}” created. It is not shown to anyone yet — assign it below.`); return; }
-    _wswScan = null;
+    _wswInvalidate(ctx && ctx.sobject, [page && page.Id, newPage && newPage.Id]);
     const sobject = ctx.sobject;
     // History: one journal for the move; an org default can be handed back to
     // the original, app-level ones are re-assigned from the original's page.
@@ -4226,6 +4255,29 @@ function lpBatchChunkPlan(total, size) {
 // BEFORE building the keys — "01I5g000000XyzA" and "MyObj__c" are the same
 // object under two spellings, and deduping on the raw value would describe it
 // twice and count that as two objects.
+// PURE. Which record pages a scan reads again when the rest of the last scan is kept: a page the kept scan does not
+// hold, a page whose kept row was not read, a page named in `dirty`, and every page of an object named in `dirty`
+// (lower-cased API names). A page whose object cannot be told is read again. nameOf: 01I… id -> API name, if known.
+function lpWswRereadIds(pages, kept, dirty, nameOf) {
+  const by = new Map((kept || []).filter(r => r && r.page).map(r => [r.page.Id, r]));
+  const d = dirty || new Set(), out = new Set();
+  const low = v => String(v || '').toLowerCase();
+  for (const p of (pages || [])) {
+    const r = by.get(p.Id);
+    if (!r || !r.meta || r.scanError || d.has(String(p.Id))) { out.add(p.Id); continue; }
+    const raw = (r.meta.Metadata && r.meta.Metadata.sobjectType) || p.EntityDefinitionId || '';
+    const names = [raw, typeof nameOf === 'function' ? nameOf(raw) : ''].map(low).filter(Boolean);
+    if (!names.length || names.some(n => d.has(n))) out.add(p.Id);
+  }
+  return out;
+}
+// PURE. The pages in the list's order: the row read now, else the kept one. A page that is gone drops out.
+function lpWswMerge(pages, kept, fresh) {
+  const f = new Map((fresh || []).filter(r => r && r.page).map(r => [r.page.Id, r]));
+  const k = new Map((kept || []).filter(r => r && r.page).map(r => [r.page.Id, r]));
+  return (pages || []).map(p => f.get(p.Id) || k.get(p.Id)).filter(Boolean);
+}
+if (typeof globalThis !== 'undefined') { globalThis.lpWswRereadIds = lpWswRereadIds; globalThis.lpWswMerge = lpWswMerge; }
 function lpDescribePlan(keys) {
   const list = Array.isArray(keys) ? keys : [];
   const targets = [];

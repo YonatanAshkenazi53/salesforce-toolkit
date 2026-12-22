@@ -33,6 +33,7 @@ const slice = (src, a, b) => {
 const FP = rd('flow-permissions.js');
 const FP_FNS = slice(FP, '  async function insertFlowAccess(pairs) {', '  // ── UI helpers');
 const CHECK = extractFunctions('flow-permissions.js', ['sftkFlowAccessCheck']).sftkFlowAccessCheck;
+const PATCH = extractFunctions('flow-permissions.js', ['sftkFlowAccessPatch']).sftkFlowAccessPatch;
 // The real write discipline; History's note is recorded so the journal's sentence can be read.
 const loadWrite = (sftkHistoryNote) => new Function('sftkHistoryNote', `${rd('sftk-write.js')}\nreturn sftkWriteVerified;`)(sftkHistoryNote);
 
@@ -83,6 +84,7 @@ function build(rows = [], opts = {}) {
     sftkHistoryEnd: async (j, rec) => { calls.historyEnd.push(rec); },
     sftkWriteVerified: loadWrite((j, out, d) => calls.notes.push({ out, d })),
     sftkFlowAccessCheck: CHECK,
+    sftkFlowAccessPatch: PATCH, _flowsByPS: {}, renderContent: () => { calls.renders = (calls.renders || 0) + 1; },
     sftkFriendlyError: raw => ({ message: String(raw), hint: '' }),
     loadData: async () => { calls.loadData++; },
     updateActionBar: () => {},

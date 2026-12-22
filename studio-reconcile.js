@@ -448,7 +448,17 @@ function sftkRecResetSelectionFor(p) {
 // PURE. The newest History entry (a run OR a rollback — both write) that
 // finished after the scan and touched either org of this pair, or null.
 // Shared by the classic page, the Deploy page and the record picker.
-function sftkScanStaleRun(history, p, scanRunAt) {
+// `objs` (optional): the objects this deployment reads, its own and the outside parents its lookups point at. With it,
+// a run of ANOTHER deployment counts only when it wrote one of them (owner 2026-12-21/22: "imagen a big enterprise
+// org. every scan can take a lot of time" — a Case deployment in the same two orgs made an open Account deployment
+// read every object again). A run of this deployment, and an entry that does not say what it wrote, always count.
+function sftkRunTouchesObjects(h, objs) {
+  if (!objs || typeof objs.has !== 'function' || !objs.size) return true;
+  const s = h && h.summary;
+  const keys = (s && typeof s === 'object') ? Object.keys(s).filter(k => s[k] && typeof s[k] === 'object') : [];
+  return !keys.length || keys.some(k => objs.has(k));
+}
+function sftkScanStaleRun(history, p, scanRunAt, objs) {
   if (!p || !scanRunAt) return null;
   const okey = u => sftkOrgKey(u);
   const pair = new Set([okey(p.sourceOrg), okey(p.targetOrg)]);
@@ -457,7 +467,8 @@ function sftkScanStaleRun(history, p, scanRunAt) {
     if (h && h.kind === 'dryrun') continue;   // 🧪 wrote nothing — the scan is as fresh as it was
     const done = h && (h.completedAt || h.startedAt);
     if (done && done > scanRunAt &&
-        (pair.has(okey(h.sourceOrg || h.srcOrgUrl)) || pair.has(okey(h.targetOrg || h.tgtOrgUrl)))) return h;
+        (pair.has(okey(h.sourceOrg || h.srcOrgUrl)) || pair.has(okey(h.targetOrg || h.tgtOrgUrl))) &&
+        ((h.profileId && h.profileId === p.id) || sftkRunTouchesObjects(h, objs))) return h;
   }
   return null;
 }

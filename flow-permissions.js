@@ -19,6 +19,27 @@ function sftkFlowAccessLockedReason(ps) {
 }
 if (typeof globalThis !== 'undefined') globalThis.sftkFlowAccessLockedReason = sftkFlowAccessLockedReason;
 
+// PURE. The table's two maps after a re-read of SOME (flow, permission set) pairs: what they held for those pairs is
+// replaced by what the rows show; every other pair stays as it was. Owner 2026-12-21/22 ("why should we rescan the
+// whole org" / "Apply all of them"): granting one flow to one set used to read every flow, every permission set and
+// every grant of the org again, although the verify had just read exactly the pairs that changed.
+function sftkFlowAccessPatch(accessMap, flowsByPS, flows, permSets, rows) {
+  const fl = (flows || []).filter(f => f && f.Id), ps = (permSets || []).filter(p => p && p.Id);
+  const fIds = new Set(fl.map(f => f.Id)), pIds = new Set(ps.map(p => p.Id));
+  const fLabel = {}, pLabel = {};
+  for (const f of fl) fLabel[f.Id] = f.MasterLabel || f.DeveloperName || f.Id;
+  for (const p of ps) pLabel[p.Id] = p.Label || p.Name || p.Id;
+  const am = { ...(accessMap || {}) }, bp = { ...(flowsByPS || {}) };
+  for (const id of fIds) am[id] = (am[id] || []).filter(a => !pIds.has(a.permSetId));
+  for (const id of pIds) bp[id] = (bp[id] || []).filter(x => !fIds.has(x.flowId));
+  for (const r of (rows || [])) {
+    if (!r || !fIds.has(r.SetupEntityId) || !pIds.has(r.ParentId)) continue;
+    am[r.SetupEntityId].push({ permSetId: r.ParentId, label: pLabel[r.ParentId], accessId: r.Id });
+    bp[r.ParentId].push({ flowId: r.SetupEntityId, label: fLabel[r.SetupEntityId] });
+  }
+  return { accessMap: am, flowsByPS: bp };
+}
+if (typeof globalThis !== 'undefined') globalThis.sftkFlowAccessPatch = sftkFlowAccessPatch;
 // PURE. Which (flow, permission set) pairs the SetupEntityAccess rows show (2026-11-14).
 // rows: [{ Id, ParentId, SetupEntityId }]. Returns { ok, missing: ['Flow → Set'], missingKeys: ['flowId|psId'], present: { 'flowId|psId': rowId } }.
 function sftkFlowAccessCheck(flows, permSets, rows) {
@@ -77,13 +98,29 @@ if (typeof globalThis !== 'undefined') globalThis.sftkFlowAccessCheck = sftkFlow
 function sftkFlowAccessOnUndo(detail, state) {
   if (!detail || detail.tool !== 'Flow Access') return null;   // another tool's undo does not touch flow access
   if (!state || !state.ready) return null;                     // never opened: the first open reads the org anyway
-  return state.loading ? 'after-load' : 'reload';              // ok or not — a partly-run undo changed the org too
+  if (state.loading) return 'after-load';
+  // 2026-12-22: an undo confirmed in full that only removed grants names them: those rows leave the table, no reload
+  if (detail.ok && Array.isArray(detail.deleted) && detail.deleted.length && detail.deleted.every(d => d && d.sobject === 'SetupEntityAccess' && d.id)) return 'patch';
+  return 'reload';                                             // ok or not — a partly-run undo changed the org too
 }
+// PURE. The table's two maps without the grants of these SetupEntityAccess ids (what a confirmed undo removed).
+function sftkFlowAccessDropRows(accessMap, flowsByPS, ids) {
+  const gone = new Set((ids || []).map(String));
+  const am = {}, bp = { ...(flowsByPS || {}) };
+  for (const [flowId, list] of Object.entries(accessMap || {})) {
+    const out = (list || []).filter(a => !gone.has(String(a.accessId)));
+    for (const a of (list || [])) if (gone.has(String(a.accessId))) bp[a.permSetId] = (bp[a.permSetId] || []).filter(x => x.flowId !== flowId);
+    am[flowId] = out.length === (list || []).length ? list : out;
+  }
+  return { accessMap: am, flowsByPS: bp };
+}
+if (typeof globalThis !== 'undefined') globalThis.sftkFlowAccessDropRows = sftkFlowAccessDropRows;
 // Listens on `doc` and acts on the verdict. api: { state(), reload(), later() }. → the listener (for the tests).
 function sftkFlowAccessWireUndo(doc, api) {
   const on = ev => {
     const v = sftkFlowAccessOnUndo(ev && ev.detail, api.state());
-    if (v === 'reload') api.reload(); else if (v === 'after-load') api.later();
+    if (v === 'patch' && typeof api.patch === 'function') api.patch(ev.detail.deleted.map(d => d.id));
+    else if (v === 'reload' || v === 'patch') api.reload(); else if (v === 'after-load') api.later();
     return v;
   };
   doc.addEventListener('sftk:history-undone', on);
@@ -208,7 +245,8 @@ const FlowPermissions = (() => {
     renderShell();
     if (!_undoWired) {   // once per page: init runs again on a new session
       _undoWired = true;
-      sftkFlowAccessWireUndo(document, { state: () => ({ ready: !!_container, loading: _loading }), reload: loadData, later: () => { _reloadAfter = true; } });
+      sftkFlowAccessWireUndo(document, { state: () => ({ ready: !!_container, loading: _loading }), reload: loadData, later: () => { _reloadAfter = true; },
+        patch: ids => { const m = sftkFlowAccessDropRows(_accessMap, _flowsByPS, ids); _accessMap = m.accessMap; _flowsByPS = m.flowsByPS; renderContent(); } });
     }
     loadData();
   }
@@ -822,8 +860,12 @@ const FlowPermissions = (() => {
     // grant that was gone, the pair was skipped, nothing was sent, and the
     // result said Salesforce had accepted it. A read that fails writes nothing.
     const before = new Set();
+    let beforeRows = null, afterRows = null;   // what the org holds for these pairs: read before the write, and by the verify after it
+    // the table from a read of exactly these pairs, no load of the whole org
+    const patchTable = rows => { const m = sftkFlowAccessPatch(_accessMap, _flowsByPS, flows, permSets, rows); _accessMap = m.accessMap; _flowsByPS = m.flowsByPS; renderContent(); };
     try {
-      for (const k of Object.keys(sftkFlowAccessCheck(flows, permSets, await readFlowAccessRows(flows, permSets)).present)) before.add(k);
+      beforeRows = await readFlowAccessRows(flows, permSets);
+      for (const k of Object.keys(sftkFlowAccessCheck(flows, permSets, beforeRows).present)) before.add(k);
     } catch (e) {
       settle();
       const raw = `The current flow access could not be read, so nothing was written: ${(e && e.message) || String(e)}`;
@@ -855,7 +897,7 @@ const FlowPermissions = (() => {
     // 2026-11-15: nothing to insert is said as that — no write, no History
     // entry. It used to go through sftkWriteVerified as an "accepted" write.
     if (!pairs.length) {
-      await loadData();
+      patchTable(beforeRows);
       settle();
       show(alreadyHtml);
       return;
@@ -887,7 +929,10 @@ const FlowPermissions = (() => {
         return ins;
       },
       verify: async () => {
-        check = sftkFlowAccessCheck(flows, permSets, await readFlowAccessRows(flows, permSets));
+        afterRows = null;
+        const rowsNow = await readFlowAccessRows(flows, permSets);
+        afterRows = rowsNow;
+        check = sftkFlowAccessCheck(flows, permSets, rowsNow);
         // A pair Salesforce refused carries its reason; the rest of a partial insert stays visible.
         const detail = check.missing.map((m, i) => {
           const why = ins.refused[check.missingKeys[i]];
@@ -921,7 +966,8 @@ const FlowPermissions = (() => {
       await sftkHistoryEnd(journal, { undo: steps.length ? { steps } : { none: 'this run created no flow access, so there is nothing to undo' } });
     }
     if (wr.ok) { _selFlows.clear(); _selPS.clear(); }   // every pair is in the org: nothing left to retry
-    await loadData();   // refresh the table; the verdict above comes from its own read, not from this one
+    // the table: from the verify's own read of these pairs. Only when that read did not happen is the org loaded again.
+    if (afterRows) patchTable(afterRows); else await loadData();
     settle();
 
     // ── The result, per pair (2026-11-15) ──────────────────────

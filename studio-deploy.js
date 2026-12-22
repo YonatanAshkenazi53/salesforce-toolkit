@@ -1023,7 +1023,7 @@ async function renderDeploy() {
   let rescanQueued = false;   // this render is about to be replaced by a fresh read of both orgs
   if (fresh && scan.runAt) {
     let staleRun = null;
-    try { staleRun = sftkScanStaleRun(_history, p, scan.runAt); } catch (_) { staleRun = null; }
+    try { staleRun = sftkScanStaleRun(_history, p, scan.runAt, _depReadObjects(p)); } catch (_) { staleRun = null; }
     if (staleRun && _recAutoRefreshKey !== `${p.id}|${staleRun.id}`) {
       _recAutoRefreshKey = `${p.id}|${staleRun.id}`;
       showToast(`↻ ${staleRun.kind === 'rollback' ? 'A rollback' : 'A run'} changed these orgs after the last scan — refreshing state…`, 'info', 3000);
@@ -2352,7 +2352,7 @@ function _depDupBoardWire(p, board) {
       if (r === null) { showToast(`Merge all stopped at ${i} of ${plan.length}${done ? ` — ${done} merged` : ''}.`, 'info', 6000); break; }
       if (r) done++; else failed++;
     }
-    if (done || failed) { showToast(`Merge all: ${done} merged${failed ? `, ${failed} failed (they stay listed: merge those one by one to see why)` : ''} — reading both orgs again…`, failed ? 'warning' : 'success', 6000); await _depRescan(p); }
+    if (done || failed) { showToast(`Merge all: ${done} merged${failed ? `, ${failed} failed (they stay listed: merge those one by one to see why)` : ''} — reading both orgs again…`, failed ? 'warning' : 'success', 6000); await _depRescan(p, sftkDeployChangeFrom(p.tree, opt(hit.b).obj)); }
   }));
 }
 
@@ -2820,10 +2820,29 @@ async function _depMergeCopies(p, side, name, ids, opts = {}) {
   }
   for (const id of gone) _depAmbPick.delete(id);
   showToast(res.text, res.ok ? 'success' : 'error', res.ok ? 7000 : 12000);
-  if (opts.rescan !== false) await _depRescan(p);
+  if (opts.rescan !== false) await _depRescan(p, sftkDeployChangeFrom(p.tree, opts.obj));
   return !!(res && res.ok);
 }
 
+// The objects this deployment reads: its own, and the outside parents its lookups point at. Known only once the
+// parents check of THIS deployment has run on this page; until then null, and every run in either org counts.
+function _depReadObjects(p) {
+  const d = _depOrderData;
+  if (!p || !d || d.failed || d.offline || !Array.isArray(d.objects) || !d.objects.length || !String(_depOrderKey || '').startsWith(`${p.id}|`)) return null;
+  const out = new Set(sftkDeployObjects(p.tree).map(o => o.obj));
+  for (const o of d.objects) for (const g of (o.parents || [])) if (g && g.refObj) out.add(g.refObj);
+  return out;
+}
+// PURE. What is read again after a change inside ONE object of the deployment (a merge of copies, a remembered
+// decision): that object wherever it stands in the tree, each with the objects under it. A change in the root, or in
+// an object the tree does not hold, reads the whole deployment (undefined), because every child hangs under the root.
+// Owner 2026-12-21/22: "why should we rescan the whole org" / "Apply all of them" (a merge of two Contacts read every
+// object of the deployment in both orgs again).
+function sftkDeployChangeFrom(tree, obj) {
+  if (!obj) return undefined;
+  const keys = sftkDeployObjects(tree).filter(x => x.obj === obj).map(x => x.pathKey);
+  return (!keys.length || keys.includes('')) ? undefined : { from: keys };
+}
 // PURE. The child objects a re-read covers: every child of the deployment (user 2026-11-07: "i want to scan all the
 // childrens and parents when i open the deployment" — read before or not), or, after a key changed, only the objects
 // under the given path keys, each with its own children ("rescan the object and its childs"). Parents first.
@@ -3294,7 +3313,7 @@ function _depPaintList(p, scan, cur, s, tabDef, opts) {
     const a = await _depMergeCopies(p, 'src', name, srcIds, { rescan: false });
     if (a === null) return;
     await _depMergeCopies(p, 'tgt', name, tgtIds, { rescan: false });
-    await _depRescan(p);
+    await _depRescan(p, sftkDeployChangeFrom(p.tree, isRoot ? '' : cur.obj));
   }));
   host.querySelectorAll('[data-dep-amb-one]').forEach(b => b.addEventListener('click', async () => {
     const name = b.dataset.depAmbOne;
@@ -3316,7 +3335,7 @@ function _depPaintList(p, scan, cur, s, tabDef, opts) {
     const lost = pend.length ? await ambSave(pend) : 0;
     if (lost) { ambNotKept(lost); repaint(); return; }
     showToast(`📌 ${ambKept().length.toLocaleString('en-US')} decision(s) remembered for ${orgLabel(p.targetOrg)} — reading both orgs again…`, 'success', 5000);
-    await _depRescan(p);
+    await _depRescan(p, sftkDeployChangeFrom(p.tree, isRoot ? '' : cur.obj));
   });
   ambPaintApply();
   const touched = () => _depSelRemember(p);   // ✓ remembered (2026-11-05)

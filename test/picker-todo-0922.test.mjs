@@ -8,7 +8,7 @@ import { extractFunctions } from './extract.mjs';
 const B = readFileSync(new URL('../studio-builder-modals.js', import.meta.url), 'utf8');
 const D = readFileSync(new URL('../studio-deploy.js', import.meta.url), 'utf8');
 const R = readFileSync(new URL('../studio-reconcile.js', import.meta.url), 'utf8');
-const { sftkScanStaleRun: stale } = extractFunctions('studio-reconcile.js', ['sftkScanStaleRun'], { 'sftk-org-identity.js': ['sftkOrgKey'] });
+const { sftkScanStaleRun: stale } = extractFunctions('studio-reconcile.js', ['sftkScanStaleRun', 'sftkRunTouchesObjects'], { 'sftk-org-identity.js': ['sftkOrgKey'] });
 
 describe('a run or rollback after the scan makes it stale', () => {
   const p = { sourceOrg: 'https://a.my.salesforce.com', targetOrg: 'https://b.my.salesforce.com' };
@@ -25,7 +25,7 @@ describe('a run or rollback after the scan makes it stale', () => {
   });
   it('the classic page, the Deploy page and the picker all use it', () => {
     expect(R).toContain('staleRun = sftkScanStaleRun(_history, p, scan.runAt);');
-    expect(D).toContain('staleRun = sftkScanStaleRun(_history, p, scan.runAt);');
+    expect(D).toContain('staleRun = sftkScanStaleRun(_history, p, scan.runAt, _depReadObjects(p));');
     expect(D).toContain('setTimeout(() => _depRescan(p), 0);');
     expect(B).toContain('sftkScanStaleRun(_history, _editingProfile, rootScan?.runAt)');
   });
