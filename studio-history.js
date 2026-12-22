@@ -37,6 +37,19 @@ function histFieldContext(fields) {
 
 // Totals across BOTH summary shapes: transfer (created/failed) and
 // reconcile (inserted/updated/deleted/pulled + per-DML *Failed).
+// PURE. The children a real run left out because their parent was not written in it, per object. The engine says it
+// in one note of the run ("⚠ Contact: 12 of 60 selected record(s) not inserted — their Account parent failed to insert
+// in this run"), and the card counted only written and failed: 44 + 4 of 60 selected, the other 12 nowhere (live
+// 2026-12-22). Read from that note, so a run made before this is counted too. → { [obj]: n }
+function histLeftOutByObj(entry) {
+  const out = {};
+  if (!entry || entry.kind === 'dryrun' || entry.kind === 'rollback') return out;
+  for (const line of (Array.isArray(entry.errors) ? entry.errors : [])) {
+    const m = /\u26a0 ([A-Za-z0-9_]+): ([\d,]+) of [\d,]+ selected record\(s\) not inserted \u2014 their [A-Za-z0-9_]+ parent failed to insert in this run/.exec(String(line || ''));
+    if (m) out[m[1]] = (out[m[1]] || 0) + (Number(m[2].replace(/,/g, '')) || 0);
+  }
+  return out;
+}
 function histRunTotals(entry) {
   const t = { created: 0, updated: 0, updatedSource: 0, deleted: 0, pulled: 0, failed: 0, notProcessed: 0, viaBulk: false };
   for (const s of Object.values((entry && entry.summary) || {})) {
@@ -560,7 +573,9 @@ function _histSentence(run) {
     if (t.pulled)  parts.push(`pulled ${t.pulled.toLocaleString('en-US')} into ${src}`);
   }
   const did = parts.length ? parts.join(', ') : (run.status === 'failed' ? 'wrote nothing' : 'had nothing to write');
-  const fail = t.failed ? ` — ${t.failed.toLocaleString('en-US')} failed` : '';
+  const loN = isRb ? 0 : Object.values(histLeftOutByObj(run)).reduce((a, b) => a + b, 0);
+  const lo = loN ? `${t.failed ? ',' : ' —'} ${loN.toLocaleString('en-US')} left out (their parent was not written)` : '';
+  const fail = (t.failed ? ` — ${t.failed.toLocaleString('en-US')} failed` : '') + lo;
   // 'network' (2026-11-15): the connection to Salesforce dropped mid-run — said here, and ▶ Continue is offered
   const stop = run.stopped === 'pause' ? ' — paused before the end' : run.stopped === 'closed' ? ' — stopped when the page closed' : run.stopped === 'network' ? ' — stopped when the connection to Salesforce dropped' : '';
   return `${isRb ? 'Rollback' : 'Deployment'} ${isRb ? 'in' : 'into'} ${tgt}: ${did}${fail}${stop}.`;
@@ -733,6 +748,8 @@ function renderHistory() {
                 if (s.deleted)       parts.push(`<span class="ds-rec-tag ds-rec-tag-del">${s.deleted} deleted${s.deleteMode === 'hard' ? ' (hard)' : ''}</span>`);
                 const failTot = (s.insertedFailed || 0) + (s.updatedFailed || 0) + (s.deletedFailed || 0) + (s.pulledFailed || 0) + (s.updatedSourceFailed || 0) + (s.connectFailed || 0) + (s.relinkFailed || 0) + (s.overwrittenFailed || 0);
                 if (failTot)    parts.push(`<span class="ds-rec-tag ds-rec-tag-fail">${failTot} failed</span>`);
+                const leftOut = histLeftOutByObj(run)[obj];
+                if (leftOut)    parts.push(`<span class="ds-rec-tag" title="Their parent record was refused in this run, so they were not sent: a record is never written without its parent. They are still listed under Insert. Fix what refused the parent, then deploy again.">${leftOut.toLocaleString('en-US')} left out</span>`);
                 if (s.notProcessed) parts.push(`<span class="ds-rec-tag ds-rec-tag-fail" title="The Bulk job was aborted when the run was cancelled — these records were not confirmed written.">${s.notProcessed} not confirmed</span>`);
                 if (s.personContactsSkipped) parts.push(`<span class="ds-rec-tag" title="Salesforce creates the Contact behind each Person Account together with the Account and refuses a second one — these were left out on purpose.">👤 ${s.personContactsSkipped} Person Account contact(s) left out</span>`);
                 if (s.viaBulk)  parts.push('<span class="ds-rec-tag" title="Written with one Bulk API 2.0 job instead of 200-record REST batches.">⚡ via Bulk API</span>');

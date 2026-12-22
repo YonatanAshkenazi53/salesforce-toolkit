@@ -1692,7 +1692,10 @@ const LightningPages = (() => {
   //   • the user rows       → the sample list we can actually display (capped)
   // Plus one COUNT() for the org-wide active-user denominator.
   async function ensureAudience(pageDataArr) {
-    if (_lpAudience) return _lpAudience;
+    // kept for the session, unless an assignment now names a profile it was never asked about: a profile first
+    // assigned after the counts were read had no users in "Who sees what?" until a refresh (review 2026-12-22)
+    if (_lpAudience && !lpAudienceLacks(_lpAudience, pageDataArr)) return _lpAudience;
+    _lpAudience = null;
 
     const out = {
       byProfile: {},        // lowercased profile name → [User] (null = profile not in org)
@@ -1712,6 +1715,7 @@ const LightningPages = (() => {
         if (a && a.profile) names.add(String(a.profile));
       }
     }
+    out.asked = [...names].map(n => n.toLowerCase());
 
     const idByName = new Map();
     const nameById = new Map();
@@ -4244,6 +4248,16 @@ function lpBatchChunkPlan(total, size) {
   return out;
 }
 
+// PURE. Do these pages' assignments name a profile the kept audience was never asked about?
+function lpAudienceLacks(audience, pageDataArr) {
+  const asked = new Set((audience && audience.asked) || []);
+  for (const d of (pageDataArr || [])) {
+    for (const a of ((d && d.assignments) || [])) {
+      if (a && a.profile && !asked.has(String(a.profile).toLowerCase())) return true;
+    }
+  }
+  return false;
+}
 // The dedupe. `keys[i]` is the describe key for page i — the RESOLVED object API
 // name — or null/'' for a page no describe applies to (no object, or Draft /
 // Obsolete, where the old code skipped the check too).

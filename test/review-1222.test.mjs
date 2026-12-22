@@ -104,3 +104,41 @@ describe('Field Cleaner: a picker box that shows its pick opens the whole list',
     expect(FC).toContain("const held = fcDdHoldsPick(newInput.value, _selField);   // see the object box\n        renderFieldDrop(held ? '' : newInput.value);\n        if (held) newInput.select();");
   });
 });
+
+// Owner 2026-12-22, on the two items the QA report listed as known and left: "Can you fix known and left plz"
+describe('History: a run counts the children it left out under a refused parent', () => {
+  const HS = src('studio-history.js');
+  const left = extractFunction('studio-history.js', 'histLeftOutByObj');
+  const note = n => `insert: ⚠ Contact: ${n} of 60 selected record(s) not inserted — their Account parent failed to insert in this run (see Account above), or is outside the run's scope; nothing was inserted without its parent. Not inserted: 003A`;
+  it('reads the count from the note the engine writes, summed over the parts of a run', () => {
+    expect(left({ kind: 'reconcile', errors: ['insert: Account: refused', note(12)] })).toEqual({ Contact: 12 });
+    expect(left({ kind: 'reconcile', errors: [note(12), note('1,300')] })).toEqual({ Contact: 1312 });
+    expect(left({ kind: 'reconcile', errors: [] })).toEqual({});
+    expect(left({ kind: 'dryrun', errors: [note(12)] })).toEqual({});
+    expect(left({ kind: 'rollback', errors: [note(12)] })).toEqual({});
+    expect(left(null)).toEqual({});
+  });
+  it('the note it reads is the one the engine still writes', () => {
+    expect(src('background.js')).toContain("selected record(s) not inserted — their ${parentObj} parent failed to insert in this run");
+  });
+  it('the card shows it per object and in its sentence, with what to do', () => {
+    expect(HS).toContain("left out (their parent was not written)");
+    expect(HS).toContain('const leftOut = histLeftOutByObj(run)[obj];');
+    expect(HS).toContain('They are still listed under Insert. Fix what refused the parent, then deploy again.');
+  });
+});
+
+describe('Lightning Pages: the user counts are read again for a profile they never covered', () => {
+  const lacks = extractFunction('lightning-pages.js', 'lpAudienceLacks');
+  it('a new profile name means a new read; the same names keep the kept counts', () => {
+    const aud = { asked: ['sales user', 'system administrator'] };
+    expect(lacks(aud, [{ assignments: [{ profile: 'Sales User' }, { profile: null }] }])).toBe(false);
+    expect(lacks(aud, [{ assignments: [{ profile: 'Marketing User' }] }])).toBe(true);
+    expect(lacks({}, [{ assignments: [{ profile: 'Sales User' }] }])).toBe(true);
+    expect(lacks(aud, [])).toBe(false);
+  });
+  it('the cache asks before it answers, and remembers what it was asked', () => {
+    expect(LP).toContain('if (_lpAudience && !lpAudienceLacks(_lpAudience, pageDataArr)) return _lpAudience;');
+    expect(LP).toContain('out.asked = [...names].map(n => n.toLowerCase());');
+  });
+});
