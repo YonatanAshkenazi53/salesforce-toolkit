@@ -4398,12 +4398,33 @@ const FieldCleaner = (() => {
       const id = String(d.MetadataComponentId);
       if (fixed.has(id)) scan.gone.set(id, { dep: d, defId: (_flowVerInfo[id.substring(0, 15)] || {}).defId || '' });
     }
-    scan.deps = scan.deps.filter(d => !fixed.has(String(d.MetadataComponentId)));
+    // The Done rows stay on the page, with their line of what was done and their ↩ Undo (owner 2026-12-23: a flow was
+    // fixed by Replace, the report scan then found one report, and the flow's card with its Undo was gone from the
+    // list). They used to be filtered out here so that the redraw could not show them as open work; the same nodes
+    // go back in after the redraw instead, as _undoRefresh does. A Done row the new list has no place for is put aside.
+    const keep = [...document.querySelectorAll('#fcResults .fc-item-fixed')];
+    const cardsBefore = _flowCards.slice();
     const open = [...document.querySelectorAll('#fcResults .fc-xml-panel')].filter(p => p.querySelector('.fc-xml-editor'));
     const focus = document.activeElement;
     const notes = _rowNotesTake();
     await renderResults(scan.deps, scan.fieldId);
+    if (_lastScan !== scan) return;
+    const kept = [];
+    for (const n of keep) {
+      const id = n.id.replace(/^fcItem_/, ''), at = eid('fcItem_' + fcUndoKeepTarget(id, cardsBefore, _flowCards));
+      if (at && at !== n) { at.replaceWith(n); kept.push(id); } else if (at === n) kept.push(id);
+    }
     _rowNotesBack(notes);
+    // the redraw counted every listed row as a blocker again, the done ones too: each row that stays done is taken off
+    for (const t of fcDoneBlockerTypes(kept, scan.deps, d => { const cfg = TYPE_CFG[d.MetadataComponentType] || TYPE_CFG_DEFAULT; return cfg.sev === 'blocker' && !cfg.fixable && !d._pkg; })) _afterDelete(t);
+    if (kept.length) {
+      document.querySelectorAll('#fcResults .fc-fix-allbox').forEach(box => {
+        const openN = _openPairs(box.closest('.fc-group'));
+        if (openN < 2) box.remove(); else { box.dataset.n = String(openN); box.innerHTML = _fixAllHtml(box.dataset.type, openN, box.dataset.label); }
+      });
+      _refreshFixEvery();
+      checkEnableDelete();
+    }
     for (const p of open) { const at = eid(p.id); if (at && at !== p) at.replaceWith(p); }
     if (focus && focus.isConnected && open.some(p => p.contains(focus))) focus.focus();
   }

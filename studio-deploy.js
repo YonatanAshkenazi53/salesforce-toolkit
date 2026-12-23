@@ -1280,6 +1280,7 @@ async function renderDeploy() {
     _depRescanPick = new Set();
     sftkDepPauseMarkStale([_depDupePause, _depFlowPause, _depRulePause]);   // the Automation lists are read again with the records
     sftkForgetOrgReads();   // and the field lists of both orgs
+    _depParentsRecheckAt = new Date().toISOString();   // and the parents' "synced" marks
     _depRescan(p, from.length ? { from } : undefined);
   });
   document.querySelectorAll('.ds-dep-rescan-cb').forEach(cb => cb.addEventListener('change', () => {
@@ -1507,6 +1508,14 @@ const _depOrderQueue = [];             // the checks in the order they run; the 
 // A parent object is checked for alignment ON LOAD when that is cheap: up to
 // this many source records (the scan's own list cap). Above it the page asks.
 const SFTK_DEPLOY_AUTOCHECK_MAX = 5000;
+// Rescan also checks the parents again (owner 2026-12-23: the "Parents synced" marks were the one thing the
+// button left as they were — delete a parent Account in the target, press Rescan, and the card still said
+// synced, with only its age to give it away). A mark older than the last Rescan press is checked again when
+// that is cheap; a big parent keeps its mark, its age and its "Check again" button.
+let _depParentsRecheckAt = '';
+function sftkParentVerdictStale(vd, recheckAt) {
+  return !!(vd && recheckAt && String(vd.at || '') < String(recheckAt));
+}
 
 // PURE. The one-glance verdict for the card title and the page header.
 function sftkDeployParentsVerdict(steps) {
@@ -1629,6 +1638,8 @@ async function _depPaintOrder(p, scan) {
     if (state === 'unknown' && !_depOrderChecked.has(`${key}|${s.refObj}`)) {
       state = (s.srcCount != null && s.srcCount <= SFTK_DEPLOY_AUTOCHECK_MAX) ? 'checking' : 'large';
     }
+    if (state !== 'unknown' && sftkParentVerdictStale(vd, _depParentsRecheckAt) && !_depOrderChecked.has(`${key}|${s.refObj}`)
+        && s.srcCount != null && s.srcCount <= SFTK_DEPLOY_AUTOCHECK_MAX) state = 'checking';   // Rescan was pressed after this mark
     if (state === 'unknown' && _depOrderInFlight.has(`${key}|${s.refObj}`)) state = 'checking';   // still reading — not a failure
     return { ...s, vd, state, reading: state === 'checking' && _depOrderQueue.indexOf(`${key}|${s.refObj}`) <= 0 };
   });
@@ -2646,7 +2657,7 @@ function _depWireChrome(p) {
   }));
   eid('dsDepBack')?.addEventListener('click', () => { _currentView = 'profiles'; renderProfiles(); });
   eid('dsDepBackOrigin')?.addEventListener('click', () => _depGoOrigin(p));
-  eid('dsDepRefresh')?.addEventListener('click', () => { sftkDepPauseMarkStale([_depDupePause, _depFlowPause, _depRulePause]); sftkForgetOrgReads(); _depRescan(p); });
+  eid('dsDepRefresh')?.addEventListener('click', () => { sftkDepPauseMarkStale([_depDupePause, _depFlowPause, _depRulePause]); sftkForgetOrgReads(); _depParentsRecheckAt = new Date().toISOString(); _depRescan(p); });
   eid('dsDepMatchReview')?.addEventListener('click', () => openMatchReview(p));
 }
 

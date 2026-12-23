@@ -72,7 +72,9 @@ describe('the sweep says exactly what it covered', () => {
     expect(run).toContain('await _redrawJoined(_lastScan);');
     // rows fixed earlier in the session do not come back as open work
     expect(run).toContain("_lastScan.deps = [..._lastScan.deps, ...rows];");
-    expect(FC).toContain('scan.deps = scan.deps.filter(d => !fixed.has(String(d.MetadataComponentId)));');
+    // 2026-12-23: the Done rows are no longer filtered out; their own nodes go back in after the redraw
+    expect(FC).not.toContain('scan.deps = scan.deps.filter(d => !fixed.has(String(d.MetadataComponentId)));');
+    expect(FC).toContain("if (at && at !== n) { at.replaceWith(n); kept.push(id); } else if (at === n) kept.push(id);");
   });
   it('the note under the results still says the index may list none, and points at the sweep', () => {
     expect(FC).toContain('a report that uses this field can be missing here');

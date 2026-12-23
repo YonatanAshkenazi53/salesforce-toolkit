@@ -13,6 +13,17 @@ lives in `CHANGELOG_HISTORY.md` (repo only, never shipped — the packer only sh
 `CHANGELOG.md` itself; no leading underscore, Chrome refuses to load unpacked
 extensions containing root files that start with `_`).
 
+## 1.1.1 — 2026-12-23
+
+### Fixes
+- **Dark theme:** about 40 labels, chips and notes that could not be read in dark are readable now, among them the green Success button, the run status chips and the notes in the run confirmation.
+- **Data Deployment, Rescan:** it reads the Automation lists, both orgs' field lists and the parents' "synced" marks again, so a rule or a field added after the page was opened is picked up.
+- **Data Deployment:** merging duplicates in a child object no longer clears the ticks on the other objects.
+- **Field Cleaner:** after an undo, finished rows are no longer counted as blockers again (Delete Field could stay locked). Finished rows and a row's "not finished" line stay on the page when a late scan answer redraws the list. Copy values cannot be started twice.
+- **Flows, Restore:** after a partly failed restore the restored flows are unticked, so a second press does not create a second draft of them.
+- **History:** a card's opened sections stay open when the list is redrawn.
+- **Schema and Picklists:** Re-load and Load values read the org's objects and fields again.
+
 ## 1.1.0 — 2026-12-22
 
 ### Data Deployment

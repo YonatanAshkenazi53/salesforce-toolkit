@@ -3405,6 +3405,11 @@ function showRestorePanelError(msg) {
   dropZone.appendChild(err);
 }
 
+// The ticks left after a partly failed restore: every index whose backup entry was NOT restored.
+function sftkRestoreUntickDone(selected, backupFlows, successes) {
+  const done = new Set(successes || []);
+  return new Set([...(selected || [])].filter(i => !done.has((backupFlows || [])[i])));
+}
 async function onRestoreClick() {
   const toRestore = [...restoreSelected].map(i => restoreBackupFlows[i]).filter(Boolean);
   if (toRestore.length === 0) return;
@@ -3438,6 +3443,14 @@ async function onRestoreClick() {
   showScanProgress(false);
   if (wfJournal) await sftkHistoryEnd(wfJournal, { undo: { none: 'a restored workflow rule is removed by ticking it and Delete' } });
 
+  // What was restored is unticked (2026-12-23: after "2 restored, 1 failed" all three stayed ticked, so the
+  // next press of Restore wrote a second draft of the two that had already gone through).
+  if (errors.length && successes.length) {
+    restoreSelected = sftkRestoreUntickDone(restoreSelected, restoreBackupFlows, successes);
+    document.querySelectorAll('.restore-flow-cb').forEach(cb => { cb.checked = restoreSelected.has(parseInt(cb.dataset.idx)); });
+    const all = document.getElementById('restoreSelectAll');
+    if (all) { all.checked = false; all.indeterminate = restoreSelected.size > 0; }
+  }
   updateActionBar();
   const wfOnly = successes.length > 0 && successes.every(f => f._wf);
 

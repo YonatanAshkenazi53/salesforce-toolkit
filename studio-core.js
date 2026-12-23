@@ -1067,6 +1067,29 @@ function sftkForgetOrgReads() {
   _describeCache = {};
   try { if (typeof _recRuleMsgs !== 'undefined') _recRuleMsgs.clear(); } catch (_) {}
 }
+// The small lists a picker or a hint reads once are read again after the user has been away from this tab
+// (owner 2026-12-23: "the hint said create an External ID and this row will offer it; I created it in Setup,
+// came back, and the row did not"). Coming back to the tab is the only signal there is: these lists have no
+// button of their own. Each one is filled on demand, so emptying it costs one read where it is next needed.
+// NOT emptied: the object tick-lists of Org compare and Readiness, which hold the user's ticks.
+function sftkAwayLongEnough(hiddenAt, now, ms = 5000) {
+  return !!hiddenAt && (now - hiddenAt) >= ms;
+}
+function sftkForgetPickLists() {
+  _refFieldCache = {};
+  try { if (typeof _extIdDataCache !== 'undefined') for (const k of Object.keys(_extIdDataCache)) delete _extIdDataCache[k]; } catch (_) {}
+  try { if (typeof _pkObjCache !== 'undefined') _pkObjCache = {}; } catch (_) {}
+  try { if (typeof _bldObjCache !== 'undefined') _bldObjCache = {}; } catch (_) {}
+  try { if (typeof _faObjList !== 'undefined') { _faObjList = null; _faObjListOrg = ''; } } catch (_) {}
+}
+let _sftkHiddenAt = 0;
+try {
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { _sftkHiddenAt = Date.now(); return; }
+    if (sftkAwayLongEnough(_sftkHiddenAt, Date.now())) sftkForgetPickLists();
+    _sftkHiddenAt = 0;
+  });
+} catch (_) {}
 async function describe(objectType, orgUrl = null, sid = null) {
   if (!orgUrl || !sid) {
     const sess = (typeof _builderSession === 'function') ? _builderSession() : null;

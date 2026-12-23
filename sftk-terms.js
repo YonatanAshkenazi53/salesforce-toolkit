@@ -62,7 +62,7 @@ function sftkTermsPoints() {
     { icon: '✍', text: 'It can <strong>overwrite</strong> data, files and configuration in several orgs at once, and <strong>deploy metadata</strong> — Flows, Layouts, Lightning pages, permission sets, Custom Metadata, Custom Labels — which can change how your orgs behave.' },
     { icon: '💾', text: 'You are responsible for having your <strong>own verified backups</strong> before you run anything destructive. This is not a backup tool.' },
     { icon: '🎯', text: 'You choose the target orgs. Selecting a <strong>production</strong> org and confirming is your decision.' },
-    { icon: '🎭', text: 'PII masking is <strong>pseudonymisation, not anonymisation</strong>. Whether you may copy personal data between orgs is your call, under the law that applies to you.' },
+    { icon: '🎭', text: 'Data blending is <strong>pseudonymisation, not anonymisation</strong>. Whether you may copy personal data between orgs is your call, under the law that applies to you.' },
     { icon: '⚖', text: 'The software is provided <strong>“as is”, with no warranty</strong>, and our liability is limited. It is not affiliated with Salesforce, Inc.' },
   ];
 }

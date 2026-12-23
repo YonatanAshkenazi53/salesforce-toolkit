@@ -602,6 +602,21 @@ function _histProfileOptions(runs) {
   return seen;
 }
 
+// A card's sections stay as the user left them over a redraw (owner 2026-12-23: a run finishing elsewhere, a
+// filter or an undo redrew the list, and the "failed records" section being read snapped shut).
+// The key: the card's run id, the section's class, and its place among the card's sections of that class.
+function sftkHistSectionKey(cardId, cls, n) {
+  return [cardId, String(cls || '').trim().split(' ').filter(Boolean).sort().join('.'), n].join('|');
+}
+function _histSections(fn) {
+  document.querySelectorAll('.ds-history-card[data-hcard]').forEach(card => {
+    const id = card.dataset.hcard; if (!id) return;
+    const seen = {};
+    card.querySelectorAll('details').forEach(d => { const c = d.className; seen[c] = (seen[c] || 0) + 1; fn(sftkHistSectionKey(id, c, seen[c]), d); });
+  });
+}
+function _histSectionsTake() { const m = new Map(); try { _histSections((k, d) => m.set(k, d.open)); } catch (_) {} return m; }
+function _histSectionsBack(m) { if (!m || !m.size) return; try { _histSections((k, d) => { if (m.has(k) && d.open !== m.get(k)) d.open = m.get(k); }); } catch (_) {} }
 function renderHistory() {
   const split = (typeof sftkHistoryStudioSplit === 'function') ? sftkHistoryStudioSplit(_history) : { mine: _history, kit: {}, kitTotal: 0 };
   const hotIds = new Set(_history.map(h => h && h.id));   // an id the hot list holds is drawn once, from there
@@ -633,6 +648,8 @@ function renderHistory() {
   // run's own stored name so deleted profiles remain filterable.
   const profSeen = _histProfileOptions(sorted);
 
+  const _openWas = _histSectionsTake();
+  setTimeout(() => _histSectionsBack(_openWas), 0);
   setMain(`
     ${dsViewHeader({
       icon: 'scroll',
@@ -693,7 +710,7 @@ function renderHistory() {
         // ↩ one state function decides what the card offers (studio-undo.js).
         const undoSt = (typeof sftkUndoCardState === 'function') ? sftkUndoCardState(run) : { show: false };
         return `
-        <div class="ds-history-card">
+        <div class="ds-history-card" data-hcard="${esc(run.id || '')}">
           <div class="ds-history-card-header">
             <span class="ds-run-status-badge ds-run-status-${run.status}">
               ${run.running === true ? '⏳ in progress' : `${run.status === 'success' ? '✅' : run.status === 'partial' ? '⚠' : '❌'} ${run.countsLost ? 'interrupted' : run.status}`}
@@ -1130,7 +1147,7 @@ function _histToolCard(run) {
   const icon = w => w.info ? 'ℹ' : w.ok ? '✅' : w.accepted ? '⚠' : '❌';
   const st4 = run.status === 'success' ? '✅' : run.status === 'partial' ? '⚠' : '❌';
   return `
-        <div class="ds-history-card ds-history-card-tool">
+        <div class="ds-history-card ds-history-card-tool" data-hcard="${esc(run.id || '')}">
           <div class="ds-history-card-header">
             <span class="ds-run-status-badge ds-run-status-${esc(run.status)}">${st4} ${esc(run.status)}</span>
             <span class="ds-history-profile-name">${esc(run.profileName || run.tool || 'change')}</span>

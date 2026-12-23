@@ -63,7 +63,7 @@ describe('Rescan reads the automation lists again', () => {
   });
   it('the Rescan button marks all three before it scans', () => {
     const at = DEP.indexOf("eid('dsDepRescanAll')?.addEventListener('click'");
-    const body = DEP.slice(at, at + 420);
+    const body = DEP.slice(at, at + 620);
     expect(body).toContain('sftkDepPauseMarkStale([_depDupePause, _depFlowPause, _depRulePause]);');
     expect(body.indexOf('sftkDepPauseMarkStale')).toBeLessThan(body.indexOf('_depRescan(p,'));
   });
