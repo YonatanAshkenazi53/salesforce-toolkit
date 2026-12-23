@@ -22,7 +22,6 @@ extensions containing root files that start with `_`).
 - **Field Cleaner:** after an undo, finished rows are no longer counted as blockers again (Delete Field could stay locked). Finished rows and a row's "not finished" line stay on the page when a late scan answer redraws the list. Copy values cannot be started twice.
 - **Flows, Restore:** after a partly failed restore the restored flows are unticked, so a second press does not create a second draft of them.
 - **History:** a card's opened sections stay open when the list is redrawn.
-- **Schema and Picklists:** Re-load and Load values read the org's objects and fields again.
 
 ## 1.1.0 — 2026-12-22
 
