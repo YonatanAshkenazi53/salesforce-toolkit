@@ -8,7 +8,8 @@
 // The flows are NOT run, so no failed interviews are made and no flow-error
 // e-mail is sent (rebuild.sh in the fixture folder does the full rebuild).
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, rmSync, writeFileSync, unlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 export function restoreFieldCleanerFixture(alias = 'npc', log = () => {}) {
@@ -154,8 +155,8 @@ export function seedVolExtra(alias = 'npc2', log = () => {}) {
 // The campaigns the parents-first step wrote into the target (today's), gone again.
 export function removeVolCampaigns(alias = 'npc2', log = () => {}) {
   return _dupNameApex(alias, [
-    "delete [SELECT Id FROM Campaign WHERE CreatedDate = LAST_N_DAYS:1];",
-  ], log, 'Campaigns written today removed', "SELECT COUNT(Id) n FROM Campaign");
+    "delete [SELECT Id FROM Campaign WHERE Name LIKE 'SFTK %'];",
+  ], log, 'SFTK campaigns removed (count left)', "SELECT COUNT(Id) n FROM Campaign");
 }
 // Two copies of one name inside block 000 — in the source Haifa / 1 and Eilat / 2; in the target "Target
 // twin" / 3 and Haifa / 1 — so the one deployment shows ⚠ Needs a decision and 🔀 Merge both sides.
@@ -232,4 +233,44 @@ export function removeVolume(alias = 'npc2', log = () => {}) {
     log(`volume records on ${alias}: cleanup FAILED — ${failed}`);
     return { failed };
   }
+}
+
+// The dry-run chapter's rule (2026-12-23): ONE validation rule on Account in the target that refuses ten of the
+// hundred demo accounts (00090-00099), so the dry run has something to find and its card something to fix.
+// Made off camera before the chapter, deleted in its cleanup. Tooling REST through the CLI (no SOAP, no deploy).
+const DEMO_RULE = 'SFTK_Demo_Hold_List';
+function restJson(alias, method, path, body) {
+  const args = ['api', 'request', 'rest', `"/services/data/v62.0${path}"`, '-o', alias, '-X', method];
+  let tmp = null;
+  if (body) { tmp = join(tmpdir(), `sftk-rest-${process.pid}.json`); writeFileSync(tmp, JSON.stringify(body)); args.push('-H', 'Content-Type:application/json', '-b', `@${tmp}`); }
+  try { const t = execFileSync('sf', args, { shell: true, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim(); return t ? JSON.parse(t) : null; }
+  finally { if (tmp) { try { unlinkSync(tmp); } catch (_) {} } }
+}
+const demoRuleIds = alias => ((restJson(alias, 'GET', `/tooling/query?q=${encodeURIComponent(`SELECT Id FROM ValidationRule WHERE ValidationName = '${DEMO_RULE}'`)}`) || {}).records || []).map(r => r.Id);
+export function addDemoRule(alias = 'npc2', log = () => {}) {
+  try {
+    if (demoRuleIds(alias).length) { log(`demo rule on ${alias}: already there`); return true; }
+    const r = restJson(alias, 'POST', '/tooling/sobjects/ValidationRule', { FullName: `Account.${DEMO_RULE}`, Metadata: { active: true, description: 'Walkthrough fixture: refuses the ten demo accounts 00090-00099.', errorConditionFormula: "BEGINS(Name, 'SFTK VOL Account 0009')", errorMessage: 'This account is on the hold list and cannot be saved yet.' } });
+    log(`demo rule on ${alias}:`, JSON.stringify(r).slice(0, 200));
+    return !!(r && r.success);
+  } catch (e) { log('demo rule:', String((e && (e.stdout || e.message)) || e).slice(0, 300)); return false; }
+}
+export function removeDemoRule(alias = 'npc2', log = () => {}) {
+  try {
+    const ids = demoRuleIds(alias);
+    for (const id of ids) execFileSync('sf', ['data', 'delete', 'record', '-o', alias, '--use-tooling-api', '-s', 'ValidationRule', '-i', id, '--json'], { shell: true, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    log(`demo rule on ${alias}: ${ids.length} removed`);
+  } catch (e) { log('demo rule removal:', String((e && (e.stdout || e.message)) || e).slice(0, 300)); }
+}
+
+// The one Campaign the demo opportunities point at, present in the target before a chapter that is recorded without
+// the Deploy chapter before it (that chapter syncs the campaigns on camera; the Roll back cleanup removes them).
+export function ensureVolCampaign(alias = 'npc2', log = () => {}) {
+  try {
+    const q = JSON.parse(execFileSync('sf', ['data', 'query', '-o', alias, '--json', '-q', '"SELECT Id FROM Campaign WHERE Name = \'SFTK VOL Campaign\'"'], { shell: true, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }));
+    if (((q.result && q.result.records) || []).length) { log(`campaign on ${alias}: there`); return true; }
+    execFileSync('sf', ['data', 'create', 'record', '-o', alias, '-s', 'Campaign', '-v', '"Name=\'SFTK VOL Campaign\' IsActive=true"', '--json'], { shell: true, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    log(`campaign on ${alias}: created`);
+    return true;
+  } catch (e) { log('campaign:', String((e && (e.stdout || e.message)) || e).slice(0, 300)); return false; }
 }

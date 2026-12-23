@@ -53,7 +53,7 @@ describe('an undo reads back its own rows', () => {
     expect(body).not.toContain('runScan(');
   });
   it('rows that stay done keep their own line and Undo through the redraw; a dropped row is remembered', () => {
-    expect(body).toContain("for (const n of keep) { const at = eid(n.id); if (at && at !== n) at.replaceWith(n); }");
+    expect(body).toContain("if (at && at !== n) at.replaceWith(n); }");
     expect(FC).toContain("if (fixed.has(id)) scan.gone.set(id, { dep: d, defId:");
   });
 });
@@ -63,5 +63,30 @@ describe('other places that read more than changed', () => {
   it('a confirmed workflow rule delete drops the rule from the list; only an unconfirmed one reads the list again', () => {
     expect(POP).toContain('if (!unconfirmed.length && Array.isArray(_wfRules)) { const goneIds = new Set(gone.map(r => r.id)); _wfRules = _wfRules.filter(r => !goneIds.has(r.id)); }');
     expect(POP).toMatch(/_wfRules\.filter\(r => !goneIds\.has\(r\.id\)\); \}\r?\n  else await loadWorkflowRules\(orgUrl, sid\);/);
+  });
+});
+
+// 2026-12-23, seen on the 1.1 video take: Replace on one flow, "Delete versions, flow off" on a second, Undo on the
+// first - and the second came back as open work ("v0, v0 - not active", Delete 4 old versions). Its finished card is
+// named by its old active version; with the versions deleted the list drawn again names it by another one.
+describe('a finished flow card is put back over its new row, whichever version names it now', () => {
+  const target = extractFunction('field-cleaner.js', 'fcUndoKeepTarget');
+  const before = [{ primaryId: '301A67', versions: [{ id: '301A68' }, { id: '301A67' }, { id: '301A66' }] }, { primaryId: '301B71', versions: [{ id: '301B71' }] }];
+  it('the versions were deleted: the new card is named by its first version, and it is found by a shared version', () => {
+    const after = [{ primaryId: '301A68', versions: [{ id: '301A68' }, { id: '301A67' }, { id: '301A66' }] }];
+    expect(target('301A67', before, after)).toBe('301A68');
+  });
+  it('a second redraw: the kept node still carries its first id, the cards carry the newer one', () => {
+    const mid = [{ primaryId: '301A68', versions: [{ id: '301A68' }, { id: '301A67' }] }];
+    expect(target('301A67', mid, [{ primaryId: '301A66', versions: [{ id: '301A66' }, { id: '301A67' }] }])).toBe('301A66');
+  });
+  it('a row that is not a flow card, or a card the new list does not hold, keeps its id', () => {
+    expect(target('00hLayout', before, before)).toBe('00hLayout');
+    expect(target('301B71', before, [])).toBe('301B71');
+    expect(target('', null, null)).toBe('');
+  });
+  it('the refresh uses it, and a list joined later treats a card as fixed by any of its versions', () => {
+    expect(body).toContain("eid('fcItem_' + fcUndoKeepTarget(");
+    expect(FC).toContain('if (fixed.has(c.primaryId) || c.versions.some(v => fixed.has(v.id)))');
   });
 });

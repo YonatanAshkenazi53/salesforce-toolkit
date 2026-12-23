@@ -21,7 +21,7 @@
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { rebuildFieldCleanerFixture, removeIdentityField, restoreDuplicateName, removeVolume, enrichVolBlocks, seedVolTwins, seedVolChanged, seedVolExtra, removeVolCampaigns } from './fixture.mjs';
+import { rebuildFieldCleanerFixture, removeIdentityField, restoreDuplicateName, removeVolume, enrichVolBlocks, seedVolTwins, seedVolChanged, seedVolExtra, removeVolCampaigns, addDemoRule, removeDemoRule, ensureVolCampaign } from './fixture.mjs';
 
 const J = JSON.stringify;
 const FIXTURE = 'docs/fixtures/complex-deployment/profiles.json';
@@ -48,6 +48,16 @@ async function fcPick({ h, rec }, input, drop, api) {
 }
 const nav = async ({ rec }, view) => { await rec.click(`.ds-nav-btn[data-view="${view}"]`, 1200); };
 const waitScanned = ({ h, rec }) => rec.fast(() => h.waitFor("!!document.querySelector('.ds-dep-plan') && !document.querySelector('#dsDepRefresh')?.disabled", 600000, 1000));
+// Read both orgs again and wait for it: the button is seen busy first (a wait that starts before the scan does
+// passes at once on the scan the page already shows — the blending chapter ticked a stale list, 2026-12-23).
+const rescan = async c => {
+  const { h, rec } = c;
+  await h.eval(`(document.querySelector('#dsDepScan') || document.querySelector('#dsDepRefresh')).click()`);
+  await rec.fast(async () => {
+    await h.waitFor("!!document.querySelector('#dsDepRefresh')?.disabled || !document.querySelector('.ds-dep-plan')", 6000, 100).catch(() => {});
+    await h.waitFor("!!document.querySelector('.ds-dep-plan') && !document.querySelector('#dsDepRefresh')?.disabled", 600000, 1000);
+  });
+};
 const tick = ({ h }, sel) => h.eval(`(() => { const cb = document.querySelector(${J(sel)}); if (!cb) return false; if (!cb.checked) { cb.checked = true; cb.dispatchEvent(new Event('change', { bubbles: true })); } return true; })()`);
 // an org treated as production asks for its name after the first confirmation
 const prodGate = async ({ h }) => {
@@ -357,7 +367,7 @@ export const SECTIONS = [
       await rec.say('Rescan reads the text of every flow version again.');
       await rec.fast(async () => {
         await h.sleep(3000);
-        await h.waitFor("(() => { const b = document.querySelector('#flowRescanBtn'); return !!b && !b.disabled && !/rescanning/.test(b.textContent) && document.querySelectorAll('.flow-group').length > 0; })()", 600000, 1000);
+        await h.waitFor("(() => { const b = document.querySelector('#flowRescanBtn'); return !!b && !b.disabled && !/rescanning/.test(b.textContent); })()", 600000, 1000);
         await h.sleep(1500);
       });
       // the page runs the same search again by itself once the rescan ends
@@ -398,8 +408,8 @@ export const SECTIONS = [
     await rec.say('Each flow is switched off and then read back from the org. The active versions are remembered, so switching on restores exactly those.', 6500);
     await undoInTool(c, 'The change is now in History, under this tool. Undo writes the earlier state back: here, the three flows on again.');
     // read the list again: the three flows must be ON
-    await h.eval(`(() => { window.__sftkOldCb = document.querySelector('.dep-fb-cb'); document.querySelector('#depFbReload')?.click(); return true; })()`);
-    await rec.fast(async () => { await h.waitFor("document.querySelectorAll('.dep-fb-cb').length > 0 && document.querySelector('.dep-fb-cb') !== window.__sftkOldCb", 300000, 1000); await h.sleep(1200); });
+    // 1.1: the table follows an undo from History by itself; Reload is offered only when a switch was not confirmed
+    await rec.fast(async () => { for (let i = 0; i < 90; i++) { if ((await states()).every(x => x === 'on')) break; if (i === 30) await h.eval(`document.querySelector('#depFbReload')?.click()`); await h.sleep(1000); } await h.sleep(1200); });
     const after = await states();
     if (after.some(s => s !== 'on')) throw new Error(`after the undo the fixture flows are: ${after.join(', ')}`);
     await rec.scrollTo(`.dep-fb-cb[value="${PICKS[0]}"]`, 'center');
@@ -842,27 +852,44 @@ export const SECTIONS = [
           await rec.say((await c.text('.fc-copy', 160)).replace(/\s+/g, ' ') || 'Nothing to copy here.');
         }
       }
+      // 2026-12-23: the flow-off step and its Undo come BEFORE Replace. In the released 1.1.0 an Undo redraws the list, and a
+      // flow card finished earlier whose versions were deleted came back as open work (fixed for 1.1.1, fcUndoKeepTarget);
+      // the video shows the store build, so the Undo is shown where that build is right: with no other finished flow card.
+      // 4. REMOVE on ONE flow, the "flow off" way
+      const offBtn = `.fc-fix-pair[data-type="Flow"] .fc-fix-btn[data-swap="0"][data-way="off"]`;
+      if (await c.has(offBtn)) {
+        const name = await h.eval(`document.querySelector(${J(offBtn)}).closest('.fc-fix-pair').dataset.name`);
+        await rec.scrollTo(offBtn, 'center');
+        await rec.say('A flow is one card, with its versions. Three buttons: Replace the field; Remove it and keep the flow running; or Delete the versions and switch the flow off. First the last one, for a flow nobody needs any more: the flow is switched off and every version that mentions the field is deleted.');
+        await fixOne(offBtn, 'The plan says exactly that, and offers the backup first.');
+        await rec.scrollTo(`.fc-fix-pair[data-type="Flow"][data-name="${name}"]`, 'center').catch(() => {});
+        await rec.say(`Done: ${name} is off, its versions gone.`);
+        // 4b. ↩ Undo on that row (1.1): the flow comes back, and only that row is read again — no scan of the org
+        const marked = await h.eval(`(() => { const card = [...document.querySelectorAll('.fc-flow-card')].find(x => (x.innerText.split(String.fromCharCode(10)).map(t => t.trim()).filter(Boolean)[0] || '') === ${J(name)}); const b = card && card.querySelector('.fc-item-undo:not([disabled])'); if (!b) return false; b.setAttribute('data-demo-undo', '1'); return true; })()`);
+        if (marked) {
+          await rec.scrollTo('[data-demo-undo="1"]', 'center');
+          await rec.say('A change of mind is one click. Every change keeps a restore point, and its row carries its own Undo.', 6500);
+          await rec.click('[data-demo-undo="1"]', 700);
+          await confirmShared(c, { caption: 'It asks first, and says what comes back: the deleted versions, and the flow switched on again.' });
+          await rec.fast(async () => {
+            await h.waitFor(`!document.querySelector('#sftkConfirmGo') && !!document.querySelector('.fc-fix-pair[data-type="Flow"][data-name=${J(name)}] .fc-fix-btn:not([disabled])')`, 600000, 1000);
+            await h.sleep(1200);
+          });
+          await rec.scrollTo(`.fc-fix-pair[data-type="Flow"][data-name="${name}"]`, 'center').catch(() => {});
+          await rec.say(`Back: ${name} runs again, and its row has its buttons again. Only that row was read from the org — the rest of the list stays as it is, so an undo costs seconds, whatever the size of the org.`, 10500);
+        } else h.log('NOTE: no row undo offered after the flow-off step');
+      }
       // 3. REPLACE on ONE flow
       const one = 'SFTK FC Test Flow 2';
       if (await c.has(flowBtn(one, 1))) {
         await rec.scrollTo(flowBtn(one, 1), 'center');
-        await rec.say('A flow is one card, with its versions. Three buttons: Replace the field; Remove it and keep the flow running; or Delete the versions and switch the flow off. First, Replace on this one flow.');
+        await rec.say('Now Replace, on one flow: the flow keeps running, on the new field.');
         await fixOne(flowBtn(one, 1), 'The confirmation is the plan: a new active version of the flow that uses the new field, then the old versions deleted. A backup zip is offered first — switched off for this recording. If those versions still carry flow interviews, paused or failed runs, the tool deletes them first and the plan says so: Salesforce refuses to delete a version while an interview exists. A paused one is a user mid-flow; a failed one is only a saved error report.');
         await rec.scrollTo(`.fc-fix-pair[data-type="Flow"][data-name="${one}"]`, 'center');
         const okLine = (await h.eval(`(() => { const card = [...document.querySelectorAll('.fc-flow-card')].find(x => x.innerText.includes(${J(one)})); const ok = card && card.querySelector('.fc-item-ok'); return ok ? ok.innerText.replace(/\\s+/g, ' ').trim() : ''; })()`)).slice(0, 150);
         await rec.say(okLine ? `Done. The card says: ${okLine}` : 'Done. The card says which version runs now, and that the old versions are gone.');
       }
       h.log('flow group box after replace-one:', await h.eval(`(() => { const b = [...document.querySelectorAll('.fc-fix-allbox')].map(x => x.dataset.type + ':' + x.dataset.n + ' → ' + x.innerText.replace(/\\s+/g, ' ').slice(0, 100)); return b.join(' ‖ ') || '(none)'; })()`), '| pairs:', await h.eval(`[...document.querySelectorAll('.fc-fix-pair[data-type="Flow"]')].map(p => p.dataset.name).join(', ')`));
-      // 4. REMOVE on ONE flow, the "flow off" way
-      const offBtn = `.fc-fix-pair[data-type="Flow"] .fc-fix-btn[data-swap="0"][data-way="off"]`;
-      if (await c.has(offBtn)) {
-        const name = await h.eval(`document.querySelector(${J(offBtn)}).closest('.fc-fix-pair').dataset.name`);
-        await rec.scrollTo(offBtn, 'center');
-        await rec.say(`Remove, on one flow, the hard way: "Delete versions, flow off". For a flow nobody needs any more — the flow is switched off and every version that mentions the field is deleted.`);
-        await fixOne(offBtn, 'The plan says exactly that, and offers the backup first.');
-        await rec.scrollTo(`.fc-fix-pair[data-type="Flow"][data-name="${name}"]`, 'center').catch(() => {});
-        await rec.say(`Done: ${name} is off, its versions gone.`);
-      }
       // 5. ⚡ All at once (1.1): one plan screen for everything that is left — flows, the layout, the Lightning page —
       // one confirmation, one run, one report. It replaced the walk of one dialog per item (Remove all / Replace all).
       // A chapter that cannot find the button fails here instead of narrating work that never ran (QA 1.1, finding 73).
@@ -1430,21 +1457,34 @@ export const SECTIONS = [
   // deployment — 700 accounts and their ~1,150 contacts, batches of 100; the progress panel fills the view, the
   // first seconds in real time, the rest sped up. The identity field is stamped on these records next, and the
   // rollback is a chapter of its own; a run that did not finish is cleaned off camera there (removeVolume).
-  { id: 'run', title: 'The run', writes: true,
+  // 2026-12-23, the 1.1 take: the chapter opens with the DRY RUN (title 'Dry run'), and 'The run' starts as a
+  // chapter of its own inside the same section, on the same page and the same ticks. One validation rule in the
+  // target (fixture.mjs addDemoRule) refuses ten of the hundred accounts: the dry run names it, its card ticks it
+  // off for the run, a second dry run passes, and the run's own line says it did what the dry run said.
+  { id: 'run', title: 'Dry run', writes: true,
+    cleanup: async ({ h }) => { removeDemoRule('npc2', (...a) => h.log(...a)); },
     run: async c => {
     const { h, rec } = c;
+    if (!addDemoRule('npc2', (...a) => h.log(...a))) throw new Error('the demo validation rule could not be made in the target');
+    ensureVolCampaign('npc2', (...a) => h.log(...a));
     // the target must not hold the blocks before the take (2026-10-16: a cleanup right after a mass insert had
     // skipped every row — Salesforce still held locks — and the take found nothing to insert)
     removeVolume('npc2', (...a) => h.log(...a));
-    if (!(await c.has('.ds-nav-btn'))) await c.studio('');
+    // The page is opened again: the released 1.1.0 reads the target's Automation list once per page, so a page the
+    // Deploy chapter left open does not know the rule made a moment ago (backlog 2026-12-23, for 1.1.1).
+    await c.studio('');
     const id = await ensureBuilt(c);
     await settleBuilt(c, id);
     await h.eval(`window.runProfile(${J(id)})`); await h.sleep(1500);
-    await rec.say('Now the run — the same deployment: a hundred accounts with their contacts and opportunities, which the target does not have.', 6500);
-    await h.eval(`(document.querySelector('#dsDepScan') || document.querySelector('#dsDepRefresh')).click()`);
-    await waitScanned(c);
+    await rec.say('Before anything is written, a dry run — on the same deployment: a hundred accounts with their contacts and opportunities, which the target does not have.', 7000);
+    await rescan(c);
     await h.sleep(1500);
     await assertDirection(c);
+    // the Automation list of the page must know the rule made a minute ago (a list read before it existed has no row
+    // for the card's button to tick — take 4, 2026-12-23: the second dry run still refused ten)
+    const knowsRule = () => h.eval(`/Hold_List/.test(JSON.stringify(((typeof _depRulePause !== 'undefined' && _depRulePause.list) || {}).rules || []))`);
+    for (let i = 0; i < 10 && !(await knowsRule()); i++) await rec.fast(async () => { await h.sleep(2000); });
+    if (!(await knowsRule())) throw new Error('the Automation list of the page does not hold the demo rule');
     // the children are read under the root's records first (a scan reads the root only)
     if (await c.has('#dsDepScanAll')) {
       await rec.scrollTo('#dsDepScanAll', 'center');
@@ -1463,8 +1503,46 @@ export const SECTIONS = [
     const nObjs = await h.eval('(_recSel.push.size ? 1 : 0) + Object.keys(_recChildSel || {}).filter(k => _recChildSel[k].push.size).length');
     await rec.scrollTo('#dsRecRunBtn', 'center');
     await rec.say(`${ticked.toLocaleString()} records across ${nObjs} objects. Parents first: a contact whose account is also new is written after its account, with the new account’s id. Batches of one hundred, so the count can be watched.`, 10000);
-    await rec.say('A restore point is taken first, so the run can be rolled back.', 4000);
-    const before = await h.eval('_history.length');
+    // ── the dry run ──
+    const dryRun = async caption => {
+      const DRY_N = `_history.filter(e => e.kind === 'dryrun').length`;
+      const n0 = await h.eval(DRY_N);
+      await rec.scrollTo('#dsRecProbeBtn', 'center');
+      await rec.click('#dsRecProbeBtn', 1200);
+      await h.waitFor("!!document.querySelector('#sftkConfirmGo')", 60000, 300);
+      if (await c.has('input[name="sftkProbeScope"][value="all"]')) { await rec.point('input[name="sftkProbeScope"][value="all"]', 500); await h.eval(`(() => { const r = document.querySelector('input[name="sftkProbeScope"][value="all"]'); if (r && !r.checked) r.click(); return true; })()`); await h.sleep(400); }
+      await confirmShared(c, { caption });
+      const t = Date.now();
+      await rec.fast(async () => { while ((await h.eval(DRY_N)) <= n0 && Date.now() - t < 1200000) await h.sleep(500); await h.sleep(2500); }, { video: 6 });
+      if ((await h.eval(DRY_N)) <= n0) throw new Error('the dry run did not finish');
+      const said = await h.eval(`(() => { document.querySelectorAll('[data-demo-verdict]').forEach(x => x.removeAttribute('data-demo-verdict')); const all = [...document.querySelectorAll('.ds-dep-lastlog .ds-prog-verdict, #dsRecProgress .ds-prog-verdict, .ds-prog-verdict')].filter(x => x.offsetParent && /Dry run/.test(x.innerText)); const v = all[0]; if (v) v.setAttribute('data-demo-verdict', '1'); return v ? v.innerText.replace(/\\s+/g, ' ').trim().slice(0, 900) : ''; })()`);
+      h.log('dry run verdict:', said.slice(0, 260));
+      h.log('dry run entry:', await h.eval(`(() => { const e = _history[_history.length - 1] || {}; return JSON.stringify({ kind: e.kind, status: e.status, probe: e.probe }).slice(0, 700); })()`.replace('_history[_history.length - 1]', "_history.filter(e => e.kind === 'dryrun').pop()")));
+      return h.eval(`(() => { const e = _history.filter(e => e.kind === 'dryrun').pop() || {}; const p = e.probe || {}; return { refused: Number(p.refused) || 0, cascade: Number(p.cascade) || 0, would: Number(p.would) || 0, probed: Number(p.probed) || 0 }; })()`);
+    };
+    await rec.say('A dry run is a real write that Salesforce rolls back. The ticked records go to the target in one transaction, together with a record that always fails — so every validation rule, trigger and flow answers, and nothing is kept.', 11000);
+    const v1 = await dryRun('The dialog says what will be checked — every ticked record — and, folded below, what a dry run cannot see.');
+    if (v1.refused !== 10) throw new Error(`the dry run names ${v1.refused} refusals, not the demo rule's ten`);
+    await rec.scrollTo('[data-demo-verdict]', 'start');
+    await rec.say('The answer, per object: what would be inserted, and what the target would refuse. Ten accounts would be refused, and their contacts and opportunities left out with them.', 9500);
+    const fixSel = '[data-demo-verdict] [data-refuse-fix]:not(:disabled)';
+    if (!(await c.has(fixSel))) throw new Error('the refusal card offers no fix');
+    await rec.scrollTo(fixSel, 'center');
+    await rec.say('The card says why: a validation rule of the target, by name, with its own message and the records it refused. Nothing was written to find this out.', 8500);
+    h.log('fix button:', await h.eval(`(() => { const b = document.querySelector(${J(fixSel)}); return b ? b.dataset.refuseFix + ' | ' + b.dataset.refuseName + ' | ' + b.innerText : ''; })()`));
+    await rec.click(fixSel, 1200);
+    h.log('after the fix click:', await h.eval(`(() => [...document.querySelectorAll('[data-demo-verdict] [data-refuse-fix]')].map(b => (b.disabled ? 'off: ' : 'open: ') + b.innerText).join(' | '))()`));
+    await rec.say('And it offers the fix: that rule is ticked in the Automation list. A run switches it off before its first write, and back on when it ends — then reads the org again to confirm.', 9500);
+    if (await c.has('.ds-dep-pause-hd')) { await rec.scrollTo('.ds-dep-pause-hd', 'center'); await rec.pause(2500); }
+    const v2 = await dryRun('The dry run again. The dialog now lists what is switched off while it runs.');
+    if (v2.refused || v2.cascade) throw new Error(`the second dry run still names ${v2.refused} refusals and ${v2.cascade} left out`);
+    await rec.scrollTo('[data-demo-verdict]', 'start');
+    await rec.say('This time every record would be written. Still nothing has been — the target is exactly as it was.', 6500);
+    // ── the run ──
+    rec.chapter('The run');
+    await rec.scrollTo('#dsRecRunBtn', 'center');
+    await rec.say('Now the run itself, on the same ticks. A restore point is taken first, so the run can be rolled back.', 6000);
+    const before = await h.eval("_history.filter(e => e.kind !== 'tool' && e.kind !== 'dryrun').length");
     await rec.click('#dsRecRunBtn', 1500);
     for (let i = 0; i < 3; i++) {
       if (await c.has('#sftkConfirmGo')) await confirmShared(c, { caption: i === 0 ? 'One confirmation: what will be written, where, and in which order.' : '' });
@@ -1479,19 +1557,29 @@ export const SECTIONS = [
     await rec.say('The run, as it happens: the restore point first, then the accounts, batch after batch — Salesforce’s answer for every record, and the count climbing.', 8500);
     await rec.say('Then the contacts, each connected to its new account. A refusal is named with its reason and never counted as done. Pause stops after the batch in flight; History continues the run later.', 9500);
     const t0 = Date.now();
-    await rec.fast(async () => { while ((await h.eval('_history.length')) <= before && Date.now() - t0 < 1200000) await h.sleep(500); }, { video: 10 });
-    if ((await h.eval('_history.length')) <= before) throw new Error('the deployment did not finish');
+    await rec.fast(async () => { while ((await h.eval("_history.filter(e => e.kind !== 'tool' && e.kind !== 'dryrun').length")) <= before && Date.now() - t0 < 1200000) await h.sleep(500); }, { video: 10 });
+    if ((await h.eval("_history.filter(e => e.kind !== 'tool' && e.kind !== 'dryrun').length")) <= before) throw new Error('the deployment did not finish');
     await rec.pause(1500);
     await rec.fast(async () => { await h.sleep(3000); await h.waitFor("!document.querySelector('#dsDepRefresh')?.disabled", 300000, 1000).catch(() => {}); });
-    const last = await h.eval(`(() => { const e = _history[_history.length - 1] || {}; const s = Object.values(e.summary || {}); const sum = k => s.reduce((t, o) => t + (Number(o && o[k]) || 0), 0); return { status: e.status || '', inserted: sum('inserted') || sum('created') || 0, failed: sum('insertedFailed') || 0 }; })()`);
+    const last = await h.eval(`(() => { const e = _history.filter(e => e.kind !== 'tool' && e.kind !== 'dryrun').pop() || {}; const s = Object.values(e.summary || {}); const sum = k => s.reduce((t, o) => t + (Number(o && o[k]) || 0), 0); return { status: e.status || '', inserted: sum('inserted') || sum('created') || 0, failed: sum('insertedFailed') || 0 }; })()`);
     h.log('deployment result:', J(last));
     // a run that did not write every ticked record is not the take (2026-10-16: a transient HTTP 404 from Salesforce left
     // the contacts at 0 of 1,152 and the chapter narrated it as done) — the chapter fails and keeps its last recording
     if (last.status !== 'success' || Number(last.inserted) < ticked) throw new Error(`the deployment wrote ${last.inserted} of ${ticked} records (status ${last.status}) — not the take`);
-    h.log('deployment entry:', await h.eval(`(() => { const e = _history[_history.length - 1] || {}; return JSON.stringify({ status: e.status, errors: (e.errors || []).slice(0, 5) }); })()`));
+    h.log('deployment entry:', await h.eval(`(() => { const e = _history.filter(e => e.kind !== 'tool' && e.kind !== 'dryrun').pop() || {}; return JSON.stringify({ status: e.status, errors: (e.errors || []).slice(0, 5) }); })()`));
     await rec.say(!last.failed
       ? `Done: ${Number(last.inserted).toLocaleString()} records written and read back from the target — the page shows what is true now, not what was sent.`
       : `Finished: ${Number(last.inserted).toLocaleString()} written, ${last.failed} refused, each with Salesforce’s own reason, never counted as done.`, 7000);
+    // the run's own comparison with the dry run before it (also on its History card)
+    if (await c.has('.ds-hist-drycmp')) {
+      await h.eval(`document.querySelectorAll('.ds-hist-drycmp').forEach(d => { d.open = true; })`);
+      await rec.scrollTo('.ds-hist-drycmp', 'center');
+      const same = /did what the dry run said/.test(await c.text('.ds-hist-drycmp summary', 200));
+      h.log('run vs dry run:', await c.text('.ds-hist-drycmp', 600));
+      await rec.say(same
+        ? 'And the run is compared with the dry run before it, object by object: it did what the dry run said. The same line stays on the run’s card in History.'
+        : 'And the run is compared with the dry run before it, object by object. Where they differ, the line says in which object and by how many.', 8500);
+    } else h.log('NOTE: no run-versus-dry-run line on the page');
   } },
 
   // The identity field, on the records the run just wrote (user 2026-10-06: "we didn't cover the external id
@@ -1577,6 +1665,100 @@ export const SECTIONS = [
       await rec.say('“Which records” lists every record the rollback touched, by name.', 4500);
       await rec.reveal(null);
     }
+  } },
+
+  // Data blending (1.1), on the same deployment and the same hundred accounts, after the rollback emptied the
+  // target: the suggestions are read from the ticked records on the Deploy page, applied, and the run writes
+  // blended values. `cleanup` removes the records and the policy again.
+  { id: 'blending', title: 'Data blending', writes: true,
+    cleanup: async ({ h }) => { removeVolume('npc2', (...a) => h.log(...a)); },
+    run: async c => {
+    const { h, rec } = c;
+    removeVolume('npc2', (...a) => h.log(...a));
+    ensureVolCampaign('npc2', (...a) => h.log(...a));
+    // a fresh page: take 7 ticked nothing on the page the Roll back chapter left (not seen again in take 8)
+    await c.studio('');
+    const id = await ensureBuilt(c);
+    await settleBuilt(c, id);
+    // a take starts with no policy on the deployment (an earlier take applied one)
+    await h.eval(`(async () => { const p = _profiles.find(p => p.id === ${J(id)}); if (p) { delete p.piiPolicy; delete p.piiSalt; await storageSaveProfiles(); } return true; })()`);
+    await h.eval(`window.runProfile(${J(id)})`); await h.sleep(1500);
+    await rec.say('Data blending. A copy of real records into a sandbox carries real people with it — names, e-mail addresses, phone numbers. Blending writes the target with values that look right and belong to nobody.', 10500);
+    await rescan(c);
+    await h.sleep(1500);
+    await assertDirection(c);
+    if (await c.has('#dsDepScanAll')) {
+      await rec.fast(async () => {
+        await h.eval(`document.querySelector('#dsDepScanAll').click()`);
+        await h.waitFor("!document.querySelector('#dsDepScanAll') && ![...document.querySelectorAll('[data-dep-scan]')].some(b => b.disabled) && !document.querySelector('#dsDepRefresh')?.disabled", 900000, 1000);
+        await h.sleep(1500);
+      });
+    }
+    if (await c.has('.ds-dep-tabs [data-dep-tab="ins"]')) await rec.click('.ds-dep-tabs [data-dep-tab="ins"]', 700);
+    await rec.scrollTo('#dsDepTickAll', 'center');
+    await rec.click('#dsDepTickAll', 900);
+    await rec.fast(() => h.waitFor("_recSel.push.size > 0 || Object.values(_recChildSel || {}).some(s => s.push.size > 0)", 30000, 300));
+    const ticked = await h.eval(`(() => { let n = 0; for (const k of Object.keys(_recChildSel || {})) n += _recChildSel[k].push.size; return n + _recSel.push.size; })()`);
+    if (ticked < 250) throw new Error(`only ${ticked} records ticked`);
+    await rec.scrollTo('#dsDepPiiSel', 'center');
+    await rec.say('The same hundred accounts and everything under them, ticked. One button reads those records and suggests which fields to blend.', 7500);
+    await rec.click('#dsDepPiiSel', 1200);
+    await rec.fast(async () => {
+      await h.waitFor("!!document.querySelector('#dsModalBox #dsPiiSugApply')", 300000, 500);
+      await h.waitFor("![...document.querySelectorAll('#dsModalBox [data-pii-prev] .ds-pii-prev-none')].some(x => x.textContent.trim() === '…')", 120000, 500).catch(() => {});
+      await h.sleep(1200);
+    });
+    h.log('blending suggestions:', await h.eval(`[...document.querySelectorAll('#dsModalBox [data-pii-key]')].map(cb => cb.dataset.piiKey + (cb.checked ? '*' : '') + '=' + (document.querySelector('#dsModalBox [data-pii-treat="' + CSS.escape(cb.dataset.piiKey) + '"]')?.value || '') + ' [' + (document.querySelector('#dsModalBox [data-pii-prev="' + CSS.escape(cb.dataset.piiKey) + '"]')?.innerText || '').replace(/\\s+/g, ' ').slice(0, 70) + ']').join(' | ').slice(0, 1800)`));
+    const nSug = await h.eval(`document.querySelectorAll('#dsModalBox [data-pii-key]').length`);
+    if (!nSug) throw new Error('the records gave no blending suggestion');
+    const nShown = await h.eval(`[...document.querySelectorAll('#dsModalBox [data-pii-prev]')].filter(x => /→/.test(x.innerText)).length`);
+    if (nShown < 3) throw new Error(`only ${nShown} suggestion(s) show an example of the blended value — the records were not read`);
+    await rec.say('Field by field, what looks personal in these records. Each row has a treatment and an example taken from your own data: the value as it is, and what would be written instead.', 10000);
+    await rec.reveal('#dsModalBox');
+    if (await c.has('#dsModalBox [data-pii-treat]')) await rec.point('#dsModalBox [data-pii-treat]', 900);
+    await rec.say('The treatment is yours to choose: a new value of the same kind — a name for a name, a phone number that keeps its format — a shifted date, or nothing at all. The same source value always becomes the same new value, so the next scan still recognises the record.', 13000);
+    // every suggestion ticked (the sure ones already are)
+    await h.eval(`(() => { for (const cb of document.querySelectorAll('#dsModalBox [data-pii-key]')) if (!cb.checked && !cb.disabled) cb.click(); return true; })()`);
+    await h.sleep(500);
+    await rec.scrollTo('#dsPiiSugApply', 'center');
+    await rec.click('#dsPiiSugApply', 900);
+    await rec.fast(() => h.waitFor("(() => { const b = document.querySelector('#dsModalBox #dsPiiSugApply'); return !b || !b.offsetParent; })()", 60000, 300));
+    await h.sleep(1200);
+    const pol = await h.eval(`(() => { const p = _reconcileProfile || {}; return Object.keys(p.piiPolicy || {}).length; })()`);
+    h.log('blending policy fields:', pol);
+    if (!pol) throw new Error('no blending policy was saved on the deployment');
+    if (await c.has('.ds-dep-pii-chip')) { await rec.scrollTo('.ds-dep-pii-chip', 'center'); await rec.point('.ds-dep-pii-chip', 900); }
+    await rec.say(`Applied: ${pol} fields of this deployment are never written as they are. It is saved with the deployment, so every later run blends the same way.`, 8000);
+    const before = await h.eval('_history.length');
+    await rec.scrollTo('#dsRecRunBtn', 'center');
+    await rec.click('#dsRecRunBtn', 1500);
+    let quiet = 0;
+    let asked = 0;
+    for (const t0 = Date.now(); Date.now() - t0 < 180000;) {
+      if (await h.eval(`(() => { const b = document.querySelector('#sftkConfirmGo'); return !!(b && b.offsetParent); })()`)) { await confirmShared(c, { caption: asked++ ? '' : 'One confirmation, as for every run.' }); continue; }
+      const plan = await h.eval(`(() => { const box = document.querySelector('#dsModalBox'); if (!box || !box.offsetParent) return false; const b = document.querySelector('#dsRecDelOk') || [...box.querySelectorAll('button')].find(b => /proceed|deploy|confirm/i.test(b.textContent)); if (!b) return false; b.setAttribute('data-demo-proceed', '1'); return true; })()`);
+      if (plan) { if (!asked++) await rec.say('The plan, as for every run: what is written, where, and in which order.', 4500); await rec.click('[data-demo-proceed="1"]', 900); await h.sleep(1200); continue; }
+      if (asked && ++quiet >= 4) break;   // a dialog was answered and none came for two seconds: the run is on
+      await h.sleep(500);
+    }
+    await rec.fast(() => h.waitFor("!!document.querySelector('#dsRecProgress') && (document.querySelector('#dsRecProgress').innerText || '').length > 10", 60000, 300).catch(() => {}));
+    await rec.scrollTo('#dsRecProgress', 'start');
+    await rec.say('The run is the same run: parents first, batch after batch. The values are blended in the browser, before anything is sent to the target.', 8000);
+    const t0 = Date.now();
+    await rec.fast(async () => { while ((await h.eval('_history.length')) <= before && Date.now() - t0 < 1200000) await h.sleep(500); }, { video: 8 });
+    if ((await h.eval('_history.length')) <= before) throw new Error('the blended deployment did not finish');
+    await rec.fast(async () => { await h.sleep(3000); await h.waitFor("!document.querySelector('#dsDepRefresh')?.disabled", 300000, 1000).catch(() => {}); });
+    const last = await h.eval(`(() => { const e = _history[_history.length - 1] || {}; const s = Object.values(e.summary || {}); const sum = k => s.reduce((t, o) => t + (Number(o && o[k]) || 0), 0); const a = s.map(o => o && o.piiAudit).find(Boolean) || null; return { status: e.status || '', inserted: sum('inserted') || sum('created') || 0, masked: sum('masked') || 0, audit: a ? { records: a.records, sampled: a.sampled, fields: a.fields, hits: Object.values(a.hits || {}).reduce((t, x) => t + (x.n || 0), 0) } : null }; })()`);
+    h.log('blended deployment result:', J(last));
+    h.log('blended run page:', await h.eval(`(() => { const v = [...document.querySelectorAll('.ds-prog-verdict')].pop(); return v ? v.innerText.replace(/\\s+/g, ' ').trim().slice(0, 900) : ''; })()`));
+    if (last.status !== 'success' || Number(last.inserted) < ticked) throw new Error(`the blended deployment wrote ${last.inserted} of ${ticked} records (status ${last.status}) — not the take`);
+    if (await c.has('.ds-prog-verdict')) await rec.scrollTo('.ds-prog-verdict', 'start');
+    // the numbers that are spoken are the ones the page shows (take 8 spoke "0 values" from a History field that is not there)
+    const said = await h.eval(`(() => { const v = [...document.querySelectorAll('.ds-prog-verdict')].pop(); const t = v ? v.innerText : ''; const b = /Data blending:\\s*([\\d,]+)\\s*blended value/.exec(t); const a = /Audit after the write:\\s*([\\d,]+)\\s*record\\(s\\) read back, nothing readable found/.exec(t); return { blended: b ? b[1] : '', audit: a ? a[1] : '' }; })()`);
+    if (!said.blended || said.blended === '0') throw new Error('the run card names no blended values — not the take');
+    await rec.say(`Done: ${Number(last.inserted).toLocaleString()} records written, with ${said.blended} values blended on the way.`, 6500);
+    if (said.audit) await rec.say(`And it is checked, not assumed: after the write, ${said.audit} records were read back from the target and searched for anything that still looks like a source value. Nothing was found.`, 10000);
+    else await rec.say('After the write, records are read back from the target and searched for anything that still looks like a source value; what is found is named on the run’s card.', 9000);
   } },
 
   { id: 'ring', title: 'All open orgs', run: async c => {

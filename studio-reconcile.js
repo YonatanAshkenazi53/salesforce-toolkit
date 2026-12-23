@@ -3456,7 +3456,7 @@ async function runReconcile(profile, objType, buckets, opts) {
       : '';
     const _fpList = fl => fl.map(x => `${esc(x.label)} <span class="ds-subtext">(${esc(x.object)} · v${esc(String(x.version))})</span>`).join(', ');
     const flowBlock = _fp
-      ? `<div style="margin-top:10px;padding:10px 12px;background:#fffbeb;border-left:3px solid #d97706;border-radius:4px;font-size:12px">
+      ? `<div style="margin-top:10px;padding:10px 12px;background:#fffbeb;border-left:3px solid #d97706;border-radius:4px;font-size:12px;color:#92400e">
            ⏸ <strong>Before the first write:</strong> switch OFF ${_fp.flows.length} record-triggered flow(s) in
            <strong>${esc(orgLabel(profile.targetOrg))}</strong> — ${_fpList(_fp.flows)}.<br>
            ▶ <strong>When the run ends</strong> (finished, failed or stopped): switch each back ON at the version that was active.
@@ -3465,7 +3465,7 @@ async function runReconcile(profile, objType, buckets, opts) {
            ${(_fp.managed || []).length ? `<br>Flows from installed packages cannot be switched and stay ON: ${esc(_fp.managed.join(', '))}.` : ''}</div>`
       : '';
     const ruleBlock = _vp
-      ? `<div style="margin-top:10px;padding:10px 12px;background:#fffbeb;border-left:3px solid #d97706;border-radius:4px;font-size:12px">
+      ? `<div style="margin-top:10px;padding:10px 12px;background:#fffbeb;border-left:3px solid #d97706;border-radius:4px;font-size:12px;color:#92400e">
            ⏸ <strong>Before the first write:</strong> switch OFF ${_vp.rules.length} validation rule(s) in
            <strong>${esc(orgLabel(profile.targetOrg))}</strong> — ${_vp.rules.map(x => `${esc(x.name)} <span class="ds-subtext">(${esc(x.object)})</span>`).join(', ')}.<br>
            ▶ <strong>When the run ends</strong> (finished, failed or stopped): switch each back ON.
@@ -3475,7 +3475,7 @@ async function runReconcile(profile, objType, buckets, opts) {
            ${(_vp.managed || []).length ? `<br>Rules from installed packages cannot be switched and stay ON: ${esc(_vp.managed.join(', '))}.` : ''}</div>`
       : '';
     const dupeBlock = _dp
-      ? `<div style="margin-top:10px;padding:10px 12px;background:#fffbeb;border-left:3px solid #d97706;border-radius:4px;font-size:12px">
+      ? `<div style="margin-top:10px;padding:10px 12px;background:#fffbeb;border-left:3px solid #d97706;border-radius:4px;font-size:12px;color:#92400e">
            🔁 <strong>Duplicate rules bypassed</strong> for this run's writes in <strong>${esc(orgLabel(profile.targetOrg))}</strong>${_dp.objects === null
              ? ` on every object it writes — the rules could not be listed (${esc(_dp.unread || '')}), so the choice could not be made per object.`
              : (_dp.objects || []).length

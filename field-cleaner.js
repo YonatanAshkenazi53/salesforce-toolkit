@@ -483,6 +483,22 @@ function fcUndoWasDelete(entry) {
 function fcUndoScanIsOf(scan, subj) {
   return !!scan && (!scan.subj || scan.subj === subj);
 }
+// PURE. A row that stays done is put back over its new row after the list is drawn again - but a flow card is named
+// by ONE of its versions (the active one, else the first), and a card whose versions were deleted by its own fix has
+// no version details any more, so the list names it by another version. Found by any version the two cards share;
+// without this the finished card was dropped and the flow came back as open work, "v0, v0 - not active", with a
+// Delete button for versions that are gone (seen on the 1.1 video take, 2026-12-23: Replace on one flow, "Delete
+// versions, flow off" on a second, Undo on the first).
+// -> the id the new list gives the row (the same id when it is not a flow card, or when no card shares a version)
+function fcUndoKeepTarget(nodeId, oldCards, newCards) {
+  const id = String(nodeId || '');
+  const old = (oldCards || []).find(c => c && (c.primaryId === id || (c.versions || []).some(v => String(v.id) === id)));
+  if (!old) return id;
+  const ids = new Set((old.versions || []).map(v => String(v.id)));
+  ids.add(id);
+  const now = (newCards || []).find(c => c && (c.versions || []).some(v => ids.has(String(v.id))));
+  return now ? String(now.primaryId) : id;
+}
 function fcUndoFlowCandidates(vers, old) {
   const list = Array.isArray(vers) ? vers.filter(v => v && v.Id) : [];
   const was = old && typeof old.has === 'function' ? old : new Set();
@@ -4344,7 +4360,7 @@ const FieldCleaner = (() => {
   async function _redrawJoined(scan) {
     const fixed = new Set([...document.querySelectorAll('#fcResults .fc-item-fixed')].map(e => e.id.replace(/^fcItem_/, '')));
     // a fixed flow card stands for every version of that flow the index listed
-    for (const c of _flowCards) if (fixed.has(c.primaryId)) c.versions.forEach(v => fixed.add(v.id));
+    for (const c of _flowCards) if (fixed.has(c.primaryId) || c.versions.some(v => fixed.has(v.id))) c.versions.forEach(v => fixed.add(v.id));
     // put aside, not forgotten: an ↩ Undo of one of them lists it again without a scan of the org (_undoRefresh)
     scan.gone = scan.gone || new Map();
     for (const d of scan.deps) {
@@ -6355,9 +6371,10 @@ const FieldCleaner = (() => {
     // the rows that stay done keep their line and their ↩ Undo: the same nodes go back in after the redraw
     const keep = [...document.querySelectorAll('#fcResults .fc-item-fixed')].filter(n => !reopened.has(n.id.replace(/^fcItem_/, '')));
     scan.ask = null; scan.askSeq = (scan.askSeq || 0) + 1;   // Salesforce is asked again: its last answer was about the list before the undo
+    const cardsBefore = _flowCards.slice();
     await renderResults(scan.deps, scan.fieldId);
     if (_lastScan !== scan) return;
-    for (const n of keep) { const at = eid(n.id); if (at && at !== n) at.replaceWith(n); }
+    for (const n of keep) { const at = eid('fcItem_' + fcUndoKeepTarget(n.id.replace(/^fcItem_/, ''), cardsBefore, _flowCards)); if (at && at !== n) at.replaceWith(n); }
     document.querySelectorAll('#fcResults .fc-fix-allbox').forEach(box => {
       const open = _openPairs(box.closest('.fc-group'));
       if (open < 2) box.remove(); else { box.dataset.n = String(open); box.innerHTML = _fixAllHtml(box.dataset.type, open, box.dataset.label); }

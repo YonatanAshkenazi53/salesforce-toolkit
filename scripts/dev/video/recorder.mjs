@@ -35,13 +35,18 @@ export function makeRecorder(h, dir, opts = {}) {
     scr.geo = { left: w.left, top: w.top, width: w.width, height: w.height, dpr: v.dpr, b, cx: w.left + b, cy: w.top + w.height - v.ih - b };
     return scr.geo;
   };
+  // The pointer helper, alive for the whole take. It also keeps the display on (an execution-state request of its own
+  // process, gone when it exits) and wakes it with a one-pixel nudge: with the display off the Desktop Duplication
+  // grab delivers no frame at all and the recorder never starts (2026-12-22, the owner asleep, display off after 5 min).
+  const helper = async () => {
+    if (scr.ps) return;
+    scr.ps = spawn('powershell', ['-NoProfile', '-Command', "Add-Type -Namespace W -Name U -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool SetCursorPos(int x, int y); [DllImport(\"user32.dll\")] public static extern bool SetProcessDPIAware(); [DllImport(\"kernel32.dll\")] public static extern uint SetThreadExecutionState(uint f); [DllImport(\"user32.dll\")] public static extern void mouse_event(uint f, int dx, int dy, uint d, System.UIntPtr e);'; [W.U]::SetProcessDPIAware() | Out-Null; [W.U]::SetThreadExecutionState([uint32]2147483651) | Out-Null; [W.U]::mouse_event(1, 2, 2, 0, [UIntPtr]::Zero); [W.U]::mouse_event(1, -2, -2, 0, [UIntPtr]::Zero); while (($l = [Console]::In.ReadLine()) -ne $null) { $p = $l.Split(' '); [W.U]::SetCursorPos([int]$p[0], [int]$p[1]) | Out-Null }"], { stdio: ['pipe', 'ignore', 'ignore'] });
+    process.on('exit', () => { try { scr.ps.kill(); } catch (_) {} });
+    await h.sleep(4000);
+  };
   const cursorTo = async (x, y, ms = 380) => {
     if (!SCREEN) return;
-    if (!scr.ps) {
-      scr.ps = spawn('powershell', ['-NoProfile', '-Command', "Add-Type -Namespace W -Name U -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool SetCursorPos(int x, int y); [DllImport(\"user32.dll\")] public static extern bool SetProcessDPIAware();'; [W.U]::SetProcessDPIAware() | Out-Null; while (($l = [Console]::In.ReadLine()) -ne $null) { $p = $l.Split(' '); [W.U]::SetCursorPos([int]$p[0], [int]$p[1]) | Out-Null }"], { stdio: ['pipe', 'ignore', 'ignore'] });
-      process.on('exit', () => { try { scr.ps.kill(); } catch (_) {} });
-      await h.sleep(1500);
-    }
+    await helper();
     const from = scr.at || { x: x + 270, y: y + 180 }, n = Math.max(1, Math.round(ms / 16));
     for (let i = 1; i <= n; i++) {
       const k = i / n, e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;   // ease in and out
@@ -51,6 +56,7 @@ export function makeRecorder(h, dir, opts = {}) {
     scr.at = { x, y };
   };
   const screenStart = async () => {
+    await helper();
     const g = await geometry();
     const even = n => Math.floor(n / 2) * 2, inset = Math.ceil(g.b * g.dpr);
     const X = Math.max(0, Math.round(g.left * g.dpr) + inset), Y = Math.max(0, Math.round(g.top * g.dpr));
