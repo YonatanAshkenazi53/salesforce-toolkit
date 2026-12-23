@@ -1278,6 +1278,8 @@ async function renderDeploy() {
   eid('dsDepRescanAll')?.addEventListener('click', () => {
     const from = [..._depRescanPick];
     _depRescanPick = new Set();
+    sftkDepPauseMarkStale([_depDupePause, _depFlowPause, _depRulePause]);   // the Automation lists are read again with the records
+    sftkForgetOrgReads();   // and the field lists of both orgs
     _depRescan(p, from.length ? { from } : undefined);
   });
   document.querySelectorAll('.ds-dep-rescan-cb').forEach(cb => cb.addEventListener('change', () => {
@@ -2644,7 +2646,7 @@ function _depWireChrome(p) {
   }));
   eid('dsDepBack')?.addEventListener('click', () => { _currentView = 'profiles'; renderProfiles(); });
   eid('dsDepBackOrigin')?.addEventListener('click', () => _depGoOrigin(p));
-  eid('dsDepRefresh')?.addEventListener('click', () => _depRescan(p));
+  eid('dsDepRefresh')?.addEventListener('click', () => { sftkDepPauseMarkStale([_depDupePause, _depFlowPause, _depRulePause]); sftkForgetOrgReads(); _depRescan(p); });
   eid('dsDepMatchReview')?.addEventListener('click', () => openMatchReview(p));
 }
 
@@ -2847,6 +2849,12 @@ function sftkDeployChangeFrom(tree, obj) {
 // PURE. The child objects a re-read covers: every child of the deployment (user 2026-11-07: "i want to scan all the
 // childrens and parents when i open the deployment" — read before or not), or, after a key changed, only the objects
 // under the given path keys, each with its own children ("rescan the object and its childs"). Parents first.
+// PURE. The child ticks that survive a re-read of some children: every object that is NOT read again keeps its own.
+function sftkDepKeepChildSel(childSel, rereadKeys) {
+  const re = new Set(rereadKeys || []), out = {};
+  for (const [k, v] of Object.entries(childSel || {})) if (!re.has(k)) out[k] = v;
+  return out;
+}
 function sftkDeployRescanKeys(tree, from) {
   const all = sftkDeployObjects(tree).map(o => o.pathKey).filter(k => k !== '');
   if (!Array.isArray(from)) return sftkDeployChildOrder(all);
@@ -2892,8 +2900,13 @@ async function _depRescan(p, opts) {
   const b = eid('dsDepRefresh') || eid('dsDepScan');
   if (b) { b.disabled = true; b.textContent = '⏳ reading both orgs…'; }
   // same reset the classic 🔄 does: a new scan invalidates every selection
-  _recSel = { push: new Set(), overwrite: new Set(), updSrc: new Set(), del: new Set(), pull: new Set() };
-  _recChildSel = {}; _depRetryNote = '';
+  // …of the objects that are read again. A re-read of children only (a merge of two Contacts, a pair, moved files)
+  // used to clear the ticks of EVERY object and nothing put them back (2026-12-23: 40 ticked Account inserts were
+  // gone after two duplicate Contacts were merged) — the root's ticks and the other children's stay.
+  const _reKeys = sftkDeployRescanKeys(p.tree, o.from), _reRoot = !Array.isArray(o.from) || o.from.includes('');
+  if (_reRoot) { _recSel = { push: new Set(), overwrite: new Set(), updSrc: new Set(), del: new Set(), pull: new Set() }; _recChildSel = {}; }
+  else _recChildSel = sftkDepKeepChildSel(_recChildSel, _reKeys);
+  _depRetryNote = '';
   // children read before are read again — a root refresh alone left every one
   // of them "🔎 Scan" (live run 2026-09-22: 11 clicks after each run)
   // every child, not only the ones read before (a root refresh alone left the others "not counted yet");
@@ -3540,8 +3553,17 @@ function sftkDepProbeOpts(probePaused, dupePause) {
 // PURE. Must the page read this automation list from the org? Yes when it was never read, when the target or the
 // objects changed, and when the last read FAILED (QA 1.1 #55: a failed read was kept for the page's life, so the
 // "press Rescan to read them again" line could never go away). A read in flight (no list, no error) is not repeated.
+// PURE. Rescan reads the Automation lists again (owner 2026-12-23): a validation rule, flow or duplicate rule made
+// in the target AFTER the page opened was not listed, so the dry run's refusal card could not offer to switch it
+// off until Data Studio was reloaded. Example: the page is open, an admin adds a rule that refuses ten accounts,
+// the dry run names the rule — and its button was disabled. The ticks survive: they are kept per deployment
+// (_depAutoRemember) and put back on the fresh list (sftkDepAutoApply); a rule that is new starts unticked.
+function sftkDepPauseMarkStale(states) {
+  for (const st of (states || [])) if (st && st.on) st.stale = true;
+  return states;
+}
 function sftkDepPauseNeedsRead(st, key) {
-  return !st || !st.on || st.key !== key || !!st.error;
+  return !st || !st.on || st.key !== key || !!st.error || !!st.stale;   // stale: the user pressed Rescan (sftkDepPauseMarkStale)
 }
 // PURE. The ticked rules that are STILL active in the org, as fresh copies WITHOUT a definition (QA 1.1 #7, #43).
 // picked: the rules this run was confirmed to switch off (from the list read when the page opened); fresh: the

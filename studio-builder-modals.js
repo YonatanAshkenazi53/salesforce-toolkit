@@ -1942,6 +1942,7 @@ async function openRecordPickerModal(pathStr) {
     eid('dsRecRescan')?.addEventListener('click', async () => {
       const b = eid('dsRecRescan');
       if (b) { b.disabled = true; b.textContent = '⏳ reading both orgs…'; }
+      sftkForgetOrgReads();
       try {
         await window.refreshProfileState(_editingProfile.id);
         const saved = _profiles.find(x => x.id === _editingProfile.id);
@@ -2157,7 +2158,7 @@ async function openTransferRecordFilterModal(pathKey, objType) {
       <div class="ds-modal-header">🎯 Filter Records — <strong>${esc(objType)}</strong></div>
       <div class="ds-modal-body ds-picker-body">
 
-        ${hasOverride ? `<div style="font-size:11px;background:#EEF2FF;border:1px solid #C7D2FE;border-radius:4px;padding:6px 10px;margin-bottom:10px">
+        ${hasOverride ? `<div style="font-size:11px;color:#312E81;background:#EEF2FF;border:1px solid #C7D2FE;border-radius:4px;padding:6px 10px;margin-bottom:10px">
           ⚙️ <strong>Run-time override active</strong> — saved profile is unchanged.
           <button class="ds-btn ds-btn-xs" id="dsTrFltReset" style="margin-left:8px">↺ Reset to profile default</button>
         </div>` : `<div style="font-size:11px;color:var(--subtext);margin-bottom:10px">

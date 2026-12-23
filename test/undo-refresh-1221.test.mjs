@@ -90,3 +90,39 @@ describe('a finished flow card is put back over its new row, whichever version n
     expect(FC).toContain('if (fixed.has(c.primaryId) || c.versions.some(v => fixed.has(v.id)))');
   });
 });
+
+// Owner 2026-12-23: "we need to scan for these issues" — the scan for redraws that reopen finished work.
+describe('after an undo, a row that stays done is not counted as a blocker again', () => {
+  const fcDoneBlockerTypes = extractFunction('field-cleaner.js', 'fcDoneBlockerTypes');
+  const deps = [
+    { MetadataComponentId: 'A', MetadataComponentType: 'ValidationRule' },
+    { MetadataComponentId: 'B', MetadataComponentType: 'ValidationRule' },
+    { MetadataComponentId: 'L', MetadataComponentType: 'Layout' },
+    { MetadataComponentId: 'P', MetadataComponentType: 'ApexClass', _pkg: true },
+  ];
+  const gates = d => (d.MetadataComponentType === 'ValidationRule' || d.MetadataComponentType === 'ApexClass') && !d._pkg;
+  it('rule A stays done after B is undone: its kind counts one less', () => {
+    expect(fcDoneBlockerTypes(['A'], deps, gates)).toEqual(['ValidationRule']);
+  });
+  it('a done row of a kind that is not a blocker to clear, or of a package, changes nothing', () => {
+    expect(fcDoneBlockerTypes(['L', 'P'], deps, gates)).toEqual([]);
+  });
+  it('a row is counted once, and a row the scan no longer lists is skipped', () => {
+    expect(fcDoneBlockerTypes(['A', 'A', 'B', 'gone'], deps, gates)).toEqual(['ValidationRule', 'ValidationRule']);
+    expect(fcDoneBlockerTypes(null, null, gates)).toEqual([]);
+  });
+  it('the undo refresh takes them off after its redraw, and both redraws carry a row\'s failure line', () => {
+    const src = FC;
+    expect(src).toContain("for (const t of fcDoneBlockerTypes(keep.map(n => n.id.replace(/^fcItem_/, '')), scan.deps,");
+    expect(src).toContain('_rowNotesBack(notes, reopened, id => fcUndoKeepTarget(id, cardsBefore, _flowCards));');
+    expect(src.split('const notes = _rowNotesTake();').length).toBe(3);
+  });
+});
+
+describe('Copy values runs once at a time, whatever a redraw draws', () => {
+  it('a second press while it runs does nothing, and the redrawn button is disabled', () => {
+    expect(FC).toContain('if (!st || st.running) return;');
+    expect(FC).toContain('try { await _copyRunNow(); } finally { st.running = false; }');
+    expect(FC).toContain(`id="fcCopyGo"\${n && !st.running ? '' : ' disabled'}>`);
+  });
+});

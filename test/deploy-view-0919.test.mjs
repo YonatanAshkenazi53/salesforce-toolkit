@@ -96,7 +96,7 @@ describe('↻ Retry failed ticks what it can prove, and reports the rest', () =>
     expect(line({ total: 0 })).toBe('');
   });
   it('a rescan empties the selection, so it drops the line too', () => {
-    expect(DV).toContain("_recChildSel = {}; _depRetryNote = '';");
+    expect(DV).toContain("if (_reRoot) { _recSel = { push: new Set(), overwrite: new Set(), updSrc: new Set(), del: new Set(), pull: new Set() }; _recChildSel = {}; }");
   });
 });
 

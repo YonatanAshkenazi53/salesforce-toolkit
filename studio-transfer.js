@@ -874,7 +874,7 @@ function updateTransferPreview(counts = null) {
       <div class="ds-section-title" style="margin-bottom:8px;display:flex;align-items:center;gap:8px">
         Transfer Plan
         ${Object.keys(_transferNodeFilters).length
-          ? `<span style="font-size:11px;font-weight:400;color:#5a3dbd">⚙ ${Object.keys(_transferNodeFilters).length} run-time filter${Object.keys(_transferNodeFilters).length !== 1 ? 's' : ''} active</span>`
+          ? `<span class="ds-tr-override-dot" style="font-size:11px;font-weight:400">⚙ ${Object.keys(_transferNodeFilters).length} run-time filter${Object.keys(_transferNodeFilters).length !== 1 ? 's' : ''} active</span>`
           : ''}
       </div>
       ${renderNode(_transferProfile.tree, 0, [], counts)}

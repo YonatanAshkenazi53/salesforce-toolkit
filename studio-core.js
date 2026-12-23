@@ -1059,6 +1059,14 @@ function genId(prefix) { return `${prefix}_${Date.now()}_${Math.random().toStrin
 // Default org/sid: if a profile is currently being edited, use its sourceOrg
 // (so the builder describes against the org the profile actually targets).
 // Otherwise fall back to the initially-detected page session.
+// The user pressed Rescan / Refresh / Load: what the page read ONCE from the orgs is read again (owner
+// 2026-12-23, the scan for lists read once per page). Example: a field deployed to the target after the first
+// scan stayed out of the compare, so records differing only in it read Synced until another view was opened.
+// Called only from a button the user pressed — a re-read the page starts by itself keeps the describes it has.
+function sftkForgetOrgReads() {
+  _describeCache = {};
+  try { if (typeof _recRuleMsgs !== 'undefined') _recRuleMsgs.clear(); } catch (_) {}
+}
 async function describe(objectType, orgUrl = null, sid = null) {
   if (!orgUrl || !sid) {
     const sess = (typeof _builderSession === 'function') ? _builderSession() : null;

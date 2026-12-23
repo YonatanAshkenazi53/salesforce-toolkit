@@ -190,6 +190,7 @@ async function sftkSeedPiiScan() {
   if (_seedPiiScanning) { _seedCancelled = true; return; }
   const objs = [..._seedSel];
   if (!objs.length) { showToast('Select at least one object first', 'warning'); return; }
+  for (const o of objs) delete _seedDesc[o];   // a field added since the last scan is sampled too (2026-12-23)
   await sftkSeedPiiLoad();
   const srcUrl = currentSourceOrg();
   const srcSess = await getOrgSession(srcUrl);
@@ -462,6 +463,7 @@ async function sftkSeedLoad() {
   // While a sweep runs the button IS the Stop control (No Silent Waits:
   // quote → run → tick → stop).
   if (_seedLoading) { _seedLoadCancel = true; return; }
+  _seedDesc = {};   // read again with the objects: the describes are per SOURCE org, and Load may follow an org switch or a new field (2026-12-23)
   const srcUrl = currentSourceOrg();
   const targets = [..._seedTargets];
   if (!targets.length) { showToast('Tick at least one target org first', 'warning'); return; }
@@ -1879,7 +1881,7 @@ async function sftkSeedCfgDeployMdt(srcSess, tgtSess, types, line) {
   const devNamesByType = {};
   for (const t of types) {
     if (_seedCancelled) return { cancelled: true };
-    let desc = _seedDesc[t];
+    let desc = null;   // read before every configuration write: a field added to the type since the list was loaded is deployed too (2026-12-23)
     if (!desc) {
       const d = await sendBg({ type: 'SF_REST_GET', orgUrl: srcSess.orgUrl, sid: srcSess.sid,
         path: `/services/data/v62.0/sobjects/${t}/describe` });
@@ -1953,7 +1955,7 @@ async function sftkSeedCfgDeployMdt(srcSess, tgtSess, types, line) {
 // the source says. Hierarchy owners are re-resolved by NAME.
 async function sftkSeedCfgSyncSetting(srcSess, tgtSess, obj, line) {
   const out = { inserted: 0, deleted: 0, skipped: [], failed: 0 };
-  let desc = _seedDesc[obj];
+  let desc = null;   // read before every configuration write: a field added to the type since the list was loaded is deployed too (2026-12-23)
   if (!desc) {
     const d = await sendBg({ type: 'SF_REST_GET', orgUrl: srcSess.orgUrl, sid: srcSess.sid,
       path: `/services/data/v62.0/sobjects/${obj}/describe` });

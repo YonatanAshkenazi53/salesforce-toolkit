@@ -767,7 +767,7 @@ async function renderReconcile() {
         <div class="ds-empty-actions"><button class="ds-btn ds-btn-primary" id="dsRecRefreshBtn2">🔄 Refresh state</button></div>
       </div>`);
     eid('dsRecBackBtn')?.addEventListener('click', renderProfiles);
-    const doRefresh = async () => { await window.refreshProfileState(p.id); const _fp = _profiles.find(x => x.id === p.id); if (_fp) _reconcileProfile = _fp; renderReconcile(); };
+    const doRefresh = async () => { sftkForgetOrgReads(); await window.refreshProfileState(p.id); const _fp = _profiles.find(x => x.id === p.id); if (_fp) _reconcileProfile = _fp; renderReconcile(); };
     eid('dsRecRefreshBtn')?.addEventListener('click', doRefresh);
     eid('dsRecRefreshBtn2')?.addEventListener('click', doRefresh);
     return;
@@ -2009,6 +2009,7 @@ async function renderReconcile() {
   eid('dsRecBackBtn')?.addEventListener('click', renderProfiles);
   eid('dsRecCancelBtn')?.addEventListener('click', renderProfiles);
   eid('dsRecRefreshBtn')?.addEventListener('click', async () => {
+    sftkForgetOrgReads();
     await window.refreshProfileState(p.id);
     { const _fp = _profiles.find(x => x.id === p.id); if (_fp) _reconcileProfile = _fp; }
     _recSel = { push: new Set(), overwrite: new Set(), updSrc: new Set(), del: new Set(), pull: new Set() };
@@ -6795,18 +6796,20 @@ function sftkRecRuleRows(records) {
   return (records || []).map(r => ({ name: r.NamespacePrefix ? `${r.NamespacePrefix}__${r.ValidationName}` : r.ValidationName, message: r.ErrorMessage }));
 }
 // The target's active validation rules on an object, with their messages — one Tooling query, once per object and run.
-const _recRuleMsgs = new Map();   // `${orgUrl}|${obj}` → [{ name, message }] | null (could not be read)
+const SFTK_REC_RULE_MSG_MS = 60000;
+const _recRuleMsgs = new Map();   // `${orgUrl}|${obj}` → { at, rows: [{ name, message }] }; kept for a minute (2026-12-23: a rule made or reworded after the first refusal was never named)
 async function _recRulesFor(sess, obj) {
   if (!sess || !sess.sid) return null;
   const k = `${sess.orgUrl}|${obj}`;
-  if (_recRuleMsgs.has(k)) return _recRuleMsgs.get(k);
+  const hit = _recRuleMsgs.get(k);
+  if (hit && Date.now() - hit.at < SFTK_REC_RULE_MSG_MS) return hit.rows;   // one run's cards share a read; the next run reads again
   let out = null;
   try {
     const q = await sendBg({ type: 'SF_QUERY_ALL', tooling: true, orgUrl: sess.orgUrl, sid: sess.sid, _suppressError: true,
       query: `SELECT ValidationName, NamespacePrefix, ErrorMessage FROM ValidationRule WHERE Active = true AND EntityDefinition.QualifiedApiName = ${soqlStrLit(obj)}` });
     if (q && !q.error) out = sftkRecRuleRows(q.records);
   } catch (_) { out = null; }
-  _recRuleMsgs.set(k, out);
+  if (out) _recRuleMsgs.set(k, { at: Date.now(), rows: out }); else _recRuleMsgs.delete(k);   // a failed read is tried again
   return out;
 }
 // Every refused record BY NAME, under what refused it. From the engine's summary: failedSourceIds = [{ id, label,

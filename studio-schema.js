@@ -327,7 +327,7 @@ async function renderSchemaView() {
   // Show WHY the suggestion list is empty rather than just closing silently.
   function svAcError(msg) {
     if (!svAcList) return;
-    svAcList.innerHTML = `<div style="padding:8px;font-size:12px;color:#8A6100">⚠ Object list unavailable — ${esc(msg)}</div>`;
+    svAcList.innerHTML = `<div style="padding:8px;font-size:12px;color:var(--warning)">⚠ Object list unavailable — ${esc(msg)}</div>`;
     svAcList.style.display = '';
   }
 
@@ -526,7 +526,7 @@ function svShowCacheBanner() {
       </div>
       <button class="ds-btn ds-btn-sm" id="svReloadBtn" style="flex-shrink:0">↻ Re-load</button>
     </div>`;
-  eid('svReloadBtn')?.addEventListener('click', () => { svHideCacheBanner(); svLoad(); });
+  eid('svReloadBtn')?.addEventListener('click', () => { svHideCacheBanner(); _svObjListCache = {}; svLoad(); });
 }
 
 function svHideCacheBanner() {
@@ -2235,7 +2235,7 @@ function svRenderDiffLegend() {
       </div>
       ${(unc.length || (_svDiff.notes || []).length) ? `
         <details style="margin-top:6px">
-          <summary style="cursor:pointer;color:#8A6100">⚠ ${unc.length + (_svDiff.notes || []).length} thing(s) this diff could NOT compare</summary>
+          <summary style="cursor:pointer;color:var(--warning)">⚠ ${unc.length + (_svDiff.notes || []).length} thing(s) this diff could NOT compare</summary>
           <ul style="margin:6px 0 0 18px;padding:0;line-height:1.55">
             ${(_svDiff.notes || []).map(n => `<li>${esc(n)}</li>`).join('')}
             ${unc.slice(0, 25).map(n => `<li>${esc(n)}</li>`).join('')}

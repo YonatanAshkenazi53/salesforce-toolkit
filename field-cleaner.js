@@ -483,6 +483,17 @@ function fcUndoWasDelete(entry) {
 function fcUndoScanIsOf(scan, subj) {
   return !!scan && (!scan.subj || scan.subj === subj);
 }
+// PURE. After a redraw that recounts the blockers from every listed row: the kinds to count one less, once per row
+// that is still DONE (owner 2026-12-23, the scan for redraws that reopen finished work). Example: validation rules
+// A and B are deleted, then B is undone — the redraw counted both again, so the page said 2 blockers stop the
+// delete beside a row A that read Done, and Delete Field stayed locked with nothing left to clear.
+// keptIds: the rows that stay done; deps: the scan's rows; gates(dep): is this row counted as a blocker to clear.
+function fcDoneBlockerTypes(keptIds, deps, gates) {
+  const by = new Map((deps || []).map(d => [String(d.MetadataComponentId), d]));
+  const out = [];
+  for (const id of new Set((keptIds || []).map(String))) { const d = by.get(id); if (d && gates(d)) out.push(d.MetadataComponentType || 'Unknown'); }
+  return out;
+}
 // PURE. A row that stays done is put back over its new row after the list is drawn again - but a flow card is named
 // by ONE of its versions (the active one, else the first), and a card whose versions were deleted by its own fix has
 // no version details any more, so the list names it by another version. Found by any version the two cards share;
@@ -2757,6 +2768,7 @@ const FieldCleaner = (() => {
 
     const btn = eid('fcScanBtn');
     if (btn) { btn.disabled = true; btn.textContent = '🔍 Scanning…'; }
+    _descCache.clear();   // a scan reads the objects' fields and relationships again (2026-12-23: a lookup added after the first scan was not followed)
 
     eid('fcResults').innerHTML = sftkCat('Scanning dependencies…') + _scanProgHtml(fcScopeLegs(_scope, _selObj.api));
     // the seconds tick while a leg runs; the timer ends with the progress box
@@ -4357,6 +4369,25 @@ const FieldCleaner = (() => {
   // The list drawn again because rows JOINED it (a late answer of Salesforce, the report scan, the text scan). What the
   // user did on it stays (hunt 2026-12-19): a row already fixed is not brought back as open work, and an ✎ editor
   // with text in it is moved into the new list as it is — the typed XML was wiped by an answer that came minutes later.
+  // A row's own failure line and its partial-fix banner live on the row only. A redraw for ANOTHER row's sake wiped
+  // them (2026-12-23): after "All at once" left one flow not finished, undoing a different row showed that flow as
+  // untouched. They are taken off the old rows before the redraw and put on the same rows after it.
+  function _rowNotesTake() {
+    const out = [];
+    document.querySelectorAll('#fcResults [id^="fcItem_"]:not(.fc-item-fixed)').forEach(row => {
+      const notes = [...row.querySelectorAll(':scope > .fc-item-err, :scope > .fc-item-partial')];
+      if (notes.length) out.push({ id: row.id.replace(/^fcItem_/, ''), notes });
+    });
+    return out;
+  }
+  function _rowNotesBack(taken, skip, idOf) {
+    for (const t of (taken || [])) {
+      if (skip && skip.has(t.id)) continue;
+      const row = eid('fcItem_' + (idOf ? idOf(t.id) : t.id));
+      if (!row || row.classList.contains('fc-item-fixed')) continue;
+      for (const n of t.notes) { if (n.classList.contains('fc-item-partial')) { row.querySelector(':scope > .fc-item-partial')?.remove(); row.classList.add('fc-item-warn'); } row.appendChild(n); }
+    }
+  }
   async function _redrawJoined(scan) {
     const fixed = new Set([...document.querySelectorAll('#fcResults .fc-item-fixed')].map(e => e.id.replace(/^fcItem_/, '')));
     // a fixed flow card stands for every version of that flow the index listed
@@ -4370,7 +4401,9 @@ const FieldCleaner = (() => {
     scan.deps = scan.deps.filter(d => !fixed.has(String(d.MetadataComponentId)));
     const open = [...document.querySelectorAll('#fcResults .fc-xml-panel')].filter(p => p.querySelector('.fc-xml-editor'));
     const focus = document.activeElement;
+    const notes = _rowNotesTake();
     await renderResults(scan.deps, scan.fieldId);
+    _rowNotesBack(notes);
     for (const p of open) { const at = eid(p.id); if (at && at !== p) at.replaceWith(p); }
     if (focus && focus.isConnected && open.some(p => p.contains(focus))) focus.focus();
   }
@@ -5401,7 +5434,7 @@ const FieldCleaner = (() => {
     if (plan.unlisted.length) li.push(`<li>⚠ ${esc(to)} does not list ${plan.unlisted.slice(0, 6).map(u => `“${esc(u.value)}” (${N(u.count)})`).join(', ')}${plan.unlisted.length > 6 ? '…' : ''}. It is not a restricted picklist, so Salesforce accepts them — as values outside its list.</li>`);
     el.innerHTML = `<div class="fc-copy">📦 <strong>Stored values</strong> — <strong>${N(plan.total)}</strong> record${plan.total === 1 ? '' : 's'} hold${plan.total === 1 ? 's' : ''} a value in <code>${esc(from)}</code>${st.capped ? ` <em>(the first ${N(FC_COPY_CAP)} that still need one — run again for the rest)</em>` : ''}:
         <ul class="fc-copy-list">${li.join('')}</ul>
-        <button class="btn btn-primary btn-sm" id="fcCopyGo"${n ? '' : ' disabled'}>📦 Copy ${N(n)} value${n === 1 ? '' : 's'} to ${esc(to)}</button>
+        <button class="btn btn-primary btn-sm" id="fcCopyGo"${n && !st.running ? '' : ' disabled'}>📦 Copy ${N(n)} value${n === 1 ? '' : 's'} to ${esc(to)}</button>
         <button class="btn btn-secondary btn-sm" id="fcCopyAgain" title="Read both fields again">↻ Compare again</button>
         <div id="fcCopyResult">${st.result || ''}</div>
       </div>`;
@@ -5410,7 +5443,16 @@ const FieldCleaner = (() => {
     eid('fcCopyAgain')?.addEventListener('click', () => { _copyState = null; _copyCompare(); });
   }
 
+  // One copy at a time. The button was disabled on the page only, and a redraw of the list (a report scan that
+  // finishes, the ✂/⇄ switch) drew it enabled again while the copy was still writing: a second confirmed press
+  // would have written the same records twice (2026-12-23, the scan for redraws that reopen finished work).
   async function _copyRun() {
+    const st = _copyState;
+    if (!st || st.running) return;
+    st.running = true;
+    try { await _copyRunNow(); } finally { st.running = false; }
+  }
+  async function _copyRunNow() {
     const st = _copyState;
     if (!st || !st.plan || !_replOn()) return;
     const obj = _selObj.api, from = st.from, to = st.to;
@@ -6372,9 +6414,13 @@ const FieldCleaner = (() => {
     const keep = [...document.querySelectorAll('#fcResults .fc-item-fixed')].filter(n => !reopened.has(n.id.replace(/^fcItem_/, '')));
     scan.ask = null; scan.askSeq = (scan.askSeq || 0) + 1;   // Salesforce is asked again: its last answer was about the list before the undo
     const cardsBefore = _flowCards.slice();
+    const notes = _rowNotesTake();
     await renderResults(scan.deps, scan.fieldId);
     if (_lastScan !== scan) return;
     for (const n of keep) { const at = eid('fcItem_' + fcUndoKeepTarget(n.id.replace(/^fcItem_/, ''), cardsBefore, _flowCards)); if (at && at !== n) at.replaceWith(n); }
+    _rowNotesBack(notes, reopened, id => fcUndoKeepTarget(id, cardsBefore, _flowCards));
+    // the redraw counted every listed row as a blocker again, the done ones too: each row that stays done is taken off
+    for (const t of fcDoneBlockerTypes(keep.map(n => n.id.replace(/^fcItem_/, '')), scan.deps, d => { const cfg = TYPE_CFG[d.MetadataComponentType] || TYPE_CFG_DEFAULT; return cfg.sev === 'blocker' && !cfg.fixable && !d._pkg; })) _afterDelete(t);
     document.querySelectorAll('#fcResults .fc-fix-allbox').forEach(box => {
       const open = _openPairs(box.closest('.fc-group'));
       if (open < 2) box.remove(); else { box.dataset.n = String(open); box.innerHTML = _fixAllHtml(box.dataset.type, open, box.dataset.label); }

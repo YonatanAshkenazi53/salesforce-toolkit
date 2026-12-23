@@ -520,7 +520,7 @@ function _pkRenderSingleConfig() {
     const btn = eid('dsPkLoad');
     if (btn) btn.disabled = !_pkField;
   });
-  eid('dsPkLoad')?.addEventListener('click', () => loadPicklistInventory());
+  eid('dsPkLoad')?.addEventListener('click', () => { sftkForgetOrgReads(); loadPicklistInventory(); });
 
   if (_pkOrgUrl) _pkLoadObjects();
 }

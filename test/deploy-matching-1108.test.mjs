@@ -50,7 +50,7 @@ describe('scan everything', () => {
     expect(DV).toContain('class="ds-dep-rescan-cb" data-path="${esc(r.pathKey)}"');
     expect(DV).toContain("return k ? `🔄 Rescan the ${k} selected` : `🔄 Rescan all ${total}`;");
     expect(DV).not.toContain("'🔎 Rescan'");
-    expect(DV).toContain("eid('dsDepRefresh')?.addEventListener('click', () => _depRescan(p));");
+    expect(DV).toContain("eid('dsDepRefresh')?.addEventListener('click', () => { sftkDepPauseMarkStale([_depDupePause, _depFlowPause, _depRulePause]); sftkForgetOrgReads(); _depRescan(p); });");
   });
   it('a changed key re-reads its object and that object\'s children; a parent\'s key, the objects that look it up', () => {
     expect(DV).toContain('await _depRescan(p, { from: [pathKey] });');

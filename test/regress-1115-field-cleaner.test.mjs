@@ -229,7 +229,7 @@ describe('5. runScan across an org switch', () => {
     let _orgGen = 1, _selObj = { api: 'Account', durableId: 'Account' }, _selField = { api: 'Status__c' };
     let _walkRunning = false, _fixSwap = null;
     let _scope = 'both', _mcdCapped = false, _scanProg = null, _rptScan, _orgSweep, _rtScanned, _everyNote, _lastScan, _resolveErr = '';
-    const _orgUrl = 'u', _sid = 's', window = {};
+    const _orgUrl = 'u', _sid = 's', window = {}, _descCache = new Map();
     const painted = [];
     const el = { innerHTML: '', disabled: false, textContent: '' };
     const eid = () => el;

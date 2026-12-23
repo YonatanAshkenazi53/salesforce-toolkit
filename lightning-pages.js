@@ -1224,7 +1224,7 @@ const LightningPages = (() => {
         const showDebugPanel = !!orgDefaultDebug && !aoSkipped
           && (hasDescribeErr || hasDescribeExc || hasAoErr || hasTopExc);
         const debugPanel = showDebugPanel
-          ? `<details style="margin-top:6px;font-size:10px;border:1px solid #e07b39;border-radius:3px;padding:2px 6px;background:#fff8f4;">
+          ? `<details style="margin-top:6px;font-size:10px;border:1px solid #e07b39;border-radius:3px;padding:2px 6px;background:#fff8f4;color:#7c2d12;">
                <summary style="cursor:pointer;font-weight:600;color:#c0392b;">⚠ Org-default detection failed</summary>
                <pre style="margin:4px 0;white-space:pre-wrap;word-break:break-all;max-height:150px;overflow:auto;">${esc(JSON.stringify(orgDefaultDebug, null, 2))}</pre>
              </details>`
@@ -1865,10 +1865,10 @@ const LightningPages = (() => {
       bits.push(`Org has <strong>${audience.totalActive}</strong> active users.`);
     }
     if (audience?.capped) {
-      bits.push(`<span style="color:#b35c00">User lists were capped at ${LP_USER_CAP} rows — per-profile <em>counts</em> stay exact (aggregate query), but the expandable lists are samples.</span>`);
+      bits.push(`<span style="color:var(--warning)">User lists were capped at ${LP_USER_CAP} rows — per-profile <em>counts</em> stay exact (aggregate query), but the expandable lists are samples.</span>`);
     }
     if (audience?.groupError) {
-      bits.push(`<span style="color:#b35c00">Exact per-profile counts unavailable (${esc(audience.groupError)}) — falling back to the length of the fetched sample, which may undercount.</span>`);
+      bits.push(`<span style="color:var(--warning)">Exact per-profile counts unavailable (${esc(audience.groupError)}) — falling back to the length of the fetched sample, which may undercount.</span>`);
     }
     if (audience?.missingProfiles?.length) {
       bits.push(`<span style="color:#c0392b">${audience.missingProfiles.length} assigned profile${audience.missingProfiles.length !== 1 ? 's are' : ' is'} not present in this org and could not be resolved: ${esc(audience.missingProfiles.slice(0, 8).join(', '))}${audience.missingProfiles.length > 8 ? '…' : ''}.</span>`);
@@ -1968,7 +1968,7 @@ const LightningPages = (() => {
     const capped = (total != null && total > users.length) || users.length >= LP_LENS_USER_CAP;
     let html = '';
     if (capped) {
-      html += `<div style="font-size:10px;color:#b35c00;padding:2px 0 6px">Showing the first ${users.length}${total != null ? ` of ${total}` : ''} matching active users — narrow the search to reach the rest.</div>`;
+      html += `<div style="font-size:10px;color:var(--warning);padding:2px 0 6px">Showing the first ${users.length}${total != null ? ` of ${total}` : ''} matching active users — narrow the search to reach the rest.</div>`;
     } else {
       html += `<div style="font-size:10px;color:var(--subtext);padding:2px 0 6px">${users.length} active user${users.length !== 1 ? 's' : ''}.</div>`;
     }
@@ -2123,7 +2123,7 @@ const LightningPages = (() => {
       html += `<div class="lp-empty-sm">No active Lightning page carries any assignment in this org — every object falls back to the Salesforce standard page.</div>`;
     }
     if (ctxTruncated) {
-      html += `<div style="font-size:10px;color:#b35c00;padding:6px 0">⚠ Stopped after ${LP_CTX_CAP} app × record-type × form-factor combinations — later objects are incomplete. Use “Who sees what?” for the full assignment inventory.</div>`;
+      html += `<div style="font-size:10px;color:var(--warning);padding:6px 0">⚠ Stopped after ${LP_CTX_CAP} app × record-type × form-factor combinations — later objects are incomplete. Use “Who sees what?” for the full assignment inventory.</div>`;
     }
 
     bodyEl.innerHTML = html;

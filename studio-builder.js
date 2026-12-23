@@ -1113,8 +1113,8 @@ async function bldCompareParent(refObj, btn) {
       <div class="ds-modal-hdr">🔍 ${esc(refObj)} — ${esc(orgLabel(p.sourceOrg))} → ${esc(orgLabel(p.targetOrg))}</div>
       <div style="padding:14px 16px; font-size:13px; line-height:1.7">
         ${aligned
-          ? `<div style="font-weight:600; color:#067647">✓ Parents aligned — ${nSame} record(s) match${nExt ? `, ${nExt} extra in target (review if unexpected)` : ''}. Safe to deploy objects that point at ${esc(refObj)}.</div>`
-          : `<div style="font-weight:600; color:#b45309">Not aligned yet:</div>
+          ? `<div style="font-weight:600; color:var(--success)">✓ Parents aligned — ${nSame} record(s) match${nExt ? `, ${nExt} extra in target (review if unexpected)` : ''}. Safe to deploy objects that point at ${esc(refObj)}.</div>`
+          : `<div style="font-weight:600; color:var(--warning)">Not aligned yet:</div>
              <div>🔴 ${nMiss} missing in target · 🟡 ${nChg} changed${nAmb ? ` · ⚠ ${nAmb} ambiguous (the key matches more than one record)` : ''} · 🔵 ${nExt} only in target · 🟢 ${nSame} in sync</div>
              <div style="margin-top:6px">Fix these BEFORE deploying — lookups pointing at missing/drifted parents land empty or wrong${nAmb ? ', and lookups onto an ambiguous parent are refused until it is resolved' : ''}.</div>`}
         <div style="margin-top:12px; display:flex; gap:8px; align-items:center">
@@ -2246,7 +2246,7 @@ window.importProfileFromFile = function () {
         <button class="ds-btn" data-dsaction="closeModal">Later</button>
         ${prof.tree ? `<button class="ds-btn ds-btn-primary" id="dsImpCheckTargets" title="Verify every object and mapped field in the imported tree exists in each of YOUR targets">🧪 Check all targets</button>` : ''}
       </div>`);
-    eid('dsImpCheckTargets')?.addEventListener('click', () => _bldCheckAllTargets(prof));
+    eid('dsImpCheckTargets')?.addEventListener('click', () => { sftkForgetOrgReads(); _bldCheckAllTargets(prof); });
   });
   document.body.appendChild(inp);
   inp.click();

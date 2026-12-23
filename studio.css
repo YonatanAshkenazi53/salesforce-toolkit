@@ -3997,6 +3997,7 @@ html, body {
 .sec-row-desc  { color: var(--subtext); font-size: 11.5px; margin-top: 1px; }
 
 .sec-never-list {
+  color: #7F1D1D; /* pale in both themes by design: the box names its own text colour */
   display: flex;
   flex-direction: column;
   gap: 0;
@@ -4018,6 +4019,7 @@ html, body {
 .sec-never-text { color: #7F1D1D; }
 
 .sec-yes-list {
+  color: #14532D; /* pale in both themes by design: the box names its own text colour */
   display: flex;
   flex-direction: column;
   gap: 0;
@@ -4214,6 +4216,7 @@ html, body {
    SESSION EXPIRED RECOVERY BANNER
    ════════════════════════════════════════════════════════════════ */
 .ds-session-banner {
+  color: #7C2D12; /* pale in both themes by design: the box names its own text colour */
   display: flex;
   align-items: center;
   gap: 12px;
@@ -7303,3 +7306,27 @@ a.ds-dep-open:hover { text-decoration: underline; }
 .ds-dep-file-l a { color: var(--brand); text-decoration: none; margin-left: 8px; }
 .ds-dep-file-l a:hover { text-decoration: underline; }
 .ds-dep-files-act { display: flex; gap: 6px; align-items: center; }
+
+/* DARK-CONTRAST-1223 — see the block of the same name in styles.css. */
+.ds-dark .ds-scan-stat-extra { background: var(--brand-bg); border-color: var(--c-brand-border); }
+.ds-dark .ds-scan-stat-extra .ds-scan-stat-num { color: var(--brand-dark); }
+.ds-dark .ds-op-banner-info,
+.ds-dark .sec-storage-note { color: var(--brand-dark); border-color: var(--c-brand-border); }
+.ds-dark .ds-chip-sched,
+.ds-dark .ds-run-status-badge.ds-run-status-partial { background: var(--c-warn-bg); border-color: var(--c-warn-border); }
+.ds-dark .ds-chip-active,
+.ds-dark .ds-run-status-badge.ds-run-status-success,
+.ds-dark .ds-tr-plan-count,
+.ds-dark .ds-tree-count { background: var(--c-good-bg); border-color: var(--c-good-border); }
+.ds-dark .ds-run-status-badge.ds-run-status-failed { background: var(--c-critical-bg); border-color: var(--c-critical-border); }
+.ds-dark .ds-map-toolbar-hint.ds-hint-connect { background: var(--brand-bg); border-color: var(--c-brand-border); }
+.ds-dark .ds-map-toolbar-hint.ds-hint-src { background: var(--brand-bg); }
+.ds-dark .ds-drift-compare-fallback,
+.ds-dark .ds-dc-pill-diff { color: var(--c-warn-fg); }
+.ds-dark .ds-dc-tag-lkp { color: var(--brand-dark); border-color: var(--c-brand-border); }
+.ds-dark .ds-fm-org-pill-src { color: var(--brand-dark); }
+.ds-dark .ds-fm-org-pill-tgt,
+.ds-dark .ds-fm-type-ok { color: var(--c-good-fg); }
+.ds-dark .ds-fm-type-mismatch { color: var(--c-critical-fg); }
+.ds-dark .ds-seq-step-missing .ds-seq-step-num { color: var(--c-bg); }
+.ds-dark .ds-pick-drift-clickable:hover { background: var(--c-warn-border) !important; }

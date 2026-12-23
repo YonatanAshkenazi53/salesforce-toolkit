@@ -7814,3 +7814,27 @@ body.sftk-dark .adbg-pill-local { background: transparent; color: var(--c-brand-
 
 /* a message for a page whose own list is not on the screen (_wfToast) */
 .result-toast-page { border-left: 4px solid var(--warning); position: fixed; top: 62px; left: 50%; transform: translateX(-50%); z-index: 9500; width: min(640px, calc(100vw - 32px)); box-shadow: 0 8px 28px rgba(0,0,0,.28); border-radius: 8px; background: var(--surface); }
+
+/* DARK-CONTRAST-1223 — rules that kept a pale background, or a dark text
+   colour, of their own in the dark theme. Found by measuring the contrast of
+   every rule in the running extension (scripts/dev/contrast-scan.mjs); the
+   light theme is untouched. */
+:is(body.sftk-dark, .ds-dark) .dep-node.dep-highlighted,
+:is(body.sftk-dark, .ds-dark) .fp-item-sel,
+:is(body.sftk-dark, .ds-dark) .dep-standalone-header:hover { background: var(--brand-bg); }
+:is(body.sftk-dark, .ds-dark) .uc-row-danger { background: var(--c-critical-bg); }
+:is(body.sftk-dark, .ds-dark) .fp-ps-flowlist { background: var(--warning-bg); }
+:is(body.sftk-dark, .ds-dark) .btn-success,
+:is(body.sftk-dark, .ds-dark) .dbg-status-on,
+:is(body.sftk-dark, .ds-dark) .fp-access-chip,
+:is(body.sftk-dark, .ds-dark) .uc-badge-same { background: var(--c-good-bg); border-color: var(--c-good-border); }
+:is(body.sftk-dark, .ds-dark) .btn-success:hover:not(:disabled) { background: var(--c-good-border); }
+:is(body.sftk-dark, .ds-dark) .adbg-modal .btn-success { background: var(--c-brand); border-color: var(--c-brand); }
+:is(body.sftk-dark, .ds-dark) .adbg-modal .btn-success:hover:not(:disabled) { background: var(--c-brand-hover); border-color: var(--c-brand-hover); }
+:is(body.sftk-dark, .ds-dark) .fp-error-msg { background: var(--c-critical-bg); border-top-color: var(--c-critical-border); }
+:is(body.sftk-dark, .ds-dark) .fc-item-partial { color: var(--c-warn-fg); }
+:is(body.sftk-dark, .ds-dark) .dbg-filter-pill.dbg-pill-warn.dbg-pill-active,
+:is(body.sftk-dark, .ds-dark) .dbg-filter-pill.dbg-pill-error.dbg-pill-active,
+:is(body.sftk-dark, .ds-dark) .fc-data-caution .fc-data-badge,
+:is(body.sftk-dark, .ds-dark) .fc-data-safe .fc-data-badge,
+:is(body.sftk-dark, .ds-dark) .adbg-err-tag { color: var(--c-bg); }
