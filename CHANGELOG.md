@@ -13,7 +13,7 @@ lives in `CHANGELOG_HISTORY.md` (repo only, never shipped — the packer only sh
 `CHANGELOG.md` itself; no leading underscore, Chrome refuses to load unpacked
 extensions containing root files that start with `_`).
 
-## 1.1.1 — 2026-12-23
+## 1.1.1 — 2026-12-24
 
 ### Fixes
 - **Dark theme:** about 40 labels, chips and notes that could not be read in dark are readable now, among them the green Success button, the run status chips and the notes in the run confirmation.
