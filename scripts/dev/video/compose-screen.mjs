@@ -17,7 +17,9 @@ const BASE = resolve(process.env.REC_DIR || 'dist/video/rec11');
 const OUT = resolve(process.env.OUT || 'dist/video/walkthrough-1.1.mp4');
 const FAST = Number(process.env.FAST || 8);
 const ONLY = String(process.env.ONLY || '').split(',').map(s => s.trim()).filter(Boolean);
-const W = 1920, H = 1080, FPS = 30;
+// The picture keeps the size it was recorded at (2378x1338 on this PC): scaling a screen of text down to
+// 1920x1080 by a factor of 0.81 softened every letter. OUT_W/OUT_H set a size only when one is asked for.
+const W = Number(process.env.OUT_W) || 0, H = Number(process.env.OUT_H) || 0, FPS = 30;
 const ff = args => execFileSync('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', ...args], { stdio: ['ignore', 'inherit', 'inherit'], maxBuffer: 1 << 26 });
 const probe = f => Number(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', f], { encoding: 'utf8' }).trim()) || 0;
 const stamp = (ms, sep) => { const t = Math.max(0, Math.round(ms)); const p = (n, l = 2) => String(n).padStart(l, '0'); return `${p(Math.floor(t / 3600000))}:${p(Math.floor(t / 60000) % 60)}:${p(Math.floor(t / 1000) % 60)}${sep}${p(t % 1000, 3)}`; };
@@ -53,7 +55,7 @@ function section(id) {
   const src = join(dir, man.screen.file), out = join(dir, 'section.mp4');
   // the picture
   const v = pieces.map((p, i) => `[0:v]trim=start=${((p.a + lead) / 1000).toFixed(3)}:end=${((p.b + lead) / 1000).toFixed(3)},setpts=(PTS-STARTPTS)/${p.k.toFixed(4)}[v${i}]`);
-  const vcat = `${pieces.map((_, i) => `[v${i}]`).join('')}concat=n=${pieces.length}:v=1:a=0,fps=${FPS},scale=${W}:${H}:flags=lanczos,format=yuv420p[v]`;
+  const vcat = `${pieces.map((_, i) => `[v${i}]`).join('')}concat=n=${pieces.length}:v=1:a=0,fps=${FPS}${W && H ? `,scale=${W}:${H}:flags=lanczos` : ''},format=yuv420p[v]`;
   // the voice: every caption that was spoken, where it was said
   const cues = (man.cues || []).map(c => ({ t: warp(pieces, c.t), text: c.text })).sort((a, b) => a.t - b.t);
   const said = cues.map(c => ({ ...c, file: c.text.trim() ? voiceFile(BASE, c.text) : null })).filter(c => c.file && existsSync(c.file));
@@ -63,7 +65,7 @@ function section(id) {
   const amix = `[1:a]${said.map((_, i) => `[a${i}]`).join('')}amix=inputs=${said.length + 1}:normalize=0:duration=first[a]`;
   const graph = join(dir, 'graph.txt');
   writeFileSync(graph, [...v, vcat, ...a, amix].join(';\n'));
-  ff([...inputs, '-/filter_complex', graph, '-map', '[v]', '-map', '[a]', '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-r', String(FPS), '-c:a', 'aac', '-b:a', '160k', '-ar', '48000', '-t', (total / 1000).toFixed(3), '-movflags', '+faststart', out]);
+  ff([...inputs, '-/filter_complex', graph, '-map', '[v]', '-map', '[a]', '-c:v', 'libx264', '-preset', 'medium', '-crf', '16', '-color_primaries', 'bt709', '-color_trc', 'iec61966-2-1', '-colorspace', 'bt709', '-color_range', 'tv', '-r', String(FPS), '-c:a', 'aac', '-b:a', '160k', '-ar', '48000', '-t', (total / 1000).toFixed(3), '-movflags', '+faststart', out]);
   // the captions, each until the next one (or its own spoken length)
   const subs = cues.filter(c => c.text.trim()).map(c => {
     const next = cues.find(n => n.t > c.t), f = voiceFile(BASE, c.text), len = f && existsSync(f) ? voiceSeconds(f) * 1000 : 3500;

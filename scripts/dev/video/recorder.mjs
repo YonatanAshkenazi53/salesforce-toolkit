@@ -63,8 +63,12 @@ export function makeRecorder(h, dir, opts = {}) {
     const W = even(Math.round(g.width * g.dpr) - 2 * inset), H = even(Math.round(g.height * g.dpr) - inset);
     const file = join(state.dir, 'screen.mkv');
     h.log('screen:', J(g), `grab ${W}x${H} at ${X},${Y}`);
-    scr.ff = spawn('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', '-stats_period', '0.1', '-progress', 'pipe:1', '-f', 'lavfi', '-i', `ddagrab=framerate=30:draw_mouse=1:offset_x=${X}:offset_y=${Y}:video_size=${W}x${H}`,
-      '-vf', 'hwdownload,format=bgra,format=yuv420p', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '14', '-g', '30', file], { stdio: ['pipe', 'pipe', 'pipe'] });
+    scr.ff = spawn('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', '-stats_period', '0.1', '-progress', 'pipe:1', // GDI, not Desktop Duplication (owner 2026-12-24: "why the quality is so low and washed out"): on this PC
+      // ddagrab returns the desktop with its dark colours lifted (the app's #20232B surface came out #393D4A, in
+      // the raw take already), as it does when Windows composes in HDR; gdigrab returns the colours the page set.
+      // The matrix and the tags are BT.709, which is what a player assumes for a picture this size.
+      '-f', 'gdigrab', '-framerate', '30', '-draw_mouse', '1', '-offset_x', String(X), '-offset_y', String(Y), '-video_size', `${W}x${H}`, '-i', 'desktop',
+      '-vf', 'scale=in_range=full:out_range=tv:out_color_matrix=bt709,format=yuv420p', '-color_primaries', 'bt709', '-color_trc', 'iec61966-2-1', '-colorspace', 'bt709', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '14', '-g', '30', file], { stdio: ['pipe', 'pipe', 'pipe'] });
     let err = ''; scr.ff.stderr.on('data', d => { err += d; });
     scr.exited = new Promise(r => scr.ff.on('exit', code => { if (code) h.log('ffmpeg (screen) exit', code, err.slice(-300)); r(code); }));
     await new Promise((res, rej) => {
