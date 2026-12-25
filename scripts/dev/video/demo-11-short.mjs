@@ -4,7 +4,7 @@
 // using excel files"). Two takes on the scratch orgs with the managed package (vsrc -> vtgt):
 //   move  records copied org to org on one page: a value set on the way, a dry run, the package's rules and
 //         flows switched off for the run, the duplicate rule bypassed, the deploy
-//   fc    Field Cleaner: what uses a field, the package's own parts marked (nothing is changed)
+//   fc    Field Cleaner (on npc's fixture field): scan, All at once, the report, then Undo all
 //
 //   SFTK_EXT=dist/store-staging SFTK_WINDOW=1600,900 REC_DIR=dist/video/demo11s [REC_SCREEN=1 SFTK_HEADED=1] \
 //     DEMO_PROFILES=<managed-profiles.json> node scripts/dev/headless-studio.mjs scripts/dev/video/demo-11-short.mjs
@@ -16,6 +16,7 @@ const J = JSON.stringify;
 const OBJ = 'animalshelters__Animal_Action__c', FIELD = 'animalshelters__Action_Completed__c';
 const DEPLOYMENT = 'SFTK Managed - Breeds and animals';
 const NOTE = 'Copied from the main org';
+const FC_OLD = 'SFTK_FC_Test_Status__c', FC_NEW = 'SFTK_FC_Test_Status2__c';
 
 export default async function (h) {
   const only = String(process.env.ONLY || '').split(',').map(s => s.trim()).filter(Boolean);
@@ -49,13 +50,22 @@ export default async function (h) {
     await h.waitFor("!!document.querySelector('#sftkConfirmGo')", 30000, 300);
     await rec.pause(1200);
     for (let i = 0; i < 4; i++) {
-      const left = await h.eval(`(() => { let box = document.querySelector('#sftkConfirmGo'); let cb = null; while (box && !cb) { box = box.parentElement; cb = box && [...box.querySelectorAll('input[type=checkbox]')].find(c => !c.checked && c.offsetParent); } document.querySelectorAll('[data-demo-tick]').forEach(x => x.removeAttribute('data-demo-tick')); if (!cb) return false; cb.setAttribute('data-demo-tick', '1'); return true; })()`);
+      const left = await h.eval(`(() => { let box = document.querySelector('#sftkConfirmGo'); let cb = null; while (box && !cb) { box = box.parentElement; cb = box && [...box.querySelectorAll('input[type=checkbox]')].find(c => !c.checked && c.offsetParent && c.id !== 'fcFlowBackup'); } document.querySelectorAll('[data-demo-tick]').forEach(x => x.removeAttribute('data-demo-tick')); if (!cb) return false; cb.setAttribute('data-demo-tick', '1'); return true; })()`);
       if (!left) break;
       await rec.click('[data-demo-tick]', 500);
     }
     await rec.click('#sftkConfirmGo', 500);
   };
 
+
+  // a production-type org asks for its name once more (npc is a Developer Edition)
+  const prodGate = async () => {
+    await h.sleep(500);
+    if (await h.eval(`!!document.querySelector('#sftkConfirmProd')`)) {
+      await h.eval(`(() => { const i = document.querySelector('#sftkConfirmProd'); i.value = i.placeholder; i.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+      await h.eval(`document.querySelector('#sftkConfirmProdGo')?.click()`);
+    }
+  };
 
   // ── 1. One page instead of export, Excel, import ─────────────────────────────
   if (want('move')) {
@@ -122,19 +132,74 @@ export default async function (h) {
     await rec.pause(1200);
   });
 
-  // ── 2. Field Cleaner, read-only ──────────────────────────────────────────────
-  if (want('fc')) { await h.login('vtgt'); await h.popup('fields'); await dark(); await h.sleep(300); }
+  // ── 2. Field Cleaner: an old field taken out of everything that uses it, then put back ──────────────
+  // Owner 2026-12-26 on the first cut (a read-only scan of a package field): "the field cleaner part is wierd and
+  // doesn't show much". This take works on the walkthrough's own fixture in npc (SFTK FC Test Status on Account:
+  // flows, the page layout, the Lightning page, a report type): scan, "All at once", the report, the Delete button
+  // free, then Undo all. Nothing is deleted, so the fixture is as it was when the take ends.
+  if (want('fc')) { await h.login('npc'); await h.popup('fields'); await dark(); await h.sleep(300); }
   await take('fc', 'Field Cleaner', async () => {
+    const settled = "!document.querySelector('#sftkConfirmGo') && !document.querySelector('.fc-fix-btn[disabled]')";
     await h.popup('fields'); await rec.resume();
     await h.waitFor("!!document.querySelector('#fcObjInput')", 60000, 500);
-    await rec.say('One more tool. Before you delete a field, Field Cleaner shows everything that still uses it.');
-    await fcPick('#fcObjInput', '#fcObjDrop', OBJ, 'Animal Action');
-    await fcPick('#fcFieldInput', '#fcFieldDrop', FIELD, 'Action Completed');
+    await rec.say('One more tool. You want to delete an old field, and Salesforce refuses: flows, a page layout and a Lightning page still use it. Normally you open each one and take the field out by hand.');
+    await fcPick('#fcObjInput', '#fcObjDrop', 'Account', 'Account');
+    await fcPick('#fcFieldInput', '#fcFieldDrop', FC_OLD, 'SFTK FC Test Status');
+    await rec.fast(() => h.waitFor("!document.querySelector('#fcReplInput')?.disabled || !!document.querySelector('#fcReplNote .fc-repl-bad')", 60000, 500));
+    await rec.say('Pick the old field, and the field that replaces it.');
+    await fcPick('#fcReplInput', '#fcReplDrop', FC_NEW, 'SFTK FC Test Status 2');
     await rec.click('#fcScanBtn', 500);
-    await rec.fast(() => h.waitFor("!document.querySelector('#fcScanBtn')?.disabled", 600000, 1000));
-    await rec.fast(() => h.sleep(4000));
+    await rec.fast(() => h.waitFor("!!document.querySelector('#fcFixEvery .fc-plan-btn') && !/scanning|⏳/i.test(document.querySelector('#fcScanBtn')?.innerText || '')", 600000, 1000));
+    // the flows are still being read after the list is drawn ("Reading flow 3 of 5"): the buttons move until that ends
+    await rec.fast(async () => { await h.sleep(3000); await h.waitFor("!/Reading flow \\d+ of \\d+/.test(document.body.innerText)", 600000, 1000); await h.sleep(1500); });
     await rec.scrollTo('.fc-status-hd', 'start');
-    await rec.say('Eighteen places: flows, page layouts, a validation rule. It marks what belongs to an installed app, so you know what you can change yourself.');
+    const nFlows = await h.eval(`document.querySelectorAll('.fc-fix-pair[data-type="Flow"]').length`);
+    h.log('FC SCAN:', (await h.text('.fc-status-hd', 300)).replace(/\s+/g, ' '), '| flows', nFlows);
+    await rec.say(`Field Cleaner finds every place that uses it: ${nFlows} flows, the page layout, the Lightning page and a report type.`);
+    await rec.reveal('#fcResults');
+    await rec.scrollTo('#fcFixEvery', 'center');
+    await rec.say('One button opens the plan for all of them: in each place, the old field is swapped for the new one.');
+    await rec.click('#fcFixEvery .fc-plan-btn', 700);
+    await h.waitFor("!!document.querySelector('.fc-plan-row')", 300000, 500);
+    await rec.pause(2500);
+    if (await h.eval(`!!document.querySelector('#fcFlowBackup')?.checked`)) await rec.click('#fcFlowBackup', 400);   // no file download in a recording
+    await confirm();
+    await prodGate();
+    // a flow with failed runs asks once more by design (their error reports are deleted with the old versions, a loss
+    // the plan screen did not show): that one dialog is answered on camera, and said
+    let asked = 0;
+    for (;;) {
+      await rec.fast(() => h.waitFor("!!document.querySelector('#fcPlanRepClose') || !!document.querySelector('#sftkConfirmGo')?.offsetParent", 900000, 1000));
+      if (await h.eval(`!!document.querySelector('#fcPlanRepClose')`)) break;
+      if (!asked++) await rec.say('One flow has failed runs on its old versions, so it asks about that one once more.');
+      if (await h.eval(`!!document.querySelector('#fcFlowBackup')?.checked`)) await rec.click('#fcFlowBackup', 400);
+      await confirm();
+      await prodGate();
+      await h.sleep(1500);
+    }
+    await h.sleep(800);
+    h.log('FC REPORT:', (await h.eval(`(document.querySelector('.fc-plan-rep')?.innerText || '')`)).replace(/\s+/g, ' ').slice(0, 400));
+    const nDone = Number(((await h.eval(`(document.querySelector('.fc-plan-rep .fc-plan-ok')?.innerText || '')`)).match(/\d+/) || [0])[0]);
+    await rec.say(`One run, and ${nDone} places are changed. The flows keep running, now on the new field.`);
+    await rec.click('#fcPlanRepClose', 600);
+    await rec.fast(() => h.waitFor(settled, 600000, 1000));
+    await h.sleep(1200);
+    await rec.scrollTo('#fcDeleteZone', 'center');
+    h.log('FC DELETE BUTTON free:', await h.eval(`(() => { const b = document.querySelector('#fcDelBtn'); return !!b && !b.disabled; })()`), '|', (await h.text('#fcDeleteNote', 200)).replace(/\s+/g, ' '));
+    await rec.say('Nothing uses the old field any more, so now it can be deleted.');
+    await rec.point('#fcDelBtn', 900);
+    await rec.scrollTo('#fcUndoAllBtn', 'center');
+    await rec.say('Changed your mind? Every change kept a restore point. Undo all puts each one back.');
+    await rec.click('#fcUndoAllBtn', 600);
+    await confirm();
+    await prodGate();
+    await rec.fast(async () => {
+      await h.waitFor(`!document.querySelector('#sftkConfirmGo') && document.querySelectorAll('.fc-fix-pair[data-type="Flow"] .fc-fix-btn:not([disabled])').length > 0 && !document.querySelector('#fcUndoAllBtn')`, 900000, 1500);
+      await h.sleep(1500);
+    });
+    await rec.scrollTo('.fc-status-hd', 'start');
+    h.log('FC AFTER UNDO:', (await h.text('.fc-status-hd', 300)).replace(/\s+/g, ' '), '| flows', await h.eval(`document.querySelectorAll('.fc-fix-pair[data-type="Flow"]').length`));
+    await rec.say('Everything is back as it was, and the whole story is in History.');
     await rec.reveal('#fcResults');
     await rec.pause(1200);
   });
