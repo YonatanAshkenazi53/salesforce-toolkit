@@ -87,7 +87,7 @@ export default async function (h) {
     await rec.type(box, NOTE, 26);
     await rec.say('Need a small change on the way? Type it here and it is written on every selected record. No spreadsheet.');
     await rec.click('#dsVeSave', 900);
-    await rec.fast(() => h.waitFor("!document.querySelector('#dsVeSave')", 30000, 300));
+    await rec.fast(() => h.waitFor("!document.querySelector('#dsVeSave')?.offsetParent", 30000, 300));
     // the rehearsal
     await rec.scrollTo('#dsRecProbeBtn', 'center');
     await rec.say('Before anything is saved, a rehearsal. Salesforce really checks every record against its rules, and then undoes it.');
