@@ -65,7 +65,7 @@ function section(id) {
   const amix = `[1:a]${said.map((_, i) => `[a${i}]`).join('')}amix=inputs=${said.length + 1}:normalize=0:duration=first[a]`;
   const graph = join(dir, 'graph.txt');
   writeFileSync(graph, [...v, vcat, ...a, amix].join(';\n'));
-  ff([...inputs, '-/filter_complex', graph, '-map', '[v]', '-map', '[a]', '-c:v', 'libx264', '-preset', 'medium', '-crf', '16', '-color_primaries', 'bt709', '-color_trc', 'iec61966-2-1', '-colorspace', 'bt709', '-color_range', 'tv', '-r', String(FPS), '-c:a', 'aac', '-b:a', '160k', '-ar', '48000', '-t', (total / 1000).toFixed(3), '-movflags', '+faststart', out]);
+  ff([...inputs, '-/filter_complex', graph, '-map', '[v]', '-map', '[a]', '-c:v', 'libx264', '-preset', 'medium', '-crf', String(Number(process.env.OUT_CRF) || 16), '-color_primaries', 'bt709', '-color_trc', 'iec61966-2-1', '-colorspace', 'bt709', '-color_range', 'tv', '-r', String(FPS), '-c:a', 'aac', '-b:a', '160k', '-ar', '48000', '-t', (total / 1000).toFixed(3), '-movflags', '+faststart', out]);
   // the captions, each until the next one (or its own spoken length)
   const subs = cues.filter(c => c.text.trim()).map(c => {
     const next = cues.find(n => n.t > c.t), f = voiceFile(BASE, c.text), len = f && existsSync(f) ? voiceSeconds(f) * 1000 : 3500;
