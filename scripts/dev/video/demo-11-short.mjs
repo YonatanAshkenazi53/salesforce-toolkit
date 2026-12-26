@@ -128,7 +128,7 @@ export default async function (h) {
     await confirm();
     await rec.fast(async () => { for (let i = 0; i < 120; i++) { await h.sleep(3000); if (await h.eval("!!document.querySelector('#sftkConfirmGo')")) await h.eval("document.querySelector('#sftkConfirmGo').click()"); if (!(await h.eval('!!window._sftkRunActive')) && i > 2) break; } await h.sleep(5000); });
     await rec.scrollTo('.ds-prog-verdict', 'start');
-    await rec.say('Eight records copied, each animal linked to its breed. No export, no Excel, no import. And the whole run can be rolled back from History.');
+    await rec.say('Eight records copied, each animal linked to its breed. No export, no Excel, no import. Tested up to 120,000 records in one run, and every run can be rolled back from History.');
     await rec.pause(1200);
   });
 
