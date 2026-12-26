@@ -78,7 +78,7 @@ export default async function (h) {
     const id = await h.eval(`_profiles.find(p => p.name === ${J(DEPLOYMENT)})?.id`);
     if (!id) throw new Error('the demo deployment is not there');
     await h.eval(`window.runProfile(${J(id)})`);
-    await rec.say('Copying records from one Salesforce org to another usually takes three steps: export them, change them in Excel, then import them into the other org and map every field by hand.');
+    await rec.say('Copying records from one Salesforce org to another usually takes three steps: export them, change them in Excel, then import them into the other org.');
     await rec.fast(() => h.waitFor("!!document.querySelector('.ds-dep-plan') && !document.querySelector('#dsDepRefresh')?.disabled", 600000, 2000));
     await rec.fast(() => h.sleep(5000));
     await rec.scrollTo('.ds-dep-plan', 'center');
@@ -128,7 +128,7 @@ export default async function (h) {
     await confirm();
     await rec.fast(async () => { for (let i = 0; i < 120; i++) { await h.sleep(3000); if (await h.eval("!!document.querySelector('#sftkConfirmGo')")) await h.eval("document.querySelector('#sftkConfirmGo').click()"); if (!(await h.eval('!!window._sftkRunActive')) && i > 2) break; } await h.sleep(5000); });
     await rec.scrollTo('.ds-prog-verdict', 'start');
-    await rec.say('Eight records copied, each animal linked to its breed. No export, no Excel, no field mapping. And the whole run can be rolled back from History.');
+    await rec.say('Eight records copied, each animal linked to its breed. No export, no Excel, no import. And the whole run can be rolled back from History.');
     await rec.pause(1200);
   });
 
