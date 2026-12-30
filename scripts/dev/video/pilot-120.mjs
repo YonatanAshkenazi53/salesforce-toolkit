@@ -100,7 +100,31 @@ export default async function (h) {
   const main = () => h.session;
   const toTab = async sess => { h.session = sess; await h.cdp('Page.bringToFront', {}, sess).catch(() => {}); await h.sleep(700); await rec.resume(); await quiet(); };
 
+  // A recorded screen shows whatever window is in front. Windows does not let a new window take the front while the
+  // owner types elsewhere (take 1, 2026-12-30, recorded another app for six minutes), so this harness's own Chrome
+  // window is made topmost, and the window under the middle of the recorded area is checked to be that Chrome.
+  const front = () => {
+    if (!rec.screen) return 'not a screen take';
+    const ps = `
+Add-Type -Namespace W -Name U -MemberDefinition '[StructLayout(LayoutKind.Sequential)] public struct P { public int x; public int y; } [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int cx, int cy, uint f); [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(P p); [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid); [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr h, uint f); [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();'
+[void][W.U]::SetProcessDPIAware()
+$b = Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" | Where-Object { $_.CommandLine -like '*sftk-headless-${process.pid}*' -and $_.CommandLine -notlike '*--type=*' } | Select-Object -First 1
+if (-not $b) { 'NO CHROME'; exit }
+$h = (Get-Process -Id $b.ProcessId).MainWindowHandle
+if ($h -eq 0) { 'NO WINDOW'; exit }
+[void][W.U]::SetWindowPos($h, [IntPtr](-1), 0, 0, 0, 0, 0x43)
+Start-Sleep -Milliseconds 600
+$p = New-Object W.U+P; $p.x = 1200; $p.y = 800
+$top = [W.U]::GetAncestor([W.U]::WindowFromPoint($p), 2)
+$procId = 0; [void][W.U]::GetWindowThreadProcessId($top, [ref]$procId)
+if ($top -eq $h) { 'OK' } else { 'COVERED by ' + (Get-Process -Id $procId).ProcessName }
+`;
+    try { return execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', '-'], { input: ps, encoding: 'utf8' }).trim().split(/\r?\n/).pop(); }
+    catch (e) { return 'check failed: ' + String((e && e.message) || e).slice(0, 200); }
+  };
   // ── before the camera: both orgs signed in, the deployment imported, no blending policy on it ──
+  // Salesforce asks to show notifications on a record page: a browser bubble over the record (take 2, 2026-12-30).
+  try { await h.cdp('Browser.setPermission', { permission: { name: 'notifications' }, setting: 'denied' }); } catch (e) { h.log('notifications permission:', String(e.message || e).slice(0, 120)); }
   await h.login('dsrc'); await h.login('dtgt');
   const studioTab = h.session, srcTab = h.orgTabs.dsrc, tgtTab = h.orgTabs.dtgt, srcOrigin = h.orgUrls[0], tgtOrigin = h.orgUrls[1];
   await h.studio(''); await dark(); await h.sleep(300);
@@ -118,6 +142,7 @@ export default async function (h) {
   h.session = studioTab; await h.cdp('Page.bringToFront', {}, studioTab).catch(() => {});
 
   // ── ONE take, start to finish: the edit cuts it by its marks ──
+  { const f = front(); h.log('WINDOW IN FRONT:', f); if (rec.screen && f !== 'OK') throw new Error('the recorded area does not show this Chrome window: ' + f); }
   await take('story', async () => {
     await h.studio(''); await rec.resume(); await quiet(); await h.sleep(1800);
     // 1. two orgs
@@ -273,6 +298,7 @@ export default async function (h) {
     await mark('rollback-preview', { x: 0, y: 0, w: 1600, h: 900 }, 8000);
     h.log('ROLLBACK PREVIEW', await h.eval(`(document.querySelector('#dsRbGo')?.parentElement?.innerText || '').replace(/\\s+/g, ' ').slice(0, 300)`));
     // left unconfirmed
+    { const f = front(); h.log('WINDOW IN FRONT AT THE END:', f); if (rec.screen && f !== 'OK') throw new Error('another window covered the recorded area during the take: ' + f); }
   });
   writeFileSync(join(base, 'order.json'), J(order));
   h.log('ORDER:', J(order));
