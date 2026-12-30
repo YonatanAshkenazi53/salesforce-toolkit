@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ValidationRule xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Demo_Department_Required</fullName>
+    <active>true</active>
+    <description>Demo fixture: a Northwind Demo contact needs a Department. Target org only.</description>
+    <errorConditionFormula>AND(BEGINS(Demo_Key__c, &quot;NW-&quot;), ISBLANK(Department))</errorConditionFormula>
+    <errorDisplayField>Department</errorDisplayField>
+    <errorMessage>Department is required for Northwind Demo contacts.</errorMessage>
+</ValidationRule>

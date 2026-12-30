@@ -1,0 +1,16 @@
+{
+ "packageDirectories": [
+  {
+   "path": "common",
+   "default": true
+  },
+  {
+   "path": "target"
+  },
+  {
+   "path": "layout"
+  }
+ ],
+ "namespace": "",
+ "sourceApiVersion": "62.0"
+}
